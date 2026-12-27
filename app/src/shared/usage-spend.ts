@@ -2,7 +2,7 @@
  * Where the tokens went over the last few days, for Settings, Usage (GET /api/usage/spend).
  *
  * Summed from the token ledger (server/usage-ledger.ts), one row per day, AI, chat and task. Only AIs whose programs
- * report tokens show up: today that's Claude Code.
+ * report tokens show up: today that's Claude Code and OpenCode (which runs OpenRouter and Your own API too).
  */
 import type { AgentId, Snapshot, TokenUse } from './types.js';
 import { totalTokens } from './token-use.js';

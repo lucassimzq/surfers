@@ -13,6 +13,9 @@ export type SecretName =
   | 'openai'
   | 'xai'
   | 'gemini'
+  | 'openrouter'
+  | 'opencode'
+  | `api:${string}`
   | 'relay-token'
   | 'relay-key'
   | `remote-relay-token-${string}`

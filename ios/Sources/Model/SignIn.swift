@@ -15,7 +15,8 @@ enum SignIn {
     }
 
     /// What stopped working is an API key (or Gemini, which only takes one): that's changed on the Mac, not signed in.
-    static func isKey(_ agent: String, _ a: AgentInfo?) -> Bool { agent == "gemini" || a?.expired == "key" }
+    /// OpenRouter's browser sign-in hands over a new key by itself, so it's signed in to like a plan (needsNewKey on the Mac).
+    static func isKey(_ agent: String, _ a: AgentInfo?) -> Bool { agent == "gemini" || (a?.expired == "key" && agent != "openrouter") }
 
     static func title(_ agent: String, _ a: AgentInfo?) -> String {
         let name = Words.agent(agent)

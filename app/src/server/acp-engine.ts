@@ -13,6 +13,9 @@
  * - Antigravity: Google's Antigravity CLI, `agy acp` (antigravity.ts). Signs in with your Google AI plan in its
  *   own browser flow and keeps the sign-in itself, or uses a Gemini API key. Like Gemini, the app's instructions
  *   start the first message; auto mode is its own `auto` mode.
+ * - OpenCode: `opencode acp` (opencode.ts), for OpenCode's own models, OpenRouter and Your own API. The app hands it the
+ *   providers, permission rules and keys for each turn; model and effort are session config options. Like Gemini, the
+ *   app's instructions start the first message, and it stops when the turn ends. Run against OpenCode's free models.
  *
  * Written against ACP schema 0.16 (the version Gemini CLI uses) and both programs' docs and code (Nov 2026).
  * Not run against either service yet.
@@ -21,8 +24,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentModel, Effort } from '../shared/types.js';
-import { ALL_EFFORTS } from '../shared/types.js';
+import type { AgentId, AgentModel, Effort, TokenUse } from '../shared/types.js';
+import { AGENTS, ALL_EFFORTS, isOpencodeAgent } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, LiveTurn, MovedEnd, TurnRequest, TurnResult } from './engine.js';
@@ -33,7 +36,8 @@ import { type KeepOptions, type KeptProgram, KeptPrograms } from './kept-program
 import type { McpRunConfig } from './mcp.js';
 import { NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
-import { clearTemp, MAC } from './platform.js';
+import { alive, clearTemp, isWin, killTree, MAC } from './platform.js';
+import { folderInstructions, leftRunning, opencodeAsk, opencodeEnv, opencodeMcpTool, ownServers, priceOf, refusedPrompt, SessionCosts, shellWrapper } from './opencode.js';
 import { type FolderPrograms, folderPrograms } from './folder-programs.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
@@ -41,7 +45,15 @@ import { TurnTiming } from './turn-timing.js';
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
 
-export type AcpAgent = 'grok' | 'gemini' | 'antigravity';
+export type AcpAgent = 'grok' | 'gemini' | 'antigravity' | 'opencode';
+
+/** What OpenCode is started with for one turn (opencode.ts opencodeSetup), with the model's price when known. */
+export interface OpencodePrep {
+  config: Record<string, unknown>;
+  env: Record<string, string>;
+  model: string;
+  price?: { in: number; out: number };
+}
 
 export interface AcpSetup {
   agent: AcpAgent;
@@ -51,15 +63,21 @@ export interface AcpSetup {
   dataDir: string;
   /** Antigravity: signed in with a Google account, so it runs on the plan and the API key is left out. */
   signedIn?(): Promise<boolean>;
+  /** OpenRouter: what a key that works has left of its limit. Fails when OpenRouter refuses the key. */
+  askKey?(key: string): Promise<{ left?: number }>;
+  /** OpenCode: the providers, keys and model for this turn's AI (OpenCode, OpenRouter or Your own API). */
+  prepare?(req: { agent: AgentId; model: string; agentKey?: string; servers: string[]; instructions: string[] }): Promise<OpencodePrep>;
 }
 
-const LABEL: Record<AcpAgent, string> = { grok: 'Grok', gemini: 'Gemini', antigravity: 'Antigravity' };
+const LABEL: Record<AcpAgent, string> = { grok: 'Grok', gemini: 'Gemini', antigravity: 'Antigravity', opencode: 'OpenCode' };
 /** Google's settings that would steer agy or Gemini CLI away from the sign-in or key the app picked. */
 const GOOGLE_ENV = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_GEMINI_BASE_URL'];
 
 /** The command line for one session. */
 export function acpArgs(agent: AcpAgent, req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots'>): string[] {
   if (agent === 'grok') return ['agent', ...(req.model ? ['--model', req.model] : []), 'stdio'];
+  // OpenCode takes its model per session (session/set_config_option) and its folders from the session's cwd.
+  if (agent === 'opencode') return ['acp'];
   const dirs = [...new Set([...(req.writeRoots || []), ...(req.extraDirs || [])])];
   // agy picks its model per session (session/set_config_option), not on the command line.
   if (agent === 'antigravity') return ['acp', ...dirs.flatMap((d) => ['--add-dir', d])];
@@ -113,6 +131,9 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   const raw = (tc?.rawInput && typeof tc.rawInput === 'object' ? tc.rawInput : {}) as Record<string, any>;
   const mcp = tc?._meta?.['gemini-cli']?.mcp;
   if (mcp?.server_name && mcp?.tool_name) return { name: `mcp__${mcp.server_name}__${mcp.tool_name}`, inputs: [raw] };
+  // OpenCode sends its own name for the tool along, the same through the whole call.
+  const mcpTool = opencodeMcpTool(tc?.name, servers);
+  if (mcpTool) return { name: mcpTool, inputs: [raw] };
   // Antigravity titles MCP tools "Run mcp_<server>_<tool>" with single underscores, so it only reads for servers we know.
   const agy = String(tc?.title || '').trim().match(/^(?:Run\s+)?mcp_(\S+)$/);
   if (agy) {
@@ -155,11 +176,14 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   }
 }
 
+/** A tool of one of your own MCP servers, whatever it's called: one named like the app's is still asked about. */
+const isYours = (name: string, servers: string[]) => servers.some((s) => s !== TOOLS_SERVER && name.startsWith(`mcp__${s}__`));
+
 /** One plain step for the task's list, from an ACP tool call. `own` are the app's tool names, however the agent titles them. */
 export function acpStep(tc: any, own: string[] = [], servers: string[] = []): { text: string; tool: string } | null {
   const p = permissionFor(tc, '/', servers);
   const first = p.inputs[0] || {};
-  const mine = tc?.kind === 'other' || !tc?.kind ? own.find((n) => p.name === n || p.name.endsWith('__' + n)) : undefined;
+  const mine = (tc?.kind === 'other' || !tc?.kind) && !isYours(p.name, servers) ? own.find((n) => p.name === n || p.name.endsWith('__' + n)) : undefined;
   if (mine) {
     const s = stepFor(`mcp__${TOOLS_SERVER}__` + mine, first as Record<string, any>);
     return s ? { text: s, tool: `mcp__${TOOLS_SERVER}__` + mine } : null;
@@ -183,6 +207,46 @@ interface Turn {
 /** News that it is at work, not only about itself (its commands, its settings). */
 const AT_WORK = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call']);
 
+/** What a turn's questions led to so far. */
+interface Asks {
+  /** Allowed calls: OpenCode asks twice about one that also reaches outside its folder. */
+  allowed: Set<string>;
+  /** Why the latest calls were refused, for OpenCode, which isn't told by its own question. */
+  refused: string[];
+}
+/** How often one turn goes on after a refusal. */
+const MAX_REFUSALS = 8;
+/** Goes with the result of a command OpenCode may have told about already, so its answer isn't said twice. */
+const ALREADY = 'If your last message already covers this, reply with only: DONE';
+const isDone = (text: string) => /^\W*done\W*$/i.test(text.trim());
+
+/** Stops a command OpenCode moved aside, and what it started: OpenCode gives each one a process group of its own. */
+function stopCommand(pid: number): void {
+  try {
+    if (!isWin) return void process.kill(-pid, 'SIGTERM');
+  } catch {
+    // Not a group: just the process.
+  }
+  killTree(pid);
+}
+
+/** The end of a file, or nothing when it can't be read. */
+function tailOf(file: string, bytes = 8000): string | undefined {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, bytes));
+      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      return buf.toString('utf8').trimEnd() || undefined;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 /** The program with one conversation open. */
 class AcpProgram implements KeptProgram {
   rpc?: RpcProcess;
@@ -190,6 +254,9 @@ class AcpProgram implements KeptProgram {
   caps: any = {};
   /** None between turns: a program that starts working on its own then is stopped. */
   turn?: Turn;
+
+  /** OpenCode: what it was started with. */
+  prep?: OpencodePrep;
 
   constructor(readonly tools: TurnToolHandle) {}
 
@@ -248,6 +315,14 @@ export class AcpEngine implements Engine {
     return LABEL[this.setup.agent];
   }
 
+  /** The name a turn's errors use: OpenRouter or Your own API when OpenCode runs them, so you know which to check. */
+  private labelOf(agent?: AgentId) {
+    return this.setup.agent === 'opencode' && agent && isOpencodeAgent(agent) ? AGENTS[agent].label : this.label;
+  }
+
+  /** Each OpenCode session's running cost, so a turn's own cost can be worked out. */
+  private costs = new SessionCosts();
+
   /**
    * Gemini's own home folder, so it never touches your ~/.gemini: set to use an API key, and to leave a folder's own
    * settings, tool servers and hooks alone (folder trust, which nobody grants here).
@@ -289,9 +364,14 @@ export class AcpEngine implements Engine {
   }
 
   /** Starts the program, says hello and signs in. The caller stops it. */
-  async open(req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots' | 'agentKey' | 'env'>, cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}): Promise<{ rpc: RpcProcess; init: any }> {
+  async open(
+    req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots' | 'agentKey' | 'env'> & Partial<Pick<TurnRequest, 'agent' | 'permissionMode' | 'role' | 'mcpServers'>>,
+    cwd: string,
+    o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {},
+  ): Promise<{ rpc: RpcProcess; init: any; prep?: OpencodePrep }> {
     const bin = await this.setup.find();
     if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings > AI, choose Install.`);
+    if (this.setup.agent === 'opencode') return this.openOpencode(bin, req, cwd, o);
     if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings > AI.');
     // Antigravity and Grok on your plan leave the API key out, so the plan (and its full model list) is what they use.
     const plan = (this.setup.agent === 'antigravity' || this.setup.agent === 'grok') && !!(await this.setup.signedIn?.());
@@ -306,6 +386,24 @@ export class AcpEngine implements Engine {
       }, 60_000);
       if (this.setup.agent !== 'grok' && key) await rpc.request('authenticate', { methodId: 'gemini-api-key', _meta: { 'api-key': key } }, 60_000);
       return { rpc, init };
+    } catch (e) {
+      rpc.stop();
+      throw e;
+    }
+  }
+
+  /** Starts OpenCode for one turn, with that turn's providers, keys and rules (opencode.ts). Nothing to sign in to. */
+  private async openOpencode(bin: string, req: Parameters<AcpEngine['open']>[0], cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]>): Promise<{ rpc: RpcProcess; init: any; prep: OpencodePrep }> {
+    if (!this.setup.prepare) throw new Error('OpenCode can’t run here.');
+    const prep = await this.setup.prepare({ agent: req.agent || 'opencode', model: req.model, agentKey: req.agentKey, servers: Object.keys(req.mcpServers || {}), instructions: folderInstructions([cwd, ...(req.writeRoots || [])]) });
+    const home = path.join(this.setup.dataDir, 'opencode');
+    // Commands get your own folders back through this shell (opencode.ts); Windows has no XDG folders to give back.
+    const env = opencodeEnv({ ...process.env, ...req.env }, home, prep, isWin ? process.env.SHELL || '' : shellWrapper(home));
+    if (isWin) for (const k of ['SHELL', 'SURFERS_SHELL']) if (!env[k]) delete env[k];
+    const rpc = new RpcProcess(bin, acpArgs('opencode', req), { cwd, env, jsonrpcField: true, procs: this.procs, ...o });
+    try {
+      const init = await rpc.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'surfers', title: 'Surfers', version: '0.1.0' } }, 60_000);
+      return { rpc, init, prep };
     } catch (e) {
       rpc.stop();
       throw e;
@@ -356,7 +454,7 @@ export class AcpEngine implements Engine {
   /** The models this agent offers: a throwaway session in an empty folder, read, then stopped. */
   async models(key?: string): Promise<AgentModel[]> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-models-'));
-    const { rpc } = await this.open({ model: '', extraDirs: [], agentKey: key }, dir);
+    const { rpc } = await this.open({ model: '', extraDirs: [], agentKey: key, ...(this.setup.agent === 'opencode' ? { agent: 'opencode' as const } : {}) }, dir);
     try {
       return acpModels(await rpc.request('session/new', { cwd: dir, mcpServers: [] }, 60_000));
     } finally {
@@ -407,11 +505,13 @@ export class AcpEngine implements Engine {
 
   /** Starts the program and opens the conversation in it: the one it was given, or a new one (`fresh`). */
   private async begin(req: TurnRequest, program: AcpProgram, timing: TurnTiming): Promise<{ sessionId: string; fresh: boolean }> {
-    const { rpc, init } = await this.open(req, req.cwd, { onNotification: program.onNotification, onRequest: program.onRequest });
+    const { rpc, init, prep } = await this.open(req, req.cwd, { onNotification: program.onNotification, onRequest: program.onRequest });
     program.rpc = rpc;
+    program.prep = prep;
     timing.spawned();
     const caps = (program.caps = init?.agentCapabilities || {});
-    const mcpServers = acpMcpServers(program.tools, req.mcpServers, caps.mcpCapabilities);
+    let mcpServers = acpMcpServers(program.tools, req.mcpServers, caps.mcpCapabilities);
+    if (prep) mcpServers = ownServers(mcpServers, path.join(this.setup.dataDir, 'opencode'), Object.keys(prep.env));
     const auto = req.role === 'task' && req.permissionMode === 'auto';
     let sessionId = req.sessionId || '';
     let fresh = true;
@@ -424,7 +524,19 @@ export class AcpEngine implements Engine {
       const meta = this.setup.agent === 'grok' ? { _meta: { rules: req.system, ...(auto ? { autoMode: true } : {}) } } : {};
       const s = (newSession = await rpc.request('session/new', { cwd: req.cwd, mcpServers, ...meta }, 120_000));
       sessionId = String(s?.sessionId || '');
-      if (!sessionId) throw new Error(`${this.label} didn’t start a conversation.`);
+      if (!sessionId) throw new Error(`${this.labelOf(req.agent)} didn’t start a conversation.`);
+    }
+    if (this.setup.agent === 'opencode' && prep?.model) {
+      // OpenCode takes its model and effort per session, as config options.
+      const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+      const configId = opts.find((o) => o?.category === 'model' || o?.id === 'model')?.id || 'model';
+      const r: any = await rpc.request('session/set_config_option', { sessionId, configId, value: prep.model }, 15_000).catch((e) => {
+        throw new Error(`${this.labelOf(req.agent)} couldn’t switch to ${req.model || prep.model}: ${String((e as Error).message || '').slice(0, 200)}`);
+      });
+      // The effort choices belong to the model, so they're read from the answer to the switch.
+      const after: any[] = Array.isArray(r?.configOptions) ? r.configOptions : opts;
+      const effortId = after.find((o) => o?.category === 'thought_level' || o?.id === 'effort')?.id;
+      if (effortId && EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: effortId, value: req.effort }, 15_000).catch(() => undefined);
     }
     if (this.setup.agent === 'grok') {
       const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
@@ -461,22 +573,42 @@ export class AcpEngine implements Engine {
     let stale = false;
     const question: RequestHandler = (method, p) => {
       began = true;
-      return this.answer(method, p, req);
+      return this.answer(method, p, req, asks);
     };
+    const asks: Asks = { allowed: new Set(), refused: [] };
+    let refusals = 0;
     /** Commands still going. One that outlives the turn ends with the program, as before: then it isn't left open. */
     const going = new Set<string>();
     let text = '';
     let thought = '';
+    /** The message the words belong to, where the AI says so (OpenCode). */
+    let saying: unknown;
+    /** How often the app sent OpenCode on: after a refusal, or with the result of a command it left running. */
+    let nudges = 0;
     const flush = () => {
       if (thought.trim()) req.onThinking?.(thought.trim());
-      if (text.trim()) req.onText(text.trim());
+      if (text.trim() && !(nudges && isDone(text))) req.onText(text.trim());
       text = '';
       thought = '';
     };
     const grok = this.setup.agent === 'grok';
+    const opencode = this.setup.agent === 'opencode';
+    const label = this.labelOf(req.agent);
+    /** OpenCode's running cost for the conversation, and its tool calls announced before their input is known. */
+    let costTotal: number | undefined;
+    const unsaid = new Map<string, any>();
     /** Prompts it hasn't answered yet. Antigravity ends the first at once when you send another: its turn goes on in that. */
     let asking = 0;
-    let last: { stopReason?: string } | undefined;
+    let last: { stopReason?: string; usage?: unknown } | undefined;
+    /** What each prompt of the turn used (OpenCode). */
+    const used: any[] = [];
+    let counted = false;
+    const count = (isNew: boolean) => {
+      if (opencode && !counted) this.tokens(used, sessionId!, isNew, costTotal, program.prep?.price, req);
+      counted = true;
+    };
+    /** Commands OpenCode moved aside at their timeout, by call. It says nothing when one ends, so its process is watched. */
+    const left = new Map<string, { pid: number; timer: NodeJS.Timeout }>();
     let wrong: Error | undefined;
     /** Grok's own word that it is at work: it starts a turn by itself when a background command ends. */
     let busy = false;
@@ -516,15 +648,33 @@ export class AcpEngine implements Engine {
       // Antigravity has no way to stop one command; its Stop is the whole turn's.
       req.onMoved?.({ id, command, startedAt: since.get(id), ...(task ? { stop: () => void program.rpc?.request('_x.ai/task/kill', { sessionId, taskId: task }, 10_000).catch(() => undefined) } : {}) });
     };
+    /** Keeps the turn going until a command OpenCode moved aside has ended, then gives it the result. */
+    const watch = (id: string, on: { pid: number; file?: string }) => {
+      const command = commands.get(id) || 'Command';
+      let stopped = false;
+      moved.set(id, { command, outlived: true });
+      req.onMoved?.({ id, command, startedAt: since.get(id), stop: () => ((stopped = true), stopCommand(on.pid)) });
+      const timer = setInterval(() => {
+        if (alive(on.pid)) return;
+        clearInterval(timer);
+        left.delete(id);
+        // OpenCode wakes for it by itself too, but never says when it is through: the app's message has an answer to wait for.
+        ended(id, { exitCode: null, ...(stopped ? { stopped } : {}), tail: on.file ? tailOf(on.file) : undefined });
+        results.push(ALREADY);
+      }, 500);
+      left.set(id, { pid: on.pid, timer });
+    };
     const send = (prompt: any[], first = false) => {
       asking++;
       void program.rpc!.request('session/prompt', { sessionId, prompt }).then(
         (r) => {
           last = r;
+          if (r?.usage) used.push(r.usage);
         },
         (e) => {
           // One you sent mid-turn that it wouldn't take: the turn goes on, and the app gives it the message again after.
-          if (first) wrong = e;
+          // OpenCode only gets the app's own: what goes wrong with one is what went wrong with the turn.
+          if (first || opencode) wrong = e;
         },
       ).finally(() => {
         asking--;
@@ -532,7 +682,8 @@ export class AcpEngine implements Engine {
       });
     };
     const blocks = (words: string, files: TurnRequest['attachments'] = []) => {
-      const out: any[] = [{ type: 'text', text: words }];
+      // OpenCode takes a message that starts with / as a command of its own ("/review"), and answers nothing.
+      const out: any[] = [{ type: 'text', text: opencode && /^\s*\//.test(words) ? '[Message]\n' + words : words }];
       if (program.caps.promptCapabilities?.image) for (const f of files.filter(inlineImage)) out.push({ type: 'image', mimeType: f.mime, data: fs.readFileSync(f.path).toString('base64') });
       return out;
     };
@@ -618,6 +769,8 @@ export class AcpEngine implements Engine {
             timing.replied();
           }
           if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
+            if (opencode && u.messageId !== saying && text) flush();
+            saying = u.messageId;
             text += u.content.text || '';
             // Words as they are written, for the live bubble (M06); flush() still sends the whole block.
             if (u.content.text) req.onTextDelta?.(u.content.text);
@@ -627,6 +780,14 @@ export class AcpEngine implements Engine {
           } else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
             thought += u.content.text || '';
             beat('Thinking');
+          } else if (opencode && u.sessionUpdate === 'usage_update') {
+            if (typeof u.used === 'number' && u.used > 0) req.onContext?.(u.used);
+            if (typeof u.size === 'number' && u.size > 0) req.onWindow?.(u.size);
+            if (typeof u.cost?.amount === 'number') costTotal = u.cost.amount;
+          } else if (opencode && (u.sessionUpdate === 'tool_call' || unsaid.has(String(u.toolCallId)))) {
+            if (u.sessionUpdate === 'tool_call') flush();
+            req.onActivity?.();
+            this.opencodeStep(u, unsaid, req);
           } else if (u.sessionUpdate === 'tool_call') {
             flush();
             req.onActivity?.();
@@ -645,6 +806,11 @@ export class AcpEngine implements Engine {
           if (u.toolCallId && (u.status === 'completed' || u.status === 'failed')) {
             const id = String(u.toolCallId);
             going.delete(id);
+            const on = opencode ? leftRunning(u) : undefined;
+            if (on) {
+              if (!left.has(id)) watch(id, on);
+              return;
+            }
             // Grok calls it completed as soon as it has moved aside; task_completed says when it really ends.
             if (moved.has(id) && !moved.get(id)!.task) {
               const out = (Array.isArray(u.content) ? u.content : []).map((c: any) => c?.content?.text || '').join('\n');
@@ -660,7 +826,7 @@ export class AcpEngine implements Engine {
       // It couldn't open the earlier session (no session/load, or the load failed): the new one starts from the app's recap.
       const recap = fresh && req.sessionId ? req.fallback || '' : '';
       void rpc.exited.then(() => {
-        wrong ??= new Error(rpc.lastWords() || `${this.label} stopped.`);
+        wrong ??= new Error(rpc.lastWords() || `${label} stopped.`);
         changed();
       });
       send(blocks(lead + recap + req.prompt, req.attachments), true);
@@ -669,6 +835,13 @@ export class AcpEngine implements Engine {
       for (;;) {
         await until(() => !asking || !!wrong);
         if (wrong) throw wrong;
+        // OpenCode ends its turn at a refusal, without the reason: it gets that and goes on. Not for ever, if all it wants is refused.
+        if (!req.signal.aborted && last?.stopReason === 'cancelled' && asks.refused.length && refusals < MAX_REFUSALS) {
+          refusals++;
+          flush();
+          send(blocks(refusedPrompt(asks.refused.splice(0))));
+          continue;
+        }
         if (req.signal.aborted || last?.stopReason !== 'end_turn' || limitNotice(text)) break;
         flush();
         for (const c of moved.values()) c.outlived = true;
@@ -692,18 +865,28 @@ export class AcpEngine implements Engine {
         }
         if (asking) continue;
         if (!results.length) break;
+        if (opencode) nudges++;
         send(blocks(results.splice(0).join('\n\n')));
       }
+      if (opencode && req.signal.aborted && asking) {
+        // Stopped: its answer still says what the turn used, for a moment.
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, 1000);
+          changed = () => void (asking || (clearTimeout(t), r()));
+        });
+      }
       const done = last;
+      count(fresh);
       // Antigravity says it ran out of quota as a plain reply ("⚠ Individual quota reached…") and ends the turn as
       // usual. That is an error, not the task's answer.
       const limit = limitNotice(text);
       if (limit) text = '';
       flush();
-      if (limit && !req.signal.aborted) return { sessionId, error: this.friendly(limit) };
+      if (limit && !req.signal.aborted) return { sessionId, error: this.friendly(limit, req.agent) };
+      if (!req.signal.aborted && done?.stopReason === 'cancelled' && refusals) return { sessionId, error: `${label} kept asking for things that weren’t allowed. Tell it another way to go, or allow them.` };
       if (req.signal.aborted || done?.stopReason === 'cancelled') return { sessionId, error: 'Stopped' };
-      if (done?.stopReason === 'refusal') return { sessionId, error: `${this.label} declined to go on with this.` };
-      if (done?.stopReason === 'max_tokens' || done?.stopReason === 'max_turn_requests') return { sessionId, error: `${this.label} stopped: it reached its length limit. Ask it to continue.` };
+      if (done?.stopReason === 'refusal') return { sessionId, error: `${label} declined to go on with this.` };
+      if (done?.stopReason === 'max_tokens' || done?.stopReason === 'max_turn_requests') return { sessionId, error: `${label} stopped: it reached its length limit. Ask it to continue.` };
       well = true;
       return { sessionId };
     } catch (e) {
@@ -713,16 +896,27 @@ export class AcpEngine implements Engine {
         stale = true;
         return undefined;
       }
+      if (opencode) {
+        if (sessionId) count(false);
+        const trouble = opencodeTrouble((e as Error).message, req.agent, !!req.agentKey);
+        // Refused with an OpenRouter key: only OpenRouter knows whether that's the key, or what it may do.
+        const key = trouble.signIn && req.agent === 'openrouter' && req.agentKey ? await this.setup.askKey?.(req.agentKey).catch(() => undefined) : undefined;
+        return { sessionId, ...(key ? { error: openrouterRefusal(key.left) } : trouble) };
+      }
       // ACP's auth_required is error -32000; the agents also pass on their API's 401s and "API key not valid".
       if ((e as { code?: number }).code === -32000 || isSignInError((e as Error).message)) {
         return { sessionId, error: signInLine(this.label, this.setup.agent === 'gemini' || req.agentKey ? 'key' : 'plan'), signIn: true };
       }
-      return { sessionId, error: this.friendly((e as Error).message) };
+      return { sessionId, error: this.friendly((e as Error).message, req.agent) };
     } finally {
       req.signal.removeEventListener('abort', stop);
       clearTimeout(settle);
       req.onLive?.(undefined);
       for (const id of moved.keys()) req.onMovedEnd?.(id, { exitCode: null, stopped: true });
+      for (const c of left.values()) {
+        clearInterval(c.timer);
+        stopCommand(c.pid);
+      }
       if (!stale) timing.end();
       program.turn = undefined;
       if (this.kept && !req.oneOff && sessionId && well && !going.size && build === this.build) {
@@ -733,38 +927,120 @@ export class AcpEngine implements Engine {
   }
 
   /** The agent's questions: permission prompts go through the app's rules and cards. Nothing else is offered. */
-  private async answer(method: string, p: any, req: TurnRequest): Promise<unknown> {
+  private async answer(method: string, p: any, req: TurnRequest, asks: Asks): Promise<unknown> {
     if (method !== 'session/request_permission') throw Object.assign(new Error('Not supported: ' + method), { code: -32601 });
     const options: any[] = Array.isArray(p?.options) ? p.options : [];
     const pick = (kinds: string[]) => kinds.map((k) => options.find((o) => o?.kind === k)).find(Boolean);
-    const what = permissionFor(p?.toolCall, req.cwd, Object.keys(req.mcpServers || {}));
+    const servers = Object.keys(req.mcpServers || {});
+    const opencode = this.setup.agent === 'opencode';
+    const what = opencode ? opencodeAsk(p?.toolCall, req.cwd, servers) : permissionFor(p?.toolCall, req.cwd, servers);
+    if ('refuse' in what) {
+      asks.refused.push(what.refuse);
+      const o = pick(['reject_once', 'reject_always']);
+      return o ? { outcome: { outcome: 'selected', optionId: o.optionId } } : { outcome: { outcome: 'cancelled' } };
+    }
     // The app's own tools never need a second OK, however the agent names them.
     const title = String(p?.toolCall?.title || '');
     // Only for tool calls of no known kind: a command or edit that mentions "remember" is still a command or edit.
-    const known = ['Bash', 'Edit', 'Read', 'Grep', 'WebFetch', 'TodoWrite'].includes(what.name);
-    const ours = !known && req.tools.some((t) => what.name === t.name || what.name.endsWith('__' + t.name) || title === t.name || title.endsWith('/' + t.name) || title.endsWith('__' + t.name));
-    let allow = what.name.startsWith(`mcp__${TOOLS_SERVER}__`) || ours;
+    const known = ['Bash', 'Edit', 'Read', 'Glob', 'Grep', 'WebFetch', 'TodoWrite'].includes(what.name);
+    const ours = !opencode && !known && !isYours(what.name, servers) && req.tools.some((t) => what.name === t.name || what.name.endsWith('__' + t.name) || title === t.name || title.endsWith('/' + t.name) || title.endsWith('__' + t.name));
+    const call = opencode && p?.toolCall?.toolCallId ? JSON.stringify([p.toolCall.toolCallId, what]) : '';
+    let allow = what.name.startsWith(`mcp__${TOOLS_SERVER}__`) || ours || (!!call && asks.allowed.has(call));
     if (!allow) {
       allow = true;
       for (const input of what.inputs) {
-        const r = await req.canUseTool(what.name, input);
+        // In auto mode OpenCode has no check of its own, so it asks about the same things as always: the app's rules
+        // still refuse, or ask you, and what they leave open goes ahead.
+        const rule = opencode && req.role === 'task' && req.permissionMode === 'auto' && req.preCheck ? req.preCheck(what.name, input) || { decision: 'allow' as const } : undefined;
+        const r = rule?.decision === 'allow' ? ({ allow: true } as const) : await req.canUseTool(what.name, input);
         if (!r.allow) {
+          if (opencode) asks.refused.push(r.message);
           allow = false;
           break;
         }
       }
+      if (allow && call) asks.allowed.add(call);
     }
     const o = allow ? pick(['allow_once', 'allow_always']) : pick(['reject_once', 'reject_always']);
     return o ? { outcome: { outcome: 'selected', optionId: o.optionId } } : { outcome: { outcome: 'cancelled' } };
   }
 
-  private friendly(text: string): string {
+  /**
+   * OpenCode announces a tool before its input is known ("read", {}): the step waits for the update that has it.
+   */
+  private opencodeStep(u: any, unsaid: Map<string, any>, req: TurnRequest) {
+    const id = String(u.toolCallId);
+    const first = unsaid.get(id) || {};
+    const tc = { ...first, ...u, kind: u.kind || first.kind, title: u.title || first.title, rawInput: hasInput(u) ? u.rawInput : first.rawInput || u.rawInput };
+    if (!hasInput(tc) && u.status !== 'completed' && u.status !== 'failed') return void unsaid.set(id, tc);
+    unsaid.delete(id);
+    const s = acpStep(tc, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
+    if (s) req.onStep(s.text, s.tool);
+  }
+
+  /**
+   * OpenCode's tokens for the turn (each session/prompt's usage) with its cost: OpenCode's own figure when it has one, else
+   * the model's listed price. Reported as a turn on its own (no session id), so it counts in full.
+   */
+  private tokens(used: any[], sessionId: string, fresh: boolean, costTotal: number | undefined, price: OpencodePrep['price'], req: TurnRequest) {
+    const n = (k: string) => used.reduce((sum, u) => sum + (typeof u?.[k] === 'number' && Number.isFinite(u[k]) && u[k] > 0 ? u[k] : 0), 0);
+    const t: TokenUse = { input: n('inputTokens'), cacheWrite: n('cachedWriteTokens'), cacheRead: n('cachedReadTokens'), output: n('outputTokens') + n('thoughtTokens') };
+    if (!t.input && !t.output && !t.cacheRead) return;
+    const own = this.costs.turn(sessionId, costTotal, fresh);
+    const cost = own || priceOf(t, price);
+    req.onTokens?.(undefined, cost ? { ...t, cost } : t);
+  }
+
+  private friendly(text: string, agent?: AgentId): string {
     if (/Settings > AI\b/.test(text)) return text; // already says what to do
+    if (this.setup.agent === 'opencode') return opencodeTrouble(text, agent).error;
     if (isSignInError(text)) return signInLine(this.label, this.setup.agent === 'gemini' ? 'key' : 'plan');
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
     return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
   }
 }
+
+/** A tool call that already says what it works on: some input, or files it touches. */
+const hasInput = (tc: any) => {
+  const r = tc?.rawInput;
+  // OpenCode's shell starts out knowing only its folder ({ cwd }): the command comes in the next update.
+  if (tc?.kind === 'execute') return typeof r?.command === 'string' && !!r.command.trim();
+  return (!!r && typeof r === 'object' && Object.keys(r).length > 0) || (Array.isArray(tc?.locations) && tc.locations.length > 0);
+};
+
+/**
+ * OpenCode's errors in plain words, naming the AI to check: OpenCode, OpenRouter or Your own API. A refused OpenRouter or
+ * OpenCode key is `signIn`, so the chat shows its Update API key card. Your own API's endpoints each have a key of their
+ * own, so one refused key only fails the turn: the other endpoints still work.
+ */
+export function opencodeTrouble(text: string, agent?: AgentId, onKey = false): { error: string; signIn?: true } {
+  const a = agent && isOpencodeAgent(agent) ? agent : 'opencode';
+  const label = AGENTS[a].label;
+  const say = (error: string) => ({ error });
+  if (/Settings > AI\b/.test(text)) return say(text); // already says what to do
+  if (/\b402\b|insufficient (credits|balance|funds)|out of credit|payment required/i.test(text)) {
+    if (a === 'openrouter') return say('Your OpenRouter credit ran out. Top up at openrouter.ai/settings/credits, then try again.');
+    if (a === 'opencode') return say('Your OpenCode Console balance ran out. Top up at opencode.ai, then try again.');
+    return say('The endpoint says the account is out of credit. Top it up, then try again.');
+  }
+  // OpenCode says the same for a key that is wrong and one that may not do this (401 and 403): "provider authentication required".
+  if (isSignInError(text) || /\b403\b|authentication/i.test(text)) {
+    if (a === 'custom') return say('The endpoint refused the key, or the key may not use this model. Check it in Settings > AI.');
+    if (onKey) return { error: signInLine(label, 'key'), signIn: true };
+    if (a === 'openrouter') return say('OpenRouter needs a key. Add one in Settings > AI.');
+    return say('OpenCode’s free models turned this down. Try again, pick another model, or add a key in Settings > AI.');
+  }
+  if (/\b404\b/.test(text) && a === 'custom') return say('The endpoint didn’t find that model or URL. Check it in Settings > AI.');
+  if (/\b429\b|rate.?limit|too many requests|quota/i.test(text)) return say(`${label} says you’ve hit a limit for now: ${text.trim().slice(0, 200)}`);
+  if (/ECONNREFUSED|fetch failed|ENOTFOUND|connect/i.test(text) && a === 'custom') return say(`Couldn’t reach the endpoint (network error). If it runs on this ${MAC}, check it’s running, or check it in Settings > AI.`);
+  return say(text.replace(/^Internal error:\s*/i, '').trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${label} stopped without saying why.`);
+}
+
+/** OpenRouter turned a turn down although the key works. */
+export const openrouterRefusal = (left: number | undefined) =>
+  left !== undefined && left <= 0
+    ? 'The spending limit on your OpenRouter key is used up. Change it at openrouter.ai/settings/keys, or wait until it starts over.'
+    : 'OpenRouter turned this down, though your key works. The key may not use this model, or a content filter said no. Try another model.';
 
 /** A closing message that only says the agent's plan ran out ("⚠ Individual quota reached. … Resets in 4h"), or ''. */
 export function limitNotice(text: string): string {

@@ -82,7 +82,7 @@ function signal(pid: number, sig: NodeJS.Signals): boolean {
 
 /** Matches command lines belonging to any of the app's supported agent CLIs. */
 export function isAgentCommand(cmd: string): boolean {
-  return /(?:^|[\s/\\])(claude|codex|grok|gemini|agy)(?:$|[\s.])|claude-code|@anthropic-ai|@openai\/codex|@google\/gemini/i.test(cmd);
+  return /(?:^|[\s/\\])(claude|codex|grok|gemini|agy|opencode)(?:$|[\s.])|claude-code|@anthropic-ai|@openai\/codex|@google\/gemini/i.test(cmd);
 }
 
 /**

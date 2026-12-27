@@ -8,7 +8,8 @@
  * task asks you, once for each version of the files.
  *
  * The other AIs need none of this. Claude Code never gets a folder's settings from the app (claude-folder.ts). Codex,
- * Gemini CLI and Grok leave a folder's programs alone until you trust the folder there.
+ * Gemini CLI and Grok leave a folder's programs alone until you trust the folder there. OpenCode is started with a
+ * folder's settings and plugins switched off (opencode.ts).
  * Measured in December 2026 with agy 1.6.4, Codex 0.180.0, Gemini CLI 0.74.1 and Grok 2.0.13.
  */
 import crypto from 'node:crypto';

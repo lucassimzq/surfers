@@ -44,6 +44,18 @@ describe('plan cards', () => {
   });
 });
 
+describe('OpenRouter’s credit', () => {
+  it('fills up against the key’s own limit, warns when close, and says when it is used up', () => {
+    const at = (used: number, limit?: number) => ({ credit: { used, ...(limit ? { limit, left: limit - used } : {}) } });
+    expect(metersOf(at(4, 20), 'openrouter', NOW)).toMatchObject([{ name: 'Credit', pct: 20 }]);
+    expect(metersOf(at(4), 'openrouter', NOW)).toEqual([]);
+    expect([cardState(at(4, 20), 'openrouter', NOW), cardState(at(19, 20), 'openrouter', NOW), cardState(at(20, 20), 'openrouter', NOW)]).toEqual(['ok', 'close', 'limit']);
+    expect(usageAlerts({ openrouter: at(19, 20) }, NOW)).toMatchObject([{ tone: 'close', what: 'OpenRouter · Credit', line: 'is at 95%.' }]);
+    expect(usageAlerts({ openrouter: at(20, 20) }, NOW)).toMatchObject([{ tone: 'limit', what: 'OpenRouter' }]);
+    expect(usageAlerts({ openrouter: at(400) }, NOW)).toEqual([]);
+  });
+});
+
 describe('warnings', () => {
   it('puts limits first, then windows at 90% or more', () => {
     const alerts = usageAlerts(

@@ -668,7 +668,9 @@ export class McpLibrary {
     if (!t) return null;
     const server = this.serversFor(p, role).find((s) => s.key === t.key);
     if (!server) return null;
-    return { server, tool: t.tool, rule: server.rules[t.tool] || server.newTools };
+    // Some AIs' programs write a tool's other characters as _ ("issues.create" comes as "issues_create").
+    const tool = server.rules[t.tool] ? t.tool : Object.keys(server.rules).find((n) => n.replace(/[^a-zA-Z0-9_-]/g, '_') === t.tool) || t.tool;
+    return { server, tool, rule: server.rules[tool] || server.newTools };
   }
 
   /**

@@ -39,13 +39,14 @@ export const canStart = (stage: ConnectStage) => stage === 'choose' || stage ===
 /** The busy button's words. */
 export function busyLabel(id: AgentId, o: { downloading?: boolean; signedIn?: boolean } = {}): string {
   if (id === 'codex') return o.downloading ? 'Downloading Codex…' : 'Opening your browser…';
-  if (id === 'antigravity') return 'Opening your browser…';
+  if (id === 'antigravity' || id === 'openrouter') return 'Opening your browser…';
+  if (id === 'opencode') return 'Connecting…';
   if (id === 'claude' && o.signedIn) return 'Connecting…';
   return isMac ? 'Opening Terminal…' : 'Opening a console window…';
 }
 
 /** "Finish signing in, in your browser": where the agent's program waits for you. */
-export const waitLine = (id: AgentId) => (id === 'codex' || id === 'antigravity' ? 'Finish signing in, in your browser' : `Finish signing in, in ${TERMINAL}`);
+export const waitLine = (id: AgentId) => (id === 'codex' || id === 'antigravity' || id === 'openrouter' ? 'Finish signing in, in your browser' : `Finish signing in, in ${TERMINAL}`);
 
 /**
  * The plans whose makers' terms don't clearly allow other apps to run their program on your plan: the sheet says
@@ -61,8 +62,9 @@ export const PLAN_RISK: Partial<Record<AgentId, { maker: string; text: string }>
 export const planRiskSeenKey = (id: AgentId) => `surfers-plan-risk-seen:${id}`;
 
 /** The plan's name for "Projects can run on your … plan now." */
-const PLAN_NAME: Record<AgentId, string> = { codex: 'ChatGPT', grok: 'Grok', claude: 'Claude', gemini: 'Gemini', antigravity: 'Google AI' };
-export const doneLine = (id: AgentId) => `Projects can run on your ${PLAN_NAME[id]} plan now.`;
+const PLAN_NAME: Record<AgentId, string> = { codex: 'ChatGPT', grok: 'Grok', claude: 'Claude', gemini: 'Gemini', antigravity: 'Google AI', opencode: 'OpenCode', openrouter: 'OpenRouter', custom: 'own API' };
+export const doneLine = (id: AgentId) =>
+  id === 'opencode' ? 'Projects can run on OpenCode’s free models now.' : id === 'openrouter' ? 'Projects can run on OpenRouter now.' : `Projects can run on your ${PLAN_NAME[id]} plan now.`;
 
 /** How long the connected sheet stays before it closes by itself. */
 export const DONE_MS = 2500;

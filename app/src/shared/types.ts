@@ -19,9 +19,14 @@ export const EFFORTS = ALL_EFFORTS.slice(0, 5);
 /**
  * The agent that does a project's or task's work. Claude runs through the Agent SDK or your Claude Code;
  * the others run through their makers' own programs: OpenAI's Codex, xAI's Grok Build, Google's Gemini CLI and Google's Antigravity CLI.
+ * OpenCode, OpenRouter and Your own API (any OpenAI- or Anthropic-format URL) all run through OpenCode (opencode.ts).
  */
-export type AgentId = 'claude' | 'codex' | 'grok' | 'gemini' | 'antigravity';
-export const AGENT_IDS: AgentId[] = ['claude', 'codex', 'grok', 'gemini', 'antigravity'];
+export type AgentId = 'claude' | 'codex' | 'grok' | 'gemini' | 'antigravity' | 'opencode' | 'openrouter' | 'custom';
+export const AGENT_IDS: AgentId[] = ['claude', 'codex', 'grok', 'gemini', 'antigravity', 'opencode', 'openrouter', 'custom'];
+/** The AIs that run through OpenCode: its own models, OpenRouter's, and the endpoints you add. */
+export const OPENCODE_AGENTS = ['opencode', 'openrouter', 'custom'] as const;
+export type OpencodeAgent = (typeof OPENCODE_AGENTS)[number];
+export const isOpencodeAgent = (a: unknown): a is OpencodeAgent => OPENCODE_AGENTS.includes(a as OpencodeAgent);
 export const DEFAULT_AGENT: AgentId = 'claude';
 export const AGENTS: Record<AgentId, { label: string; program: string; maker: string }> = {
   claude: { label: 'Claude', program: 'Claude Code', maker: 'Anthropic' },
@@ -29,6 +34,9 @@ export const AGENTS: Record<AgentId, { label: string; program: string; maker: st
   grok: { label: 'Grok', program: 'Grok Build', maker: 'xAI' },
   gemini: { label: 'Gemini', program: 'Gemini CLI', maker: 'Google' },
   antigravity: { label: 'Antigravity', program: 'Antigravity CLI', maker: 'Google' },
+  opencode: { label: 'OpenCode', program: 'OpenCode', maker: 'OpenCode' },
+  openrouter: { label: 'OpenRouter', program: 'OpenCode', maker: 'OpenRouter' },
+  custom: { label: 'Your own API', program: 'OpenCode', maker: 'you' },
 };
 export const agentLabel = (a?: AgentId) => AGENTS[a || DEFAULT_AGENT]?.label || 'Claude';
 export const isAgent = (a: unknown): a is AgentId => typeof a === 'string' && (AGENT_IDS as string[]).includes(a);
@@ -58,6 +66,21 @@ export const AGENT_NOTES: Record<AgentId, { mark: '✓' | '≈' | '✕' | '?'; t
     { mark: '≈', text: 'Uses your Google AI plan, or your Gemini API key' },
     { mark: '?', text: 'Thinking summaries and helpers not checked yet' },
   ],
+  opencode: [
+    { mark: '≈', text: 'Works without helpers; auto mode follows the app’s rules' },
+    { mark: '≈', text: 'Free models, or your OpenCode Console key' },
+    { mark: '?', text: 'Developer mode doesn’t record it yet' },
+  ],
+  openrouter: [
+    { mark: '≈', text: 'Runs through OpenCode, without helpers; auto mode follows the app’s rules' },
+    { mark: '≈', text: 'Billed per use from your OpenRouter credit' },
+    { mark: '?', text: 'Some models handle tools better than others' },
+  ],
+  custom: [
+    { mark: '≈', text: 'Runs through OpenCode, without helpers; auto mode follows the app’s rules' },
+    { mark: '≈', text: 'Billed by whoever runs the endpoint' },
+    { mark: '?', text: 'The model must support tool calls' },
+  ],
 };
 
 /** A model an agent offers, read from the agent program. No efforts means the agent picks its own. */
@@ -72,6 +95,28 @@ export interface AgentModel {
   isDefault?: boolean;
   /** An older model the program still runs (Claude Code lists them by full id): kept usable, left out of menus. */
   older?: boolean;
+  /** US dollars per million tokens in and out, when the service lists prices (OpenRouter). */
+  price?: { in: number; out: number };
+  /** Which of your endpoints it comes from (Your own API), for the menu's headings. */
+  group?: string;
+}
+
+/**
+ * An endpoint under Your own API: any server that speaks OpenAI's Chat Completions or Anthropic's Messages format.
+ * Its key, if it needs one, is only in the Keychain (`api:<id>`).
+ */
+export interface ApiEndpoint {
+  id: string;
+  name: string;
+  baseUrl: string;
+  format: 'openai' | 'anthropic';
+  /** The model names it offers, from its own list when you added it, or typed in. */
+  models: string[];
+}
+
+/** An endpoint as Settings shows it. */
+export interface ApiEndpointView extends ApiEndpoint {
+  key: boolean;
 }
 
 /** The models to offer in menus. */
@@ -1536,6 +1581,8 @@ export interface PlanUsage {
   limits?: { name: string; until: number }[];
   /** When the numbers were last reported. */
   checkedAt?: number;
+  /** Pay-per-use credit in US dollars (OpenRouter): used so far, the key's limit and what's left of it, and today. */
+  credit?: { used: number; limit?: number; left?: number; today?: number };
 }
 
 /** A window that has reset since it was last reported counts as unused. */
@@ -1633,6 +1680,10 @@ export interface AppSettings {
   prAutofix?: boolean;
   /** Keep this computer awake while plugged in so remote devices (work PC, iPhone) can always reach it. */
   keepAwake?: boolean;
+  /** Your own API's endpoints (keys in the Keychain). */
+  apiEndpoints?: ApiEndpoint[];
+  /** OpenCode is connected on its free models (no OpenCode Console key needed). */
+  opencodeFree?: boolean;
 }
 
 /** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
@@ -1756,6 +1807,8 @@ export interface AgentView {
   expired?: 'plan' | 'key';
   /** On a plan: the account and organization it's signed in with, when its program says. Antigravity CLI doesn't. */
   account?: AgentAccount;
+  /** Your own API: the endpoints you added. */
+  endpoints?: ApiEndpointView[];
 }
 
 export interface AgentsView {

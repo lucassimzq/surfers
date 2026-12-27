@@ -166,6 +166,18 @@ describe('MCP servers', () => {
     expect((await api('GET', '/api/state')).tasks.find((t: any) => t.id === q.id).allowedTools).toEqual(['mcp__alpha__shout']);
   });
 
+  it('a tool with a dot in its name keeps its rule when an AI writes it with _', async () => {
+    app.mcp.probe = async () => [];
+    const a = await api('POST', '/api/mcp', { name: 'Alpha', url: 'https://a.dev/mcp' });
+    await api('PATCH', `/api/mcp/${a.id}`, { newTools: 'allow', rules: { 'issues.delete': 'block' } });
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    spy.calls = ['mcp__alpha__issues_delete', 'mcp__alpha__issues_list'];
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'build the thing' });
+    const task = await until(async () => spy.turns.find((t) => t.role === 'task'));
+    expect(task.answers['mcp__alpha__issues_delete']).toMatch(/blocked/);
+    expect(task.answers['mcp__alpha__issues_list']).toBe('allow');
+  });
+
   it.skipIf(WIN)('in Auto mode, keeps the app\'s own rules ahead of the check model', async () => {
     app.mcp.probe = async () => [];
     const a = await api('POST', '/api/mcp', { name: 'Alpha', url: 'https://a.dev/mcp' });

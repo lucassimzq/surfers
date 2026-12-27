@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The agent's own logo, as on the Mac (Sources/Assets.xcassets/agent-*.imageset, from Lobe Icons, MIT).
-/// OpenAI's, Grok's and Antigravity's are one-colour template images and draw in ink; Claude's and Gemini's keep their colours.
+/// OpenAI's, Grok's, Antigravity's, OpenCode's, OpenRouter's and Your own API's are one-colour template images and draw in ink;
+/// Claude's and Gemini's keep their colours.
 /// Unknown future agents show a neutral icon instead of falling back to Claude.
 struct AgentMark: View {
     let id: String?
@@ -16,6 +17,9 @@ struct AgentMark: View {
         case "grok": return "agent-grok"
         case "gemini": return "agent-gemini"
         case "antigravity": return "agent-antigravity"
+        case "opencode": return "agent-opencode"
+        case "openrouter": return "agent-openrouter"
+        case "custom": return "agent-custom"
         default: return nil
         }
     }

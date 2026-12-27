@@ -164,7 +164,7 @@ export interface MovedEnd {
 
 /** What an AI that doesn't hear by itself is told when a command that went on beside its turn has ended. */
 export const movedResult = (command: string, e: MovedEnd): string =>
-  `[The command \`${command.slice(0, 300)}\`, which went on in the background, has ${e.stopped ? 'been stopped' : `ended with exit code ${e.exitCode ?? 'unknown'}`}. This is its real result, whatever was said before.]\n\nLast lines of output:\n${outside('the command’s output', e.tail?.slice(-4000) || '(no output)')}\n\nCarry on from here.`;
+  `[The command \`${command.slice(0, 300)}\`, which went on in the background, has ${e.stopped ? 'been stopped' : e.exitCode === null ? 'ended' : `ended with exit code ${e.exitCode}`}. ${e.exitCode === null ? 'What it printed is below; go by any exit code you were given.' : 'This is its real result, whatever was said before.'}]\n\nLast lines of output:\n${outside('the command’s output', e.tail?.slice(-4000) || '(no output)')}\n\nCarry on from here.`;
 
 export interface TurnResult {
   sessionId?: string;
