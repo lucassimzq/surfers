@@ -595,18 +595,20 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge-on), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: grid; grid-template-columns: var(--ctl-s) minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: var(--ctl-s); }
-.composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
+/* One line: the hint keeps some width, and the model's name gives way to it first. */
+.composer-row { display: grid; grid-template-columns: var(--ctl-s) minmax(120px, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: var(--ctl-s); }
+.composer-row.no-plus { grid-template-columns: minmax(120px, 1fr) auto; }
 .composer-plus { grid-column: 1; grid-row: 1; width: var(--ctl-s); height: var(--ctl-s); display: flex; align-items: center; justify-content: center; }
 .composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
 .composer-send { grid-column: 3; grid-row: 1; height: var(--ctl-s); display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
 /* Expanded: the text on row 1 across the whole box, + / model / Send on row 2. */
-.composer.is-expanded .composer-row { grid-template-rows: auto var(--ctl-s); align-items: end; }
+.composer.is-expanded .composer-row { grid-template-columns: var(--ctl-s) minmax(0, 1fr) auto; grid-template-rows: auto var(--ctl-s); align-items: end; }
+.composer.is-expanded .composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
 .composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
-.composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
+.composer.is-expanded .composer-send { grid-row: 2; }
 .composer.is-expanded .rich-host { padding: 4px 8px 8px; }
 .composer.is-expanded .composer-row.no-plus .rich-host { padding: 4px 8px 8px 0; }
 .composer:has(.attach) .composer-in { padding-left: 7px; }
@@ -619,7 +621,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(300px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 /* Inline model chip beside Send: always visible at a glance, 1-click opens ModelMenu above the right edge. */
 .composer-model { display: flex; align-items: center; min-width: 0; }
-.model-chip { position: relative; height: var(--ctl-s); max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
+.model-chip { position: relative; min-width: 0; height: var(--ctl-s); max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
 .model-chip:hover:not(:disabled), .model-chip.open { background: var(--hover); color: var(--ink); }
 .model-chip.tone-close { background: color-mix(in srgb, var(--wait) 14%, transparent); color: var(--waitink); }
 .model-chip.tone-close:hover:not(:disabled), .model-chip.tone-close.open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
