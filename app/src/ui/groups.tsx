@@ -26,7 +26,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Badge, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -40,6 +40,7 @@ import { ChecklistCard, NextCard } from './task-cards';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
+import { Num } from './num';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -113,8 +114,8 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
             ) : (
               <span>{replyText(group.lastLine)}</span>
             )}
-            {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}>{live.workingCount}</span>}
-            {fresh > 0 ? <span className="nb">{fresh > 99 ? '99+' : fresh}</span> : group.unread && <span className="nb">New</span>}
+            {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}><Num v={live.workingCount} /></span>}
+            {fresh > 0 ? <Badge n={fresh} /> : group.unread && <span className="nb">New</span>}
             {needs && <NeedMark />}
           </span>
         </span>
@@ -1560,7 +1561,7 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
     <>
       <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
         <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
-        <b>{all.filter((x) => x.done).length}/{all.length}</b>
+        <b><Num v={`${all.filter((x) => x.done).length}/${all.length}`} /></b>
         <span className="pill-word">steps</span>
       </button>
       {shown && (

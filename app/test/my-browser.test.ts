@@ -398,7 +398,7 @@ describe('watching crew in Ego mode', () => {
     const js = { id: 3, name: 'Job Searcher: LinkedIn NZ', ownership: 'agent' };
     const other = { id: 4, name: 'Researcher: prices', ownership: 'agent' };
     expect(spaceFor('Job Searcher', [mine, js, other])).toEqual(js);
-    expect(spaceFor('Carddy', [mine, js, other])).toBeUndefined();
+    expect(spaceFor('Cards', [mine, js, other])).toBeUndefined();
     // A space crew opened without the prefix still shows when it's the only crew space.
     const bare = { id: 5, name: 'LinkedIn job search NZ AU', ownership: 'agent' };
     expect(spaceFor('Job Searcher', [mine, bare])).toEqual(bare);
@@ -474,7 +474,7 @@ describe('telling crew Spaces apart in Ego mode', () => {
     expect(spaceFor('Job Applier', [mine, a, b], [3], [2])).toEqual(b);
     // The only unclaimed crew Space still shows for a crew member with none known.
     expect(spaceFor('Job Applier', [mine, a, b], [], [2])).toEqual(b);
-    expect(spaceFor('Carddy', [mine, a, b], [], [2, 3])).toBeUndefined();
+    expect(spaceFor('Cards', [mine, a, b], [], [2, 3])).toBeUndefined();
   });
 
   it('spots Spaces opened without the crew member’s name', async () => {

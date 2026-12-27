@@ -7,6 +7,7 @@ import { api } from './api';
 import { AgentMark, useAgents } from './agents';
 import { Info, ago } from './set-row';
 import { LoadFailed, useLoaded } from './load-failed';
+import { Num } from './num';
 import { Icon } from './ui';
 import { useNow } from './usage';
 import { CLOSE_PCT, HOUR, cardState, hasPlan, metersOf, runsOutAt, usageAlerts, type Meter } from '../shared/usage-view';
@@ -70,7 +71,7 @@ function PlanCard({ agent, u, view, now }: { agent: AgentId; u: PlanUsage; view?
           <div className="ut-meter" key={m.name}>
             <span className="ut-mn">{METER_NAME[m.name] || m.name.replace('This week · ', 'This week, ')}</span>
             <span className={'ubar ut-bar' + tone}><i style={{ width: (hit ? 100 : m.pct) + '%' }} /></span>
-            <b>{hit ? 100 : m.pct}%</b>
+            <b><Num v={(hit ? 100 : m.pct) + '%'} /></b>
             <small data-tip={back ? `${hit ? 'Back' : 'Resets'} ${resetLabel(back, now)}` : undefined}>{back ? <><span className="ut-word">{hit ? 'Back' : 'Resets'}</span> <Countdown at={back} now={now} /></> : null}</small>
           </div>
         );
@@ -105,7 +106,7 @@ function CreditCard({ agent, u, now }: { agent: AgentId; u: PlanUsage; now: numb
         <div className="ut-meter">
           <span className="ut-mn">Credit</span>
           <span className={'ubar ut-bar' + (st === 'ok' ? '' : ' ' + st)}><i style={{ width: m.pct + '%' }} /></span>
-          <b>{m.pct}%</b>
+          <b><Num v={m.pct + '%'} /></b>
           <small data-tip={`${usd(c.used)} of ${usd(c.limit!)} used`}>{usd(Math.max(0, c.left ?? c.limit! - c.used))} left</small>
         </div>
       )}
