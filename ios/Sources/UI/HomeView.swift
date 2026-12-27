@@ -314,7 +314,7 @@ struct HomeView: View {
 }
 
 /// Watches for something that starts to need you in a chat you are not in, and has the name at the top say so for a
-/// moment (NamePill). Then the mark sits on the sidebar's button until you have been there. Said once, only as it
+/// moment (NamePill). The mark on the sidebar's button stays until you have been there. Said once, only as it
 /// happens: what waited before the app opened is only on the button.
 @MainActor
 private struct ArrivalWatch: View {

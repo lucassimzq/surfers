@@ -7,43 +7,67 @@ import SwiftUI
 struct SideButton: View {
     @Environment(AppStore.self) private var store
     @Environment(Side.self) private var side: Side?
-    @Environment(\.accessibilityReduceMotion) private var calm
     /// The chat it sits on: its own news isn't on the button, you are looking at it.
     let chat: String?
 
+    /// On screen for a moment already: what comes now pops in. What was waiting when you got here is simply there.
+    @State private var here = false
+
     var body: some View {
-        let news = Self.news(store, side, chat)
+        // It stays while the name at the top says who it is (Arrival): two things changing at once read as a jump.
+        let news = store.newsElsewhere(than: chat)
         Menu {
             RecentRows(open: chat)
         } label: {
             HStack(spacing: 8) {
                 SideLines().frame(width: box, height: box)
                 // One mark, never two: what needs you comes first.
-                Group {
-                    if news.needs { NeedsDot() } else if news.new > 0 { UnreadBadge(count: news.new) }
+                if news.needs {
+                    NeedsDot().frame(minWidth: 18).modifier(PopIn(plays: here))
+                } else if news.new > 0 {
+                    UnreadBadge(count: news.new).modifier(PopIn(plays: here))
                 }
-                .transition(calm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
             }
-            .padding(.trailing, news.shows ? 1 : 0)
+            // The glass keeps 10pt around what is in it and is never narrower than 44: with these the lines are 13pt from
+            // its edge with a mark or without, and the mark is as far from the other end as from the top. (An iPhone Duo's
+            // bar is 48 tall: there they are 2pt off that.)
+            .padding(.leading, news.shows ? wide : 0)
+            .padding(.trailing, news.shows ? wide + 1 : 0)
             .chromeTextCap()
-            .animation(Motion.pop(calm), value: news)
+            // The bar gives the glass its new size at once, so the lines don't slide after it: only the mark grows in.
+            .animation(nil, value: news)
         } primaryAction: {
             Keyboard.close()
             side?.open = true
         }
+        .onAppear { Task { @MainActor in here = true } }
         .tint(Theme.ink)
         .accessibilityLabel("Chats")
         .accessibilityValue(news.spoken)
         .accessibilityHint("Opens the sidebar. Hold for your last chats.")
     }
 
-    /// The name at the top says it first; the button has it once that is over.
-    static func news(_ store: AppStore, _ side: Side?, _ chat: String?) -> SideNews {
-        side?.arrival == nil ? store.newsElsewhere(than: chat) : SideNews()
-    }
-
     /// In a toolbar the glass fits its circle to an icon-sized item.
     private var box: CGFloat { if #available(iOS 26, *) { 20 } else { Theme.hit } }
+    private var wide: CGFloat { if #available(iOS 26, *) { 2 } else { 0 } }
+}
+
+/// Grows in where it is, once, as it comes. `plays`: false for what was there before you were.
+struct PopIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var calm
+    let plays: Bool
+    @State private var small = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(small && !calm ? 0.4 : 1)
+            .opacity(small ? 0 : 1)
+            .onAppear {
+                guard plays else { return }
+                small = true
+                withAnimation(Motion.pop(calm)) { small = false }
+            }
+    }
 }
 
 /// The two lines, in one Canvas: iOS 27's toolbar glass recolours separate shapes inside an item.

@@ -126,13 +126,13 @@ final class SideTests: XCTestCase {
     func testAProjectsRowLeavesItsTasksToTheirLines() throws {
         let store = AppStore()
         store.preview(BigChat.snapshot(SideShotsTests.state()))
-        let kiosk = store.index.project("p_kiosk"), midway = store.index.project("p_midway")
-        XCTAssertTrue(kiosk.needs)
-        XCTAssertFalse(kiosk.row.needs)
-        XCTAssertEqual(midway.row, SideNews(new: 1))
+        let lantern = store.index.project("p_lantern"), harbour = store.index.project("p_harbour")
+        XCTAssertTrue(lantern.needs)
+        XCTAssertFalse(lantern.row.needs)
+        XCTAssertEqual(harbour.row, SideNews(new: 1))
         // The button counts every other chat, whatever its rows show.
         XCTAssertTrue(store.newsElsewhere(than: "p_surfers").needs)
-        XCTAssertEqual(store.newsElsewhere(than: "p_kiosk").new, store.index.waiting.filter { $0.key != "p_kiosk" }.values.reduce(0) { $0 + $1.new })
+        XCTAssertEqual(store.newsElsewhere(than: "p_lantern").new, store.index.waiting.filter { $0.key != "p_lantern" }.values.reduce(0) { $0 + $1.new })
     }
 
     func testTheCornerSaysOneThing() {

@@ -57,7 +57,7 @@ struct NamePill<Lead: View>: View {
 
     private var beside: Bool {
         guard let chat, let store else { return false }
-        return SideButton.news(store, side, chat).shows
+        return store.newsElsewhere(than: chat).shows
     }
 
     private func go(_ arrival: Arrival) {

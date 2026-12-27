@@ -21,11 +21,11 @@ final class SideShotsTests: XCTestCase {
         let projects: [[String: Any]] = [
             bot("p_movie", "Movie", "maine-coon", ago: 26 * min, line: "Three picks, all under two hours", more: ["pinnedAt": now - 9 * day]),
             bot("p_budget", "Spending Tracker", "calico", ago: 3 * hour, line: "Logged 42.50 for lunch"),
-            bot("p_cards", "Carddy", "tuxedo", ago: day, line: "Your statement is due on the 28th", more: ["seenAt": now - 2 * day]),
+            bot("p_cards", "Cards", "tuxedo", ago: day, line: "Your statement is due on the 28th", more: ["seenAt": now - 2 * day]),
             bot("p_trip", "Trip Planner", "orange-tabby", ago: 2 * day, line: "Flights to Tokyo are 15% lower this week"),
             bot("p_surfers", "Surfers", "british-shorthair", ago: 2 * min, line: "Started a task for it", repo: true),
-            bot("p_midway", "Midway", "bengal", ago: 40 * min, line: "Wallet limits is on its way", repo: true),
-            bot("p_kiosk", "Kioskuno", "siamese", ago: 5 * hour, line: "Receipt printer needs a pick", repo: true),
+            bot("p_harbour", "Harbour", "bengal", ago: 40 * min, line: "Map zoom is on its way", repo: true),
+            bot("p_lantern", "Lantern", "siamese", ago: 5 * hour, line: "Label printer needs a pick", repo: true),
         ]
         let group: [String: Any] = ["id": "g_trip", "name": "Family trip", "members": ["p_cards", "p_trip"], "createdAt": now - 30 * day,
                                     "lastActivity": now - 50 * min, "lastLine": "Planner: flights are booked", "seenAt": now]
@@ -41,10 +41,10 @@ final class SideShotsTests: XCTestCase {
             task("t_long", "p_surfers", "A job with a very long title that has to be cut off before the edge of the list", "working", ago: 6 * min),
             task("t_pin", "p_surfers", "Fix the pin order", "ready", ago: 20 * min, more: ["readyAt": now - 20 * min, "seenAt": now - hour]),
             task("t_deps", "p_surfers", "Bump deps", "ready", ago: 2 * hour, more: ["readyAt": now - 2 * hour]),
-            task("t_wallet", "p_midway", "Wallet limits", "working", ago: 4 * min),
-            task("t_lobby", "p_midway", "Lobby reconnect", "ready", ago: hour, more: ["readyAt": now - hour, "seenAt": now - 2 * hour]),
-            task("t_print", "p_kiosk", "Receipt printer", "needs", ago: 30 * min, more: ["question": ["id": "q_2", "kind": "question", "text": "Epson or Star?", "options": ["Epson", "Star"]]]),
-            task("t_tax", "p_kiosk", "Tax rounding", "ready", ago: 3 * hour, more: ["readyAt": now - 3 * hour]),
+            task("t_wallet", "p_harbour", "Map zoom", "working", ago: 4 * min),
+            task("t_lobby", "p_harbour", "Login reconnect", "ready", ago: hour, more: ["readyAt": now - hour, "seenAt": now - 2 * hour]),
+            task("t_print", "p_lantern", "Label printer", "needs", ago: 30 * min, more: ["question": ["id": "q_2", "kind": "question", "text": "Epson or Star?", "options": ["Epson", "Star"]]]),
+            task("t_tax", "p_lantern", "Tax rounding", "ready", ago: 3 * hour, more: ["readyAt": now - 3 * hour]),
         ]
         tasks += [
             task("t_ship", "p_surfers", "Ship 2.4 to TestFlight", "needs", ago: 2 * hour, more: ["question": ["id": "q_3", "kind": "error", "text": "The signing profile has expired.", "options": ["Continue"]]]),
