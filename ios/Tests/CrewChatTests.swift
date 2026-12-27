@@ -123,30 +123,6 @@ final class CrewChatTests: XCTestCase {
         XCTAssertEqual(broken.digest["c4"], ["q3"])
     }
 
-    func testTheFaceGoesOnTheFirstThingTheBotSaysAfterYou() throws {
-        let s = try snap()
-        let (msgs, under) = chat(s)
-        let look = ChatLook.make(msgs, busy: false, threadsUnder: under, tasks: s.tasks)
-        let heads = look.crew?.heads ?? []
-        // After "apply and clean up": the reply, not the news under it.
-        XCTAssertTrue(heads.contains("a1"))
-        XCTAssertFalse(heads.contains("n1"))
-        // After "search linkedin": its own work bubble.
-        XCTAssertTrue(heads.contains("work-u2"))
-        // A time line starts a new burst: each day's digest and the loud run after a gap carry the face.
-        XCTAssertTrue(heads.contains("c2"))
-        XCTAssertFalse(heads.contains("c1"))
-        XCTAssertTrue(heads.contains("c3"))
-        XCTAssertTrue(heads.contains("c4"))
-    }
-
-    /// The face's centre sits on a one-line bubble's middle (8pt padding, a callout line, 8pt padding), at 3x.
-    func testFaceCentresOnAOneLineBubble() {
-        let bubble = UIHostingController(rootView: Text("On it.").font(.callout).padding(.vertical, 8)).sizeThatFits(in: CGSize(width: 300, height: 400))
-        XCTAssertEqual(bubble.height * 3, (16 + UIFont.preferredFont(forTextStyle: .callout).lineHeight) * 3, accuracy: 1)
-        XCTAssertEqual((CrewFace.top + CrewFace.size / 2) * 3, bubble.height / 2 * 3, accuracy: 0.5)
-    }
-
     /// A work row's status icon sits in a square as tall as its title line, so it centres on the title exactly.
     func testWorkRowIconCentresOnItsTitle() {
         let title = UIHostingController(rootView: Text("Apply to 6 jobs").font(.subheadline.weight(.semibold)).frame(minHeight: 20)).sizeThatFits(in: CGSize(width: 300, height: 400))
@@ -161,15 +137,15 @@ final class CrewChatTests: XCTestCase {
         let (msgs, under) = chat(s)
         for n in 1..<msgs.count {
             let head = Array(msgs[..<n])
-            let before = CrewChat.look(head, rows: head, stamps: [], tasks: s.tasks, under: under)
-            let on = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, before: before, same: n)
-            let whole = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under)
+            let before = CrewChat.look(head, tasks: s.tasks, under: under)
+            let on = CrewChat.look(msgs, tasks: s.tasks, under: under, before: before, same: n)
+            let whole = CrewChat.look(msgs, tasks: s.tasks, under: under)
             XCTAssertEqual(on, whole, "cut at \(n)")
         }
         let changed = Array(s.tasks.dropFirst())
-        let before = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under)
-        XCTAssertEqual(CrewChat.look(msgs, rows: msgs, stamps: [], tasks: changed, under: under, before: before, same: msgs.count),
-                       CrewChat.look(msgs, rows: msgs, stamps: [], tasks: changed, under: under))
+        let before = CrewChat.look(msgs, tasks: s.tasks, under: under)
+        XCTAssertEqual(CrewChat.look(msgs, tasks: changed, under: under, before: before, same: msgs.count),
+                       CrewChat.look(msgs, tasks: changed, under: under))
     }
 
     func testNewsNeverCountsAsUnread() throws {
@@ -371,9 +347,6 @@ final class CrewUpdatesTests: XCTestCase {
         // Your next message starts a fresh card.
         XCTAssertEqual(out.updates["n5"]?.map(\.task), ["t2"])
         XCTAssertEqual(CrewChat.updatesTitle(out.updates["n5"]!), "Updates · 1 job")
-        // The face goes on the first thing said after you: the card when it is, never news folded into it.
-        XCTAssertEqual(CrewChat.heads(msgs, layout: out, stamps: []), ["a1", "n5"])
-        XCTAssertEqual(CrewChat.heads(msgs.filter { $0.id != "a1" }, layout: out, stamps: []), ["n4", "n5"])
         // A plain chat keeps its news as the bot's own words.
         let plain = CrewChat.layout(msgs, tasks: s.tasks, under: under, shape: .plain)
         XCTAssertEqual(plain.updates.count + plain.newsFolded.count, 0)
@@ -404,13 +377,13 @@ final class CrewUpdatesTests: XCTestCase {
         for shape in [CrewChat.Shape.work, .plain] {
             for n in 1..<msgs.count {
                 let head = Array(msgs[..<n])
-                let before = CrewChat.look(head, rows: head, stamps: [], tasks: s.tasks, under: under, shape: shape)
-                let on = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: shape, before: before, same: n)
-                XCTAssertEqual(on, CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: shape), "\(shape) cut at \(n)")
+                let before = CrewChat.look(head, tasks: s.tasks, under: under, shape: shape)
+                let on = CrewChat.look(msgs, tasks: s.tasks, under: under, shape: shape, before: before, same: n)
+                XCTAssertEqual(on, CrewChat.look(msgs, tasks: s.tasks, under: under, shape: shape), "\(shape) cut at \(n)")
             }
         }
-        let plain = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .plain)
-        XCTAssertEqual(CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .work, before: plain, same: msgs.count),
-                       CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .work))
+        let plain = CrewChat.look(msgs, tasks: s.tasks, under: under, shape: .plain)
+        XCTAssertEqual(CrewChat.look(msgs, tasks: s.tasks, under: under, shape: .work, before: plain, same: msgs.count),
+                       CrewChat.look(msgs, tasks: s.tasks, under: under, shape: .work))
     }
 }

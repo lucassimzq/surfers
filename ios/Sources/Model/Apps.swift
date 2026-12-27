@@ -49,14 +49,19 @@ enum Apps {
         return (ofGroup(group.id, in: messages), crew)
     }
 
+    /// Every App of every bot and group, newest first: the sidebar's Apps.
+    static func all(in messages: [Message]) -> [BotApp] { build(messages) { _ in true } }
+
     private static func build(_ messages: [Message], _ keep: (Message) -> Bool) -> [BotApp] {
         var byTitle: [String: BotApp] = [:]
         var order: [String] = []
         for m in messages where listed(m) && keep(m) {
-            let was = byTitle[m.text]
-            if was == nil { order.append(m.text) }
+            // Whose it is too: two bots can each have a "Watchlist" (Apps.all).
+            let key = owner(m) + "\n" + m.text
+            let was = byTitle[key]
+            if was == nil { order.append(key) }
             let icon = (m.artifact?.icon).flatMap { $0.isEmpty ? nil : $0 } ?? was?.icon ?? ""
-            byTitle[m.text] = BotApp(message: m, version: (was?.version ?? 0) + 1, icon: icon)
+            byTitle[key] = BotApp(message: m, version: (was?.version ?? 0) + 1, icon: icon)
         }
         return order.compactMap { byTitle[$0] }.sorted { $0.message.at > $1.message.at }
     }

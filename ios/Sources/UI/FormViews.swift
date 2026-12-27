@@ -131,7 +131,7 @@ struct FormSheet: View {
                     Gone(what: "This form was removed")
                 }
             }
-            // Over the sheet: the one on Home is underneath it, where a failed Send said nothing you could see.
+            // Over the sheet: the app's own is underneath it, where a failed Send said nothing you could see.
             .notices()
         }
     }

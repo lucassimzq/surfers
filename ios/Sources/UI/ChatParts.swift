@@ -10,6 +10,8 @@ struct MessageList: View {
     /// The chat's key ("t:<task>", "p:<bot>"): set, the list reads the chat's look itself (AppStore.chatLook), so only
     /// the list draws again when its rows change, not the screen around it.
     var chat: String? = nil
+    /// Its first page's replies are read already (ChatWindow.prime), so it draws at once.
+    var primed = false
     /// The message box's draft key, so Quote in reply on a bubble lands there.
     var quoteKey: String?
     /// The agent is at work and nothing at the bottom of the chat shows it yet: what it is doing, like "Thinking".
@@ -40,9 +42,6 @@ struct MessageList: View {
     var aboveLatestReply: AnyView?
     /// Shown just under the agent's latest reply (at the end when there is none), like a task's Next card.
     var belowLatestReply: AnyView?
-    /// The bot this chat is with: set, the chat is a feed, with a face and a name over the first of each sender's
-    /// messages in a row (Feed.heads), everyone on the left.
-    var speaker: BotFace? = nil
     /// The message Search opened this chat at, marked for a moment.
     @State private var found: String?
     /// Whether the end of the chat is in view. Only then do new messages keep it in view (or when you sent one),
@@ -80,7 +79,7 @@ struct MessageList: View {
     @ViewBuilder
     private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
-        if let look, ready || look.rows.count <= 2 {
+        if let look, ready || primed || look.rows.count <= 2 {
             chatBody(look)
         } else {
             ScrollView {
@@ -101,15 +100,7 @@ struct MessageList: View {
                     if Task.isCancelled { return }
                 }
                 let focusId = store.focusMessage
-                let startId: String? = await Task.detached(priority: .userInitiated) {
-                    guard !rows.isEmpty else { return nil }
-                    var first = ChatWindow.split(rows)
-                    if let focusId, let at = rows.firstIndex(where: { $0.id == focusId }), at < first {
-                        first = max(0, at - 3)
-                    }
-                    ReplyCache.shared.prewarm(rows[first..<rows.count])
-                    return rows[first].id
-                }.value
+                let startId = await ChatWindow.prime(rows, focus: focusId)
                 if Task.isCancelled { return }
                 if firstShown == nil { firstShown = startId }
                 ready = true
@@ -291,7 +282,6 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        // In a bot's own chat, everything the bot says sits in a gutter that holds its face on each burst (CrewChat).
         let plain = crewPlain
         let crew = rows.crew.map { CrewRow(m, layout: $0, plain: plain) }
         // A quiet routine run folded into its row's digest draws nothing of its own, nor does news folded into an
@@ -301,7 +291,6 @@ struct MessageList: View {
         } else {
         SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
-            .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -319,23 +308,6 @@ struct MessageList: View {
     private var crewPlain: Bool {
         guard let chat, chat.hasPrefix("p:") else { return false }
         return store.index.project(String(chat.dropFirst(2))).plain
-    }
-
-    /// The bot whose own chat this is, for its face in the gutter.
-    private var crewFace: BotFace? {
-        guard let chat, chat.hasPrefix("p:") else { return nil }
-        return store.index.project(String(chat.dropFirst(2))).face
-    }
-}
-
-/// The bot's side of its own chat: rows in the gutter, the face on a burst's first row.
-private struct CrewGutter: ViewModifier {
-    let face: BotFace?
-    let on: Bool
-    let head: Bool
-
-    func body(content: Content) -> some View {
-        if on { content.crewSide(face, head: head) } else { content }
     }
 }
 
@@ -365,6 +337,20 @@ enum ChatWindow {
     /// A var so a test can stretch it.
     nonisolated(unsafe) static var covered = 0.8
 
+    /// Reads the replies of a chat's first page off the main thread, before it draws. Returns the message it starts at.
+    @discardableResult
+    static func prime(_ rows: [Message], focus: String? = nil) async -> String? {
+        await Task.detached(priority: .userInitiated) {
+            guard !rows.isEmpty else { return nil }
+            var first = split(rows)
+            if let focus, let at = rows.firstIndex(where: { $0.id == focus }), at < first {
+                first = max(0, at - 3)
+            }
+            ReplyCache.shared.prewarm(rows[first..<rows.count])
+            return rows[first].id
+        }.value
+    }
+
     /// The index of the first message of the page that ends just before `end` (the end of the chat by default).
     static func split(_ messages: [Message], end: Int? = nil, chars screenful: Int = screenful) -> Int {
         let end = min(end ?? messages.count, messages.count)
@@ -388,11 +374,18 @@ private struct InWindow: UIViewRepresentable {
 
     final class Probe: UIView {
         var change: ((Bool) -> Void)?
+        private var said = false
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            let on = window != nil
-            // Not inside UIKit's own pass: it changes SwiftUI state.
-            DispatchQueue.main.async { [weak self] in self?.change?(on) }
+            // Not inside UIKit's own pass: it changes SwiftUI state. And where it is once that pass is over: setting up a
+            // push takes a screen out of the window and puts it back, which looked like leaving and coming back.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let on = window != nil
+                guard on != said else { return }
+                said = on
+                change?(on)
+            }
         }
     }
 
@@ -407,10 +400,45 @@ private struct InWindow: UIViewRepresentable {
     func updateUIView(_ v: Probe, context: Context) { v.change = change }
 }
 
+/// Turns "in the window" into "in front", for a screen that can be made under another one.
+private struct Showing: ViewModifier {
+    let under: Bool
+    let change: (Bool) -> Void
+    @State private var at = Place()
+
+    /// Kept out of SwiftUI's sight: where the screen is must not redraw it.
+    @MainActor final class Place {
+        var inWindow = false
+        var left = false
+        var front = false
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                InWindow { on in
+                    at.inWindow = on
+                    if !on { at.left = true }
+                    tell(on && (!under || at.left))
+                }
+            }
+            .onChange(of: under) { if !under, at.inWindow { tell(true) } }
+    }
+
+    private func tell(_ front: Bool) {
+        guard front != at.front else { return }
+        at.front = front
+        change(front)
+    }
+}
+
 extension View {
     /// Calls `change` with true when this is really on screen, and with false when it is covered or closed.
-    func onShowing(_ change: @escaping (Bool) -> Void) -> some View {
-        background { InWindow(change: change) }
+    /// `under`: another screen is on top of it. The chat is the stack's first screen, so when a notification opens a
+    /// task in another chat, that chat is in the window for a moment before the task covers it: that isn't seeing it.
+    /// It counts once it has been out of the window and comes back, or once nothing is on top of it.
+    func onShowing(under: Bool = false, _ change: @escaping (Bool) -> Void) -> some View {
+        modifier(Showing(under: under, change: change))
     }
 }
 
@@ -722,7 +750,6 @@ struct MessageRow: View {
             if let crew, !crew.loose.isEmpty {
                 WorkRows(ids: crew.loose, asking: crew.asking, host: message.id, plain: crew.plain)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .crewSide(store.index.project(message.projectId).face, head: crew.looseHead)
             }
             }
         case "assistant":
@@ -735,7 +762,7 @@ struct MessageRow: View {
             } else if let crew, message.news != nil, message.fromTask != nil {
                 NewsReply(message: message, live: crew.askLive, latest: crew.latestDone, plain: crew.plain)
             } else if let crew, !crew.work.isEmpty {
-                // The reply and the work it started, one row: the face in the gutter goes on it once.
+                // The reply and the work it started, one row.
                 VStack(alignment: .leading, spacing: 3) {
                     ReplyText(text: message.text, at: message.at, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
                     WorkRows(ids: crew.work, asking: crew.asking, host: crew.host, plain: crew.plain)

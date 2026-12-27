@@ -16,13 +16,12 @@ enum Theme {
     static let ink = pair(0x141518, 0xF2F3F5)
     static let ink2 = pair(0x50545C, 0xA9ADB6)
     static let ink3 = pair(0x666A73, 0x8A8F99)
-    /// The quietest text: the time on a Home row with nothing new (the Mac's --ink4). About 3.4:1 on the ground, so
+    /// The quietest text: a time or a mark at rest (the Mac's --ink4). About 3.4:1 on the ground, so
     /// only for words you can do without.
     static let ink4 = pair(0x7E828B, 0x63656E)
-    /// Home's swipe buttons, under the system's white icon and word in both looks: a neutral grey, and the light
-    /// look's blue for Mark as read. Never yellow (Needs you).
-    static let swipe = pair(0x666A73, 0x666A73)
-    static let swipeRead = pair(0x2F5BFF, 0x2F5BFF)
+    /// The sidebar's ground, behind the chat, and the open chat's row on it: one tone step each, as on the Mac.
+    static let side = pair(0xEFEFEC, 0x0B0B0D)
+    static let sideOn = pair(0xE2E2DE, 0x212327)
     static let onInk = pair(0xFFFFFF, 0x141518)
     static let work = pair(0x2F5BFF, 0x8FA8FF)
     /// Apps: the tag and pill icon colour, and the tag's ground.
@@ -298,7 +297,7 @@ struct WorkDots: View {
 }
 
 /// The ink count of finished work you haven't seen.
-/// A status icon and how many tasks have it, as in the counts on a Home row: every icon the same gap from its number.
+/// A status icon and how many tasks have it, as in the counts on a project's row in Search: every icon the same gap from its number.
 struct StatusCount: View {
     let count: TaskSheetLook.Count
 
@@ -316,7 +315,8 @@ struct UnreadBadge: View {
     var body: some View {
         // The number's own pixels in the middle of the capsule (a "1" sits left in its digit box, digits sit high in
         // their line box).
-        InkCentre("badge|\(count)") { Text("\(count)").font(.caption2.weight(.semibold)).monospacedDigit() }
+        let words = count > 99 ? "99+" : "\(count)"
+        InkCentre("badge|\(words)") { Text(words).font(.caption2.weight(.semibold)).monospacedDigit() }
             .foregroundStyle(Theme.onInk)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
@@ -355,7 +355,7 @@ extension View {
     }
 
     /// Disables UIKit's status-bar tap-to-scroll-to-top on the enclosing ScrollView, so tapping buttons at the top
-    /// of the screen (back, title pill, ⋯, your face on Home) never accidentally yanks the chat or list to the very top.
+    /// of the screen (the two lines, back, title pill, ⋯) never accidentally yanks the chat or list to the very top.
     func noScrollToTop() -> some View {
         background(ScrollsToTopOff().allowsHitTesting(false))
     }

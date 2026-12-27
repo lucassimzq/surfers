@@ -64,7 +64,7 @@ struct ChatLook: Equatable, Sendable {
     /// The bot chat's CrewChat layout for a look made from `raw`. Worked out on the whole chat every time: a quiet
     /// routine run moves the digest of its row, which a look made from the changed turns on wouldn't see.
     static func crew(_ raw: [Message], look: ChatLook, tasks: [AgentTask], under: [String: [String]], shape: CrewChat.Shape = .work, before: Before? = nil) -> CrewChat.Layout {
-        CrewChat.look(raw, rows: look.rows, stamps: look.stamps, tasks: tasks, under: under, shape: shape, before: before?.look.crew, same: before.map { sameFromTop(raw, $0) } ?? 0)
+        CrewChat.look(raw, tasks: tasks, under: under, shape: shape, before: before?.look.crew, same: before.map { sameFromTop(raw, $0) } ?? 0)
     }
 
     /// How many messages from the top are the same as at the last change (Facts.changedFrom when the index knows it).

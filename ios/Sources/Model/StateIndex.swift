@@ -69,7 +69,7 @@ final class StateIndex {
         }
     }
 
-    /// Precomputed summary for one bot/project (used by Home's `ProjectRow`, `ProjectView`, `ProjectPills`).
+    /// Precomputed summary for one bot/project (used by its row in the sidebar and by `ProjectView`).
     @MainActor
     @Observable
     final class ProjectSlice {
@@ -85,6 +85,8 @@ final class StateIndex {
         var plain: Bool = false
         var busy: Bool = false
         var needs: Bool = false
+        /// What its row in the sidebar says when its tasks that need you are listed under it: those say so themselves.
+        var row = SideNews()
         var blocked: AgentBlock?
         /// A task of its (in its own chat or a group thread) that handed you its sandbox screen, for a sign-in.
         var handoff: AgentTask?
@@ -93,7 +95,7 @@ final class StateIndex {
         var appIcons: [String: String] = [:]
     }
 
-    /// Precomputed summary for one group (used by Home's `GroupRow`).
+    /// Precomputed summary for one group (its row in the sidebar, and `GroupRow` in Search).
     @MainActor
     @Observable
     final class GroupSlice {
@@ -129,6 +131,8 @@ final class StateIndex {
         var task: AgentTask?
         /// The task without what changes on every step (AgentTask.steady), for its own screen.
         var steady: AgentTask?
+        /// Its mark (TaskSections.mark), for that screen's title: `steady` has no reply time to work it out from.
+        var mark: TaskMark?
         var made = TaskMade()
         /// Its pull requests, open ones first, closed ones left out.
         var prs: [PullRequest] = []
@@ -153,7 +157,8 @@ final class StateIndex {
         let createdAt: Double
     }
 
-    /// Global counts for Home's hero.
+    /// What waits in each chat of the sidebar, by its id; one with nothing isn't here. For its button.
+    var waiting: [String: SideNews] = [:]
     var needsYou: [AgentTask] = []
     var workingCount: Int = 0
     var readyCount: Int = 0
@@ -257,6 +262,8 @@ final class StateIndex {
             var totalUnread: Int
             var busy: Bool
             var needs: Bool
+            /// What its row in the sidebar says when its tasks that need you are listed under it: those say so themselves.
+            var row = SideNews()
             var blocked: AgentBlock?
             var handoff: AgentTask? = nil
             var unseenNotes: Int
@@ -307,6 +314,7 @@ final class StateIndex {
         var projects: [String: ProjectData]
         var groups: [String: GroupData]
         var threads: [String: ThreadData]
+        var waiting: [String: SideNews] = [:]
         var needsYou: [AgentTask]
         var workingCount: Int
         var readyCount: Int
@@ -734,9 +742,10 @@ final class StateIndex {
             let taskUnread = plainChat ? 0 : pOwnTasks.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
             let busy = p.leadBusy || pAllTasks.contains { $0.busy || $0.status == "working" }
             let blocked = blockedByProject[p.id]
-            let needs = pOwnTasks.contains { TaskSections.needsNow($0) }
-                || openFormProjects.contains(p.id)
-                || blocked != nil
+            let asking = pOwnTasks.filter { TaskSections.needsNow($0) }
+            let itself = openFormProjects.contains(p.id) || blocked != nil
+            let needs = !asking.isEmpty || itself
+            let listed = plainChat ? 0 : asking.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
             let apps = Apps.of(p.id, in: appMessagesByProject[p.id] ?? [])
             var icons: [String: String] = [:]
             for a in apps {
@@ -750,6 +759,7 @@ final class StateIndex {
                 totalUnread: leadUnread + taskUnread,
                 busy: busy,
                 needs: needs,
+                row: SideNews(needs: itself, new: leadUnread + taskUnread - listed),
                 blocked: blocked,
                 handoff: pAllTasks.first { $0.question?.kind == "computer" },
                 unseenNotes: unseenNotesByProject[p.id] ?? 0,
@@ -830,6 +840,11 @@ final class StateIndex {
             board: TaskSheetLook.entries(ownTasks),
             searchRev: searchRev(snap, ownTasks: ownTasks, said: facts.said)
         )
+        for p in snap.projects where p.hiddenFromSidebar != true {
+            guard let d = projectData[p.id], d.needs || d.totalUnread > 0 else { continue }
+            out.waiting[p.id] = SideNews(needs: d.needs, new: d.totalUnread)
+        }
+        for (id, d) in groupData where d.needs || d.unread > 0 { out.waiting[id] = SideNews(needs: d.needs, new: d.unread) }
         out.facts = facts
         out.lookBusy = lookBusy
         out.looksKept = looksKept
@@ -878,7 +893,7 @@ final class StateIndex {
         t.gone = old.tasks.keys.contains { new.tasks[$0] == nil } || old.chatMessages.keys.contains { new.chatMessages[$0] == nil }
             || old.projects.keys.contains { new.projects[$0] == nil } || old.groups.keys.contains { new.groups[$0] == nil }
             || old.threads.keys.contains { new.threads[$0] == nil }
-        t.globals = old.needsYou != new.needsYou || old.workingCount != new.workingCount || old.readyCount != new.readyCount
+        t.globals = old.waiting != new.waiting || old.needsYou != new.needsYou || old.workingCount != new.workingCount || old.readyCount != new.readyCount
             || old.ownTasks != new.ownTasks || old.crew != new.crew || old.board != new.board || old.searchRev != new.searchRev || old.appMessages != new.appMessages || old.artifactCount != new.artifactCount
             || old.forms != new.forms || old.firstReady != new.firstReady || old.firstAsk != new.firstAsk
             || old.artifactVersionsById != new.artifactVersionsById || old.appIconsByKey != new.appIconsByKey
@@ -903,6 +918,8 @@ final class StateIndex {
             if slice.task != data.task { slice.task = data.task }
             let steady = data.task.steady
             if slice.steady != steady { slice.steady = steady }
+            let mark = TaskSections.mark(data.task)
+            if slice.mark != mark { slice.mark = mark }
             if slice.made != data.made { slice.made = data.made }
             if slice.prs != data.prs { slice.prs = data.prs }
             if slice.new != data.new { slice.new = data.new }
@@ -961,6 +978,7 @@ final class StateIndex {
             if slice.plain != plain { slice.plain = plain }
             if slice.busy != data.busy { slice.busy = data.busy }
             if slice.needs != data.needs { slice.needs = data.needs }
+            if slice.row != data.row { slice.row = data.row }
             if slice.blocked != data.blocked { slice.blocked = data.blocked }
             if slice.handoff != data.handoff { slice.handoff = data.handoff }
             if slice.unseenNotes != data.unseenNotes { slice.unseenNotes = data.unseenNotes }
@@ -1012,6 +1030,7 @@ final class StateIndex {
         artifactVersionsById = c.artifactVersionsById
         appIconsByKey = c.appIconsByKey
 
+        if waiting != c.waiting { waiting = c.waiting }
         if needsYou != c.needsYou { needsYou = c.needsYou }
         if workingCount != c.workingCount { workingCount = c.workingCount }
         if readyCount != c.readyCount { readyCount = c.readyCount }

@@ -1,8 +1,7 @@
 import XCTest
 @testable import Surfers
 
-/// Crews and Projects: which list a crew is in, the order of a project's jobs, and the Projects list's lines
-/// (the Mac's app/test/spaces.test.ts, kept in step).
+/// Crews and Projects: which list a crew is in, and the order of a project's jobs (the Mac's app/test/spaces.test.ts, kept in step).
 @MainActor
 final class SpacesTests: XCTestCase {
     private func bot(_ id: String, git: Bool = false, at: Double = 0) throws -> Project {
@@ -61,41 +60,5 @@ final class SpacesTests: XCTestCase {
         let ages: [Double] = [0, 4 * 60_000, 5 * 3_600_000, 6 * 86_400_000]
         XCTAssertEqual(ages.map { TaskSections.age(now - $0, now: now) }, ["now", "4m", "5h", "6d"])
         XCTAssertFalse(TaskSections.age(now - 34 * 86_400_000, now: now).hasSuffix("d"))
-    }
-
-    func testTheListShowsHeadingsSectionsAndTheirTasks() throws {
-        let a = try bot("a", git: true), b = try bot("b", git: true)
-        var own: [String: [AgentTask]] = [
-            "a": [try job("a-ready", "ready", created: 1, updated: 5, project: "a"), try job("a-needs", "needs", created: 2, updated: 6, project: "a")],
-            "b": [try job("b-work", "working", created: 1, updated: 5, project: "b")],
-        ]
-        for i in 0..<24 { own["a"]!.append(try job("a-done\(i)", "done", created: Double(i), updated: Double(100 + i), project: "a")) }
-        func ids(folded: Set<String> = [], flipped: Set<String> = [], all: Set<String> = []) -> [String] {
-            Spaces.items([a, b], tasks: { own[$0] ?? [] }, folded: folded, flipped: flipped, showAll: all, now: 200).map(\.id)
-        }
-        let restOfB = ["head:b", "clear:b", "section:b:working", "b-work"]
-        XCTAssertEqual(ids(), ["head:a", "section:a:needs", "a-needs", "section:a:ready", "a-ready", "section:a:resolved"] + restOfB)
-        // Folded, a project is its heading alone, which says one needs you.
-        XCTAssertEqual(ids(folded: ["a"]), ["head:a"] + restOfB)
-        XCTAssertEqual(Spaces.items([a], tasks: { own[$0] ?? [] }, folded: ["a"], flipped: [], showAll: [], now: 200), [.head(a, folded: true, needs: true)])
-        // A section you fold keeps its heading; Resolved, opened, shows the latest 20 and "Show all"; then all 24.
-        XCTAssertFalse(ids(flipped: ["a:needs"]).contains("a-needs"))
-        let opened = ids(flipped: ["a:resolved"])
-        XCTAssertEqual(opened.count, 6 + 20 + 1 + 4)
-        XCTAssertEqual(opened[6], "a-done23")
-        XCTAssertEqual(opened[26], "more:a:resolved")
-        XCTAssertEqual(ids(flipped: ["a:resolved"], all: ["a:resolved"]).count, 6 + 24 + 4)
-    }
-
-    func testFoldedProjectsAreKeptAsText() {
-        XCTAssertEqual(Spaces.folded(""), [])
-        XCTAssertEqual(Spaces.folded(Spaces.raw(["p_b", "p_a"])), ["p_a", "p_b"])
-        XCTAssertEqual(Spaces.raw(["p_b", "p_a"]), "p_a,p_b")
-    }
-
-    func testATabIsAListOrSearch() {
-        XCTAssertEqual(HomeTab(.projects), .projects)
-        XCTAssertEqual(HomeTab.crews.space, .crews)
-        XCTAssertNil(HomeTab.search.space)
     }
 }

@@ -55,7 +55,7 @@ struct PipSpot: Equatable {
     static let margin: CGFloat = 12
     /// How much of a tucked window still shows.
     static let tab: CGFloat = 26
-    /// Kept clear at the bottom: a chat's message box and the pills over it (or the tab bar on Home).
+    /// Kept clear at the bottom: a chat's message box and the pills over it.
     static let dock: CGFloat = 112
 
     /// Where the window may rest in a screen of this size: everywhere but the dock, so it never covers Send or Stop.
