@@ -228,7 +228,7 @@ Tokens live at the top of `app/src/ui/styles.css`. Helpers are in `app/src/ui/mo
 | `--d1` | 120ms | Hover color, anything leaving |
 | `--d2` | 180ms | Menus, fades, toggles |
 | `--d3` | 260ms | Panels, rows, height changes |
-| `--d4` | 420ms | The effort slider's snap |
+| `--d4` | 420ms | The effort slider's snap, a number's roll |
 | `--e-out` | `cubic-bezier(.2,.8,.2,1)` | Things appearing |
 | `--e-io` | `cubic-bezier(.65,0,.35,1)` | Things moving, color changes |
 | `--e-spring` | `cubic-bezier(.22,1.2,.36,1)` | Things snapping into place |
@@ -237,7 +237,7 @@ Tokens live at the top of `app/src/ui/styles.css`. Helpers are in `app/src/ui/mo
 1. **Lists glide.** Sidebar rows, header icons, menu rows and Settings lists share one hover highlight that flows to the item under the pointer. Wrap the list in `Glide`.
 2. **Buttons fade and press.** Hover fades over `--d2`. Pressing scales to .97 (buttons), .985 (rows) or .92 (icon buttons).
 3. **Leaving is faster than arriving.** Menus, dialogs, Settings, toasts and side panes animate out. Use `usePresence` to keep them mounted while they do.
-4. **Only new things animate.** Messages already in a chat when it opens stay still.
+4. **Only new things animate.** Messages already in a chat when it opens stay still. A number rolls when it changes (`Num` in `num.tsx`: counts, percentages, 3/5): only the digits that differ move, up when it grew and down when it fell, over `--d4`. The badge or line around it never moves, a change you couldn't see isn't played back, and at rest it is plain text.
 5. **Reduced motion keeps fades only.** No slides, scaling, springs or loops; fades of 100ms stay so changes are still noticed.
 6. **Working ripples.** Working's three dots (`WorkDots` in `ui.tsx`, `.wdots`) rise 3px and go from .45 to full opacity and back, 1.2s ease-in-out, each .15s after the one before. Transform and opacity only, in a fixed 18 by 7px box, so the word, rows and cards never move. Needs you, Ready and Done stay still. With reduced motion the dots sit still at full opacity. They are hidden from screen readers; the label stays Working.
 7. **Nothing animates a width.** A width that changes every frame rewraps the whole chat every frame. The side panel takes its room at once (the chat lays out once and keeps your place), then slides in with a transform two frames later, once that layout is on screen; a strip in the sheet's colour slides with it so the sheet's edge still glides. Closing mirrors it: the panel and the sheet's edge slide away, and the chat takes the room back once they are done. The Computer tab's screen starts loading after the slide. Opening it doesn't render the chat again. `make panel-perf-e2e` checks it.

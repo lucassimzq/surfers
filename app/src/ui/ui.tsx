@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
+import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
 import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
@@ -468,11 +469,11 @@ export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
   return <StatusIcon status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 
-/** The unread count on a row. Neutral ink, because yellow only means "needs you". */
+/** The unread count on a row: it pops in once, then its number rolls (Num). Neutral ink, because yellow only means "needs you". */
 export function Badge({ n }: { n: number }) {
   return (
-    <span key={n} className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
-      {n > 99 ? '99+' : n}
+    <span className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
+      <Num v={n > 99 ? '99+' : n} />
     </span>
   );
 }

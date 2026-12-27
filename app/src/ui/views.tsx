@@ -11,11 +11,12 @@ import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, effortLabel, stampBefore, useOutside } from './ui';
+import { AppStepLine, Badge, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
 import { reduced, useAutoHeight, usePresence } from './motion';
+import { Num } from './num';
 import { RunBlock, runShowsAtEnd } from './runs';
 import { AppLine, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
 import { jobLayout, steers, yoursToSee } from '../shared/app-sent';
@@ -1707,7 +1708,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
       <Icon name="back" size={16} />
       <span className="task-back-av">
         <ProjectAvatar project={project} size={24} />
-        {leadNew > 0 && <span key={leadNew} className="nb">{leadNew > 99 ? '99+' : leadNew}</span>}
+        {leadNew > 0 && <Badge n={leadNew} />}
       </span>
       <span className="task-peek" role="tooltip">
         <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · {keys('⌘[')} to go back</small>
@@ -2225,7 +2226,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
             </span>
             {gu && (
               <>
-                <span className={'tm-pct' + usageTone(gu.state)} data-model-group-usage={a}>{gu.pct}%</span>
+                <span className={'tm-pct' + usageTone(gu.state)} data-model-group-usage={a}><Num v={gu.pct + '%'} /></span>
                 <PlanRing pct={gu.pct} state={gu.state} />
               </>
             )}
@@ -2265,7 +2266,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
       <div className="tm-title">
         <AgentMark id={b} />
         <b>{agentLabel(b)}</b>
-        {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}>{bu.pct}%</span>}
+        {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}><Num v={bu.pct + '%'} /></span>}
       </div>
       {bv?.expired && !bv.waiting && (
         <div className="tm-expired" role="status" data-sign-in-expired={b}>
