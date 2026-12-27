@@ -79,6 +79,7 @@ struct CountPills: View {
 
 /// How far a checklist is, as a small ring that fills (the Mac's ProgressRing). Decorative: the pill's label says it.
 struct ProgressRing: View {
+    @Environment(\.accessibilityReduceMotion) private var calm
     let part: Double
     var tint: Color = Theme.ink2
     var size: CGFloat = 11
@@ -87,6 +88,7 @@ struct ProgressRing: View {
         ZStack {
             Circle().stroke(tint.opacity(0.22), lineWidth: 2)
             Circle().trim(from: 0, to: max(0, min(1, part))).stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                .animation(Motion.move(calm), value: part)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

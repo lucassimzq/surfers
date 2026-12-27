@@ -793,7 +793,7 @@ struct ThreadPills: View {
                             pill {
                                 Image(systemName: "square.grid.2x2").foregroundStyle(Theme.app)
                                 Text("Apps").foregroundStyle(Theme.ink2)
-                                Text("\(appCount)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
+                                RollingText(appCount).fontWeight(.semibold).foregroundStyle(Theme.ink)
                             }
                         }
                         .buttonStyle(GlassPillPress())
@@ -804,7 +804,7 @@ struct ThreadPills: View {
                             pill {
                                 Image(systemName: "doc.text").foregroundStyle(Theme.ink2)
                                 Text("Artifacts").foregroundStyle(Theme.ink2)
-                                Text("\(made.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
+                                RollingText(made.count).fontWeight(.semibold).foregroundStyle(Theme.ink)
                             }
                         }
                         .buttonStyle(GlassPillPress())
@@ -816,7 +816,7 @@ struct ThreadPills: View {
                         Button { sheet = .progress } label: {
                             pill {
                                 ProgressRing(part: Double(progress.done) / Double(max(progress.total, 1)), tint: progress.done == progress.total ? Theme.add : Theme.ink2, size: 13)
-                                Text("\(progress.done)/\(progress.total)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
+                                RollingText("\(progress.done)/\(progress.total)").fontWeight(.semibold).foregroundStyle(Theme.ink)
                             }
                         }
                         .buttonStyle(GlassPillPress())
