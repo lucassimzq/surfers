@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { D, EASE, reduced } from './motion';
 import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
+import { useMark, type MarkName } from './mark-motion';
 import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
@@ -190,22 +191,25 @@ export function Chip({ status, compact, ended }: { status: TaskStatus; compact?:
 }
 
 // The marks' drawings, on an 18 grid around its middle (9, 9): eight places on one circle, each a dot or part of a line.
-const spot = (i: number, r: number) => <circle key={i} cx={9 + 7 * Math.cos((i * Math.PI) / 4)} cy={9 + 7 * Math.sin((i * Math.PI) / 4)} r={r} />;
+// The names on the parts (line, track, data-dot, disc, tick, bang) are what mark-motion.ts moves.
+const spot = (i: number, r: number) => <circle key={i} data-dot={i} cx={9 + 7 * Math.cos((i * Math.PI) / 4)} cy={9 + 7 * Math.sin((i * Math.PI) / 4)} r={r} />;
 const dotted = (r: number) => <g className="fill">{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => spot(i, r))}</g>;
 const half = (r: number) => (
   <>
-    <path d="M9 2a7 7 0 0 1 0 14" strokeWidth={r * 2} />
+    <path className="line" d="M9 2a7 7 0 0 1 0 14" strokeWidth={r * 2} />
     <g className="fill">{[3, 4, 5].map((i) => spot(i, r))}</g>
   </>
 );
-const MARKS: Record<Mark | 'paused', JSX.Element> = {
+const MARKS: Record<MarkName, JSX.Element> = {
   needs: half(1.05),
   waiting: half(0.95),
   failed: (
     <>
-      <circle cx="9" cy="9" r="7" strokeWidth="2.1" />
-      <path d="M9 5.4v3.9" strokeWidth="1.7" />
-      <circle className="fill" cx="9" cy="12.45" r="1" />
+      <circle className="line" cx="9" cy="9" r="7" strokeWidth="2.1" />
+      <g className="bang">
+        <path d="M9 5.4v3.9" strokeWidth="1.7" />
+        <circle className="fill" cx="9" cy="12.45" r="1" />
+      </g>
     </>
   ),
   ready: dotted(1.05),
@@ -213,18 +217,18 @@ const MARKS: Record<Mark | 'paused', JSX.Element> = {
   working: (
     <>
       <circle className="track" cx="9" cy="9" r="7" strokeWidth="1.8" />
-      <path className="turn" d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
+      <path className="line turn" d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
     </>
   ),
   paused: (
     <>
       <circle className="track" cx="9" cy="9" r="7" strokeWidth="1.8" />
-      <path d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
+      <path className="line" d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
     </>
   ),
   resolved: (
     <>
-      <circle className="fill" cx="9" cy="9" r="7.8" />
+      <circle className="fill disc" cx="9" cy="9" r="7.8" />
       <path className="tick" d="m5.9 9.15 2.15 2.15 4.05-4.6" strokeWidth="1.7" />
     </>
   ),
@@ -235,15 +239,21 @@ const MARK_OF: Record<TaskStatus, Mark> = { working: 'working', needs: 'needs', 
  * A task's status as one small circle, the same everywhere (sidebar rows, the task's name pill, cards in the chat, the
  * palette; owner's pick, 2026-12-24). Needs you: half a line, half dots, in yellow. Ready: dots, in ink. Working: a
  * turning ring. Stopped with an error: a red ring with "!". Idle is the same drawing gone grey, Resolved a grey disc
- * with a check. mark: what the task's own times say (markOf), over its plain status. Its word is the label and the
- * hover tip; bare: the word is already next to it.
+ * with a check. When it changes in front of you, one mark turns into the next (mark-motion.ts). mark: what the task's
+ * own times say (markOf), over its plain status. of: the task it belongs to, where the same place can show another one.
+ * Its word is the label and the hover tip; bare: the word is already next to it.
  */
-export function StatusIcon({ status, mark, bare, says }: { status: TaskStatus; mark?: Mark | 'paused'; bare?: boolean; says?: string }) {
+export function StatusIcon({ status, mark, bare, says, of }: { status: TaskStatus; mark?: MarkName; bare?: boolean; says?: string; of?: string }) {
   const m = mark || MARK_OF[status];
   const word = says || (m === 'paused' ? 'Working' : MARK_LABEL[m]);
+  const { svg, was, moved } = useMark(m, of);
   return (
-    <span className={`sicon ${status} mk-${m}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
-      <svg viewBox="0 0 18 18" aria-hidden="true">{MARKS[m]}</svg>
+    <span className={`sicon ${status} mk-${m}${moved ? ' moved' : ''}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
+      <svg ref={svg} className={was ? 'going' : undefined} viewBox="0 0 18 18" aria-hidden="true">
+        {was && <g key={was} className="was">{MARKS[was]}</g>}
+        <g key={m} className="now">{MARKS[m]}</g>
+        {was && <path key="run" className={m === 'working' ? 'run turn' : 'run'} d="M9 2a7 7 0 1 1-.01 0" />}
+      </svg>
     </span>
   );
 }
@@ -465,8 +475,8 @@ export { messageTime };
 /** A job's status on its row, or a pause while its AI's plan has run out and it waits for the reset. */
 export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
   const until = pausedUntil(t, usage);
-  if (!until) return <StatusIcon status={t.status} mark={markOf(t, Date.now())} />;
-  return <StatusIcon status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
+  if (!until) return <StatusIcon of={t.id} status={t.status} mark={markOf(t, Date.now())} />;
+  return <StatusIcon of={t.id} status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 
 /** The unread count on a row: it pops in once, then its number rolls (Num). Neutral ink, because yellow only means "needs you". */
