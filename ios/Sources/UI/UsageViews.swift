@@ -76,7 +76,7 @@ struct UsageGroupRows: View {
                                 HStack {
                                     Text(b.name).lineLimit(1)
                                     Spacer(minLength: 4)
-                                    Text("\(b.pct)%").fontWeight(.semibold).monospacedDigit()
+                                    RollingText("\(b.pct)%").fontWeight(.semibold)
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Theme.ink2)
@@ -98,6 +98,7 @@ struct UsageGroupRows: View {
 
 /// A plain bar, ink on hover. Never yellow, which only means needs you.
 struct UsageBar: View {
+    @Environment(\.accessibilityReduceMotion) private var calm
     let pct: Int
     var height: CGFloat = 6
 
@@ -106,6 +107,8 @@ struct UsageBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.hover)
                 Capsule().fill(Theme.ink).frame(width: g.size.width * CGFloat(min(100, max(0, pct))) / 100)
+                    // With its number (RollingText).
+                    .animation(Motion.move(calm), value: pct)
             }
         }
         .frame(height: height)
@@ -183,7 +186,7 @@ struct UsageSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.callout)
                 Spacer()
-                Text("\(w.live(now))%").font(.callout.weight(.semibold)).monospacedDigit()
+                RollingText("\(w.live(now))%").font(.callout.weight(.semibold))
             }
             UsageBar(pct: w.live(now))
             Text(sub).font(.footnote).foregroundStyle(Theme.ink2)

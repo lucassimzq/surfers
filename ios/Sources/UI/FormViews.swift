@@ -197,7 +197,7 @@ struct FormSheet: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text(s.title)
-                        Text("\(got)/\(s.questions.count)").monospacedDigit().foregroundStyle(Theme.ink3)
+                        RollingText("\(got)/\(s.questions.count)").foregroundStyle(Theme.ink3)
                     }
                     .font(.footnote.weight(i == step ? .semibold : .medium))
                     .foregroundStyle(i == step ? Theme.ink : Theme.ink2)

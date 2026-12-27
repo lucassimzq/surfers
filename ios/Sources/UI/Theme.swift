@@ -296,7 +296,6 @@ struct WorkDots: View {
     }
 }
 
-/// The ink count of finished work you haven't seen.
 /// A status icon and how many tasks have it, as in the counts on a project's row in Search: every icon the same gap from its number.
 struct StatusCount: View {
     let count: TaskSheetLook.Count
@@ -304,11 +303,12 @@ struct StatusCount: View {
     var body: some View {
         HStack(spacing: 4) {
             StatusIcon(status: count.kind.raw, size: 14)
-            Text("\(count.count)").fontWeight(.semibold).monospacedDigit().fixedSize()
+            RollingText(count.count).fontWeight(.semibold).fixedSize()
         }
     }
 }
 
+/// The ink count of finished work you haven't seen.
 struct UnreadBadge: View {
     let count: Int
 
@@ -316,11 +316,13 @@ struct UnreadBadge: View {
         // The number's own pixels in the middle of the capsule (a "1" sits left in its digit box, digits sit high in
         // their line box).
         let words = count > 99 ? "99+" : "\(count)"
-        InkCentre("badge|\(words)") { Text(words).font(.caption2.weight(.semibold)).monospacedDigit() }
+        InkCentre("badge|\(words)") { RollingText(words).font(.caption2.weight(.semibold)) }
             .foregroundStyle(Theme.onInk)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
             .background(Theme.ink, in: Capsule())
+            // From 10 to 4 the badge is narrow at once, and the 0 on its way out hung over its edge.
+            .clipShape(Capsule())
             .accessibilityLabel("\(count) new")
     }
 }
