@@ -1609,6 +1609,10 @@ button.set-li:hover { background: var(--hover); }
 .glide-hl, .glide-sel { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none; opacity: 0; border-radius: 10px; background: var(--raised); }
 .glide-hl { transition: transform var(--d3) var(--e-out), width var(--d3) var(--e-out), height var(--d3) var(--e-out), opacity var(--d2) var(--e-io); }
 .glide-sel { transition: transform var(--d3) var(--e-spring), width var(--d3) var(--e-spring), height var(--d3) var(--e-spring), opacity var(--d2) var(--e-io); }
+/* The picked part of a small switch on its way to another one (slide.ts). At rest there is no ::before at all. */
+.sliding { position: relative; isolation: isolate; }
+.sliding::before { content: ''; position: absolute; z-index: -1; border-radius: var(--drop-r); background: var(--drop-bg); box-shadow: var(--drop-edge); pointer-events: none; }
+.sliding > button { background: transparent !important; box-shadow: none !important; transition-property: color !important; }
 .plist.glide > .glide-hl { border-radius: 14px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .set-nav.glide > .glide-hl, .set-nav.glide > .glide-sel { border-radius: 10px; }
 .group.glide > .glide-hl { border-radius: 0; background: var(--hover); }

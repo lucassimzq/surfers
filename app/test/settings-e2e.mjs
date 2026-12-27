@@ -111,6 +111,36 @@ const scenes = [
     await page.keyboard.press('Escape');
     await page.getByRole('note').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.setwin').count(), 1);
+    // The picked part of a small switch slides to the one you pick. The words stay where they are, it stays inside its
+    // track, and once it is there nothing of the slide is left; with Reduce motion it is simply there.
+    const theme = page.getByRole('radiogroup', { name: 'Theme' });
+    const pick = async (name) => {
+      await theme.evaluate((el) => {
+        const seen = (window.slid = []);
+        const t0 = performance.now();
+        const look = () => {
+          const c = getComputedStyle(el, '::before');
+          seen.push({ on: el.classList.contains('sliding'), l: parseFloat(c.left), r: parseFloat(c.left) + parseFloat(c.width), wide: el.clientWidth, words: [...el.children].map((b) => b.getBoundingClientRect().left) });
+          if (performance.now() - t0 < 700) requestAnimationFrame(look);
+        };
+        look();
+      });
+      await theme.getByRole('radio', { name }).click();
+      await page.waitForTimeout(800);
+      return page.evaluate(() => window.slid);
+    };
+    const way = (await pick('Dark')).filter((f) => f.on);
+    assert.ok(way.length > 2 && new Set(way.map((f) => Math.round(f.l))).size > 2, 'it slides: ' + JSON.stringify(way.slice(0, 3)));
+    for (const f of way) {
+      assert.ok(f.l >= 1.5 && f.r <= f.wide - 1.5, 'inside its track: ' + JSON.stringify(f));
+      assert.deepEqual(f.words, way[0].words, 'the words stay');
+    }
+    const rest = () => theme.evaluate((el) => ({ sliding: el.classList.contains('sliding'), style: el.getAttribute('style') || '', bare: [...el.children].map((b) => getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)') }));
+    assert.deepEqual(await rest(), { sliding: false, style: '', bare: [true, true, false] }, 'at rest only the picked button is filled');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal((await pick('System')).filter((f) => f.on).length, 0, 'with Reduce motion it just changes');
+    assert.deepEqual(await rest(), { sliding: false, style: '', bare: [false, true, true] });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     // Pressing an i inside a switch's row doesn't flip it.
     const awake = page.getByRole('checkbox', { name: /^Keep this/ });
     await page.getByRole('button', { name: /^About Keep this/ }).click();

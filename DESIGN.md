@@ -235,7 +235,7 @@ Tokens live at the top of `app/src/ui/styles.css`. Helpers are in `app/src/ui/mo
 | `--e-spring` | `cubic-bezier(.22,1.2,.36,1)` | Things snapping into place |
 | `--e-in` | `cubic-bezier(.4,0,1,1)` | Things leaving |
 
-1. **Lists glide.** Sidebar rows, header icons, menu rows and Settings lists share one hover highlight that flows to the item under the pointer. Wrap the list in `Glide`.
+1. **Lists glide.** Sidebar rows, header icons, menu rows and Settings lists share one hover highlight that flows to the item under the pointer. Wrap the list in `Glide`. In a small switch (Theme, Format, Schedule or Webhook) the picked part slides to the one you pick over `--d3`; `slide.ts` watches them all, so a new one only has to be in its `SWITCHES`. The words and buttons never move, and it stops inside its track, with no bounce.
 2. **Buttons fade and press.** Hover fades over `--d2`. Pressing scales to .97 (buttons), .985 (rows) or .92 (icon buttons).
 3. **Leaving is faster than arriving.** Menus, dialogs, Settings, toasts and side panes animate out. Use `usePresence` to keep them mounted while they do.
 4. **Only new things animate.** Messages already in a chat when it opens stay still. A number rolls when it changes (`Num` in `num.tsx`: counts, percentages, 3/5): only the digits that differ move, up when it grew and down when it fell, over `--d4`. The badge or line around it never moves, a change you couldn't see isn't played back, and at rest it is plain text.
