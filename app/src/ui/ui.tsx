@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { D, EASE, reduced } from './motion';
 import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
+import { liftFrom } from './lift';
 import { useMark, type MarkName } from './mark-motion';
 import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
@@ -1200,6 +1201,7 @@ export function Composer({
     const before = getDraft(draftKey);
     const t = text.trim();
     if (t) rememberSent(draftKey, t);
+    liftFrom(t ? box.current?.querySelector('.rich') : null);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     // The bubble of what you send draws your pictures from their local copies, there from its first frame.
     for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);
@@ -1414,8 +1416,13 @@ export function Composer({
     </div>
   );
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
+  // The arrow and Stop take each other's place with a small pop, only when one follows the other in front of you.
+  const face = useRef({ chat: draftKey, stop: showStop, turned: false });
+  if (face.current.chat !== draftKey) face.current = { chat: draftKey, stop: showStop, turned: false };
+  else if (face.current.stop !== showStop) face.current = { chat: draftKey, stop: showStop, turned: true };
+  const turned = face.current.turned ? ' turned' : '';
   const sendButton = showStop ? (
-    <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
+    <button type="button" className={'send is-stop' + turned} aria-label="Stop" data-tip="Stop" onClick={onStop}>
       {/* 10px square in the 26px button: rect 4–12 of 16 at size 20 lands on whole pixels, 8px clear on every side. */}
       <Icon name="stop" size={20} />
     </button>
@@ -1430,7 +1437,7 @@ export function Composer({
       {onLater && canSend && (
         <button type="button" className="btn small quiet send-later" data-tip="Send when the work is done" onClick={() => void send(false, true)}>After this</button>
       )}
-      <button className="send" aria-label={busy && !live ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
+      <button className={'send' + turned} aria-label={busy && !live ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
         <Icon name="up" size={16} sw={1.9} />
       </button>
     </>

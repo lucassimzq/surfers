@@ -694,6 +694,8 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 /* Files on a sent message. */
 .user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%), 100% - var(--lane)); margin: 4px 0; }
 .user-msg > .bubble { max-width: 100%; margin-top: 4px; }
+/* Your message on its way up out of the box (lift.ts): cut where the chat ends, so its picture never makes it longer. */
+.chatcol.lifting { overflow-y: clip; }
 .sent-files { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .sent-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .sent-img { padding: 0; border: 0; background: none; border-radius: 14px; cursor: zoom-in; }
@@ -739,6 +741,8 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .bubble h1, .bubble h2, .bubble h3, .bubble h4 { font-size: 15px; font-weight: 600; margin: 8px 0 4px; }
 .send { flex: none; width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: grid; place-items: center; }
 .send:disabled { opacity: .35; cursor: default; }
+.send.turned > svg { animation: send-turn var(--d3) var(--e-spring); }
+@keyframes send-turn { from { opacity: 0; transform: scale(.5); } }
 
 /* task pane */
 .brief { display: flex; flex-direction: column; gap: 4px; background: var(--raised); border-radius: 16px; padding: 14px 18px; white-space: pre-wrap; overflow-wrap: anywhere; }

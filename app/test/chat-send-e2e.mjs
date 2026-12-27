@@ -159,6 +159,37 @@ try {
   // ---------- the lead chat ----------
   await sending('lead: Enter', lead, async () => { await leadBox.fill('what is this project about?'); await leadBox.press('Enter'); }, { done: replyAfter(lead, await replies(lead)) });
 
+  // Your words lift out of the box: the bubble comes up from below to its place in one go, also when its saved copy
+  // takes over on the way, and nothing of it is left once it is there. With Reduce motion it is simply there.
+  const lifted = async (words) => {
+    await wheelToEnd(lead);
+    await page.waitForTimeout(900);
+    await leadBox.fill(words);
+    await page.evaluate((words) => {
+      const seen = (window.__lift = []);
+      const t0 = performance.now();
+      const look = () => {
+        const el = [...document.querySelectorAll('[aria-label="Chat"] .user-msg > .bubble')].filter((e) => e.textContent.includes(words)).at(-1);
+        if (el) { const m = new DOMMatrix(getComputedStyle(el).transform); seen.push({ t: Math.round(performance.now() - t0), x: Math.round(m.e), y: Math.round(m.f), cut: !!el.closest('.lifting') }); }
+        if (performance.now() - t0 < 1500) requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, words);
+    await leadBox.press('Enter');
+    await page.waitForTimeout(1600);
+    await idle();
+    return page.evaluate(() => window.__lift);
+  };
+  const up = await lifted('what does the lift look like?');
+  const way = up.filter((f) => f.y);
+  if (TRACE) console.log('lift', JSON.stringify(way));
+  assert.ok(way.length > 3 && way[0].y > 20, 'the bubble comes up from the box: ' + JSON.stringify(up.slice(0, 6)));
+  way.forEach((f, i) => assert.ok(f.cut && (!i || f.y <= way[i - 1].y), 'straight to its place: ' + JSON.stringify(way)));
+  assert.deepEqual(up.at(-1), { t: up.at(-1).t, x: 0, y: 0, cut: false }, 'and rests there');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await lifted('and with less motion?')).filter((f) => f.y).length, 0, 'with Reduce motion it is simply there');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
   // A long draft makes the message box tall; sending shrinks it again, which resizes the chat above it.
   await sending('lead: Send button, tall message box', lead, async () => {
     await leadBox.fill('what is this project about?\n\nline 2\n\nline 3\n\nline 4\n\nline 5');

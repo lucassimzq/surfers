@@ -6,6 +6,7 @@ import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { accountLine, needsNewKey } from '../shared/ai-account';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
+import { useLift } from './lift';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
@@ -1678,8 +1679,10 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
 /** Your message: attached files above the bubble, then the text. The time is in the … menu beside it. */
 export function UserMessage({ m, className = '', onLink, thread, mentions, agent, children }: { m: Message; className?: string; /** The AI it went to, when it may be read mid-work. */ agent?: AgentId; onLink: (url: string, where: 'here' | 'external') => void; thread?: ThreadAction; mentions?: string[]; children?: ReactNode }) {
   const files = m.attachments?.length ? <SentFiles projectId={m.projectId} files={m.attachments} /> : null;
+  const words = useRef<HTMLDivElement>(null);
+  useLift(words, m.text, isPendingId(m.id));
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
-  const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /></div> : null;
+  const bubble = m.text ? <div ref={words} className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /></div> : null;
   const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
   return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{agent && <WaitLine m={m} agent={agent} />}{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
 }
