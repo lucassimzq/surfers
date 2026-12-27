@@ -1222,7 +1222,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
           <span className="g-ptitle">
             <b>{bot ? bot.name + "'s computer" : th.title}</b>
             <span className="g-pmeta">
-              <StatusIcon status={status} />
+              <StatusIcon of={th.id} status={status} />
               {STATUS_LABEL[status]}
               {th.steps > 0 && <span title="Crew steps before it asks you"> · {th.steps} of {th.stepLimit} steps</span>}
               {cost > 0 && <span title="What this thread cost so far"> · {costLabel(cost)}</span>}

@@ -528,6 +528,12 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .sicon .tick { stroke: var(--bg); }
 .sicon .turn { transform-origin: 9px 9px; animation: run-spin 1.6s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .sicon .turn { animation: none; } }
+/* One mark turning into the next (mark-motion.ts): both drawings are there with one line (.run) between them, which
+   stands in for the line of each. */
+.sicon.moved { transition: color var(--d2) var(--e-io); }
+.sicon .run { opacity: 0; transform-origin: 9px 9px; }
+.sicon .going .line { opacity: 0; }
+.sicon .disc, .sicon [data-dot] { transform-box: fill-box; transform-origin: center; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--ctl-m); border: 0; border-radius: 999px; padding: 0 16px; background: var(--ink); color: var(--on-ink); font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
 .btn > svg { flex: none; }

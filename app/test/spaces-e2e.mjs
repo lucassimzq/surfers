@@ -63,6 +63,8 @@ try {
   let real = null;
   // Replies that come in that job while you look at the list.
   let later = 0;
+  // Where a job of the scene is now, once it moved on.
+  const nowAt = {};
   const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, readyAt: status === 'ready' ? at : undefined, seenAt: at + 1, repliedAt: at, settled: undefined, question: undefined, summary: undefined });
   await routeScene(page, (s) => {
     if (!real) return;
@@ -84,6 +86,7 @@ try {
     // Two replies in one job since you last looked at it, and a progress note, which never counts.
     const say = (n, role, more = {}) => ({ id: 'xw' + n, projectId: surfers.id, taskId: 'x-work1', role, text: 'Words ' + n, at: t0 - 18 + n, ...more });
     s.messages.push(say(1, 'assistant'), say(2, 'user'), say(3, 'assistant', { progress: true }), say(4, 'assistant'));
+    for (const t of s.tasks) if (nowAt[t.id]) t.status = nowAt[t.id];
     for (let i = 0; i < later; i++) s.messages.push(say(5 + i * 2, 'user'), say(6 + i * 2, 'assistant'));
   });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
@@ -259,6 +262,42 @@ try {
   later = 0;
   await api('PATCH', '/api/projects/' + planner.id, { job: 'Plans trips' });
   await count.filter({ hasText: '2' }).waitFor();
+  // A job moves on: its row is in another section now, and its mark turns from the one it had, in a box that never
+  // changes. When it is over the drawing is the plain one every other mark has.
+  const turns = async (id, status, mark) => {
+    await page.evaluate(({ id }) => {
+      const seen = (window.turned = []);
+      const t0 = performance.now();
+      window.enough = 0;
+      const look = () => {
+        const el = document.querySelector(`.srow.job[data-job="${id}"] > .sicon`);
+        const b = el?.getBoundingClientRect();
+        const line = el?.querySelector('.run');
+        if (el) seen.push({ mark: /mk-(\w+)/.exec(el.className)[1], from: el.querySelector('.was') ? true : false, line: line ? parseFloat(getComputedStyle(line).strokeDasharray) : null, w: b.width, h: b.height, x: b.left });
+        if (performance.now() - t0 < 4000 && !(window.enough && performance.now() - window.enough > 700)) requestAnimationFrame(look);
+      };
+      look();
+    }, { id });
+    nowAt[id] = status;
+    await api('PATCH', '/api/projects/' + planner.id, { job: `Plans trips, ${id} ${status}` });
+    await job(id).locator(`.mk-${mark}`).waitFor();
+    await page.evaluate(() => (window.enough = performance.now()));
+    await wait(900);
+    return page.evaluate(() => window.turned);
+  };
+  const plain = (id) => job(id).locator('.sicon svg').evaluate((el) => el.innerHTML);
+  const ready = await turns('x-work2', 'ready', 'ready');
+  const way = ready.filter((f) => f.from);
+  assert.ok(way.length > 2 && way.every((f) => f.mark === 'ready'), 'the mark turns: ' + JSON.stringify(ready.slice(0, 3)));
+  assert.ok(way.some((f) => f.line > 11.5 && f.line <= 44), 'its line closes into a ring: ' + way.map((f) => f.line));
+  for (const f of ready) (near(f.w, ready[0].w, 'the mark keeps its size'), near(f.h, ready[0].h, 'its height'), near(f.x, ready[0].x, 'and its place'));
+  assert.equal(await plain('x-work2'), await plain('x-ready'), 'at rest it is the plain drawing');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await turns('x-work2', 'needs', 'needs')).filter((f) => f.from).length, 0, 'with Reduce motion it just changes');
+  assert.equal(await plain('x-work2'), await plain('x-need'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await turns('x-work2', 'working', 'working');
+  assert.equal(await plain('x-work2'), await plain('x-work1'));
   // No tabs anywhere.
   assert.equal(await page.locator('.job-strip, .job-tab, .job-more').count(), 0, 'no job tabs in the project\'s chat');
   await noSideways('Projects');
