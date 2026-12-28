@@ -1,5 +1,5 @@
-// The PR viewer on the fake engine: a task's PRs pill opens every pull request beside the chat (no sheet over the
-// window), a tab each, like a browser's. Files come straight from the task's copy and are all read on opening, so going
+// The PR viewer on the fake engine: a task's Changes button opens every pull request beside its talk, where the Work
+// column was (no sheet over the window), a tab each once there are several. Files come straight from the task's copy and are all read on opening, so going
 // from one to the next asks nothing, keeps your place, and never shows an old diff once the copy changed. Checks (a
 // failed one's log), reviews, a comment on its line, "Not in a PR yet" work, notes on lines, Untrack and Esc too, and
 // that everything sits where it should. The host's answers (checks, reviews) are stand-ins; the changes are the real
@@ -132,16 +132,15 @@ try {
     const box = (loc) => (typeof loc === 'string' ? page.locator(loc) : loc).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
     const shoot = (name) => page.screenshot({ path: path.join(shots, `prw-${name}-${scheme}.png`) });
 
-    // A job's pull requests and changes open beside its talk from the pill over its message box (owner, 2026-12-23):
-    // no Changes button in its header.
+    // A task's pull requests and changes open from the Changes button at the end of its talk, not from its header.
     assert.equal(await page.locator('.task-panel .g-phead').getByRole('button', { name: 'Changes' }).count(), 0, 'no Changes button in the header');
-    const pill = page.locator('.task-panel .pills .pr-pill');
-    assert.equal((await pill.innerText()).replace(/\s+/g, ' '), 'PR #231 Needs a fix');
-    await pill.click();
+    const opener = page.locator('.task-panel [data-changes]');
+    await opener.click();
     const ws = page.locator('.aw.prw.aw-split');
     await ws.waitFor();
     assert.equal(await page.locator('.fv-dim').count(), 0, 'no sheet over the window');
-    assert.equal(await pill.getAttribute('aria-expanded'), 'true', 'the pill shows pressed');
+    assert.equal(await opener.count(), 0, 'Changes is not offered while they are open');
+    assert.equal(await page.locator('#side-panel').getAttribute('aria-hidden'), 'true', 'the Work column makes way');
     // Beside the talk: the task panel moves left, the viewer on its right (measured once the slide settles).
     await page.waitForTimeout(500);
     const panelBox = await box('.g-panel.g-promoted');
@@ -154,12 +153,12 @@ try {
     assert.deepEqual(await ws.locator('.prw-tab-t').allInnerTexts(), ['Load changes from the local copy', 'relay: not in a pull request yet', 'Cache PR status per commit']);
     assert.equal(await tab(/^Load changes/).getAttribute('aria-selected'), 'true');
     // Their words and the buttons beside them are on the top band's middle, and the open tab meets the page under it.
-    for (const sel of ['.prw-tab.on .prw-tab-t', '.prw-tab.on .pr-dot', '.prw-tab.merged .prw-tab-t', '.prw-add', '.prw-top .iconbtn[aria-label="Close"]']) near((await box(sel)).cy, 26, sel + ' on the top band');
+    for (const sel of ['.prw-tab.on .prw-tab-t', '.prw-tab.on .pr-dot', '.prw-tab.merged .prw-tab-t', '.prw-add', '.prw-out', '.prw-acts .iconbtn', '.prw-main']) near((await box(sel)).cy, 26, sel + ' on the top band');
     near((await box('.prw-tab.on')).b, (await box('.prw-bar')).t, 'the open tab meets the page');
     near((await box('.prw-top')).h, 52, 'the band');
-    // ⋯ sits right under Close, and the row's buttons share a middle.
-    near((await box('.prw-acts .iconbtn')).cx, (await box('.prw-top .iconbtn[aria-label="Close"]')).cx, '⋯ under Close');
-    for (const sel of ['.prw-acts .iconbtn', '.prw-main', '.prw-sub.on']) near((await box(sel)).cy, 72, sel + ' on the row');
+    // The way back is as far from its side as the main button is from the other.
+    near((await box('.prw-out')).l - wsBox.l - 1, 12, 'the way back sits 12px in'); near(wsBox.r - (await box('.prw-main')).r, 12, 'and so does the main button');
+    near((await box('.prw-sub.on')).cy, 72, 'the words are on the row under it');
     // Pointing at one says its full title, number and state.
     // Any scrolling hides a tip, and on a busy Mac the talk may still be settling: point again, as a hand would.
     const tip = page.locator('.tip-bubble.on', { hasText: 'surfers #229 · Merged' });
@@ -344,15 +343,17 @@ try {
       if (!sent) await page.waitForTimeout(400);
     }
     assert.ok(sent, 'the note went to the task as one message');
-    // Full screen and back keeps the file; the pill hides it.
-    await ws.getByRole('button', { name: 'Full screen' }).click();
+    // Full screen and back keeps the file; ‹ Work closes it and brings the list back.
+    await ws.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Full screen' }).click();
     await page.locator('.prw.aw-full .prw-file.on[data-path="src/diff.ts"]').waitFor();
     await page.waitForTimeout(400);
     await shoot('full');
     await page.keyboard.press('Escape');
     await ws.waitFor();
-    await pill.click();
+    await ws.getByRole('button', { name: 'Back to Work' }).click();
     await page.locator('.aw.prw').waitFor({ state: 'detached' });
+    await page.locator('#side-panel .wrow.on').waitFor();
     assert.deepEqual(errors, []);
     await ctx.close();
   }

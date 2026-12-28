@@ -72,7 +72,7 @@ try {
   const lastOfTask = st.messages.filter((m) => m.taskId === task.id && m.role === 'assistant' && !m.progress && m.text.trim()).pop();
   assert.equal(said[0].text, lastOfTask.text, 'the reply is the task\'s own last words');
   // No rows that open, no "Done · title" label, no thread actions.
-  assert.equal(await page.locator('.crew-chat .wrow').count(), 0, 'no work rows in a plain chat');
+  assert.equal(await page.locator('.wrow').count(), 0, 'no work rows in a plain chat');
   assert.equal(await page.locator('.crew-chat .news-eye').count(), 0, 'no "Done" label over what the work said');
   // The line names the work once it is over, and its icon sits on the line's middle, in step with the bubble's text.
   await page.locator('.crew-chat .pline:not(.working)').first().waitFor({ timeout: 10000 });
@@ -93,11 +93,11 @@ try {
   await line.click();
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.g-panel').count(), 0, 'a plain chat opens no task panel');
-  // No task rows under the crew in the sidebar, and no board in its side panel (one page: computer, then Setup).
-  assert.equal(await page.locator('.side .srow').count(), 0, 'no task rows under a plain crew');
+  // No Work beside it: its column has only Details, and opens from its name.
+  assert.equal(await page.locator('#side-panel.open, [data-work-open]').count(), 0, 'no column beside a plain crew');
   await page.locator('.head-pill').click();
-  await page.locator('#side-panel .pn-setup-btn').waitFor();
-  assert.equal(await page.locator('#side-panel [role=tab]').count(), 0, 'no tabs in the side panel');
+  await page.locator('#side-panel [data-ps-more="memory"]').waitFor();
+  assert.deepEqual(await page.locator('#side-panel [role=tab]').allInnerTexts(), ['Details']);
   await page.locator('.head-pill').click();
   await shoot('plain-done');
 
@@ -107,7 +107,7 @@ try {
   await box2.waitFor();
   await box2.fill('Fix the deposit rounding');
   await box2.press('Enter');
-  const row = page.locator('.crew-chat .wrow').first();
+  const row = page.locator('.wrow').first();
   await row.waitFor({ timeout: 30000 });
   // Where the crew chat's header pill, first bubble and message box sit, to compare the task's with.
   const frame = () => page.evaluate(() => {
@@ -132,9 +132,9 @@ try {
   const wide = await page.evaluate(() => {
     const side = document.querySelector('.side').getBoundingClientRect();
     const pane = document.querySelector('.g-panel.task-panel').getBoundingClientRect();
-    return { gap: Math.round(pane.left - side.right), right: Math.round(innerWidth - pane.right) };
+    return { gap: Math.round(pane.left - side.right), right: Math.round(document.querySelector('#side-panel .panel-in').getBoundingClientRect().left - pane.right) };
   });
-  assert.ok(wide.gap <= 1 && wide.right === 0, `the task fills the chat area (${JSON.stringify(wide)})`);
+  assert.ok(wide.gap <= 1 && wide.right === 0, `the task fills the chat's place, up to the list (${JSON.stringify(wide)})`);
   // Its header pill and message box sit exactly where the crew chat's did, so nothing jumps between the two.
   const taskFrame = await frame();
   assert.ok(Math.abs(taskFrame.pill.x - chatFrame.pill.x) <= 0.5 && Math.abs(taskFrame.pill.y - chatFrame.pill.y) <= 0.5, `the task's pill is centred where the chat's is (${JSON.stringify([taskFrame.pill, chatFrame.pill])})`);
@@ -146,10 +146,9 @@ try {
     return { back: mid(document.querySelector('.task-panel .g-back')), pill: mid(pill), icon: mid(pill.querySelector('.sicon')), title: mid(pill.querySelector('b')) };
   });
   assert.ok(Math.abs(headGeo.back - headGeo.pill) <= 0.5 && Math.abs(headGeo.icon - headGeo.pill) <= 0.5, `the task header is on one line (${JSON.stringify(headGeo)})`);
-  // In the sidebar the job sits under its project, one line, and it is the row marked as where you are.
-  assert.equal(await page.locator('.side .srow.job[data-job]').count(), 1, 'the job is listed under its project');
-  assert.equal(await page.locator('.side .srow.job[aria-current="page"]').count(), 1, 'the job\'s row is current');
-  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 0, 'the project\'s heading lets go while its job is open');
+  // The list beside it marks where you are, and its project stays the open row in the sidebar.
+  assert.equal(await page.locator('#side-panel .wrow.on').count(), 1, 'its row in the list is marked');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1, 'its project is the open row');
   await shoot('work-task-open');
   // The crew's name in the sidebar goes back to its chat; so do Back and Esc.
   await page.getByRole('button', { name: /^Harbour Dev\b/ }).first().click();
@@ -157,23 +156,23 @@ try {
   assert.equal(await page.locator('.main.g-main-away').count(), 0, 'the crew\'s chat is back');
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
   await shoot('work-chat');
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.locator('.g-back').click();
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Escape');
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
   // The side panel sits beside an open task, as it does beside the chat.
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.locator('.task-pill').click();
-  await page.locator('#side-panel .pn-setup-btn').waitFor({ timeout: 5000 });
+  await page.locator('#side-panel [data-ps-more="memory"]').waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 1, 'the task stays open beside Details');
   await shoot('work-task-details');
-  // Another crew member and back: the project's name opens its chat, never the job last open there; the job's own row opens it.
+  // Another crew member and back: the project's name opens its chat, never the task last open there; its row in the list opens it.
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /^Movie\b/ }).first().click();
   await page.getByRole('textbox', { name: 'Message Movie' }).waitFor({ timeout: 5000 });
@@ -182,7 +181,7 @@ try {
   await page.getByRole('textbox', { name: 'Message Harbour Dev' }).waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 0, 'a crew\'s name opens its chat');
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
-  await page.locator('.side .srow.job[data-job]').first().click();
+  await page.locator('.wrow-t').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   console.log('plain-chat-e2e: ok, shots in ' + shots);
 } finally {

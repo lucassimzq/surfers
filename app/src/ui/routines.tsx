@@ -472,7 +472,7 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
             <div className="grow ps-row">
               <span className="frow-name">
                 <b>Webhook URL</b>
-                <span className="mono" style={{ fontSize: 11.5 }}>{hookUrl}</span>
+                <span className="mono" style={{ fontSize: 12 }}>{hookUrl}</span>
               </span>
               <button type="button" className="btn small quiet" onClick={() => void copyToast(hookUrl, 'Webhook URL copied')}>
                 Copy

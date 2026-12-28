@@ -89,20 +89,22 @@ try {
   };
 
   // ---- A project's chat, its job, its pull requests, its settings. ----
-  await page.locator('.proj-head', { hasText: 'Surfers' }).click();
+  await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.fill('build an artifact in a task'); await msg.press('Enter');
   await until(async () => (await api('GET', '/api/state')).tasks.some((t) => t.projectId === dev.id && t.status === 'ready'), 'the job finished');
   await page.locator('.lnk-btn').first().waitFor(); await wait(500);
   await all('project chat', undefined, 4);
-  await page.locator('.head-pill').click(); await page.locator('#side-panel.open .pn-setup-btn').click(); await page.locator('#side-panel .ps-adv').click(); await wait(500);
-  await all('Setup', '#side-panel [aria-haspopup="menu"], #side-panel [data-model-picker][aria-expanded]', 3);
+  await page.locator('.head-pill').click(); await page.locator('#side-panel [data-ps-more="more"]').waitFor(); await wait(500);
+  await all('Details', '#side-panel [aria-haspopup="menu"], #side-panel [data-model-picker][aria-expanded]', 1);
+  await page.locator('#side-panel [data-ps-more="more"]').click(); await wait(400);
+  await all('More settings', '#side-panel [aria-haspopup="menu"]', 1);
   await page.getByRole('button', { name: 'Close panel' }).click(); await wait(400);
-  await page.locator('.crew-chat .wrow').first().click(); await page.locator('.task-panel').waitFor(); await wait(500);
+  await page.locator('.wrow-t').first().click(); await page.locator('.task-panel').waitFor(); await wait(500);
   await all('open job', '.task-panel [aria-haspopup="menu"], .task-panel [aria-haspopup="dialog"], .task-panel .pill[aria-expanded]', 4);
-  await page.locator('.task-panel .pr-pill').click(); await page.locator('.prw').waitFor(); await wait(400);
+  await page.locator('.task-panel [data-changes]').click(); await page.locator('.prw').waitFor(); await wait(400);
   await all('pull requests', '.prw [aria-haspopup]', 1);
-  await page.locator('.prw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
+  await page.locator('.prw').getByRole('button', { name: 'Back to Work' }).click(); await wait(300);
   await page.locator('.task-panel .artifact-card').first().click(); await page.locator('.aw.aw-full').waitFor(); await wait(400);
   await all('artifact', '.aw [aria-haspopup]', 1);
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);

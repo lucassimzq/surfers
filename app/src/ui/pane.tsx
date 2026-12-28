@@ -3,13 +3,12 @@ import type { Project } from '../shared/types';
 import { Icon } from './ui';
 import type { Ctx } from './App';
 import { NoSandbox, SandboxScreen, clearComputerHandoff, useComputerHandoff, useProjectComputer } from './computers';
-import { ProjectRoutinesPage } from './routines';
 
 /**
- * The project's sandbox. In the side panel's Computer tab you watch it; Take control lets your clicks through and
+ * The project's sandbox. On the Computer page of Details you watch it; Take control lets your clicks through and
  * Open large shows it in the chat's place. Large, it has buttons to go back to the panel or close it.
  */
-export function ComputerPane(props: { ctx: Ctx; project: Project; large?: boolean; onLarge: () => void; onClose: () => void }) {
+export function ComputerPane(props: { ctx: Ctx; project: Project; large?: boolean; onLarge?: () => void; onClose: () => void }) {
   const { ctx, project, large } = props;
   const computer = useProjectComputer(project);
   const rawHandoff = useComputerHandoff();
@@ -36,14 +35,7 @@ export function ComputerPane(props: { ctx: Ctx; project: Project; large?: boolea
   ) : null;
   if (!computer) {
     const empty = <NoSandbox ctx={ctx} project={project} corner={corner} onClose={props.onClose} />;
-    return large ? empty : (
-      <div className="pn-computer">
-        {empty}
-        <div className="pn-routines">
-          <ProjectRoutinesPage ctx={ctx} project={project} />
-        </div>
-      </div>
-    );
+    return large ? empty : <div className="pn-computer">{empty}</div>;
   }
   const activeDrive = large || driving || !!handoff;
   const screen = (
@@ -69,11 +61,8 @@ export function ComputerPane(props: { ctx: Ctx; project: Project; large?: boolea
             {driving ? 'Hand back' : 'Take control'}
           </button>
         )}
-        <button className="btn small quiet" onClick={props.onLarge}>Open large</button>
+        {props.onLarge && <button className="btn small quiet" onClick={props.onLarge}>Open large</button>}
       </div>}
-      <div className="pn-routines">
-        <ProjectRoutinesPage ctx={ctx} project={project} />
-      </div>
     </div>
   );
 }

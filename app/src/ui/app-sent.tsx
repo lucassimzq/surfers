@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { AgentId, BackgroundJob, JobReport, Message } from '../shared/types';
 import { agentLabel, resetLabel } from '../shared/types';
 import { waitLine } from '../shared/live';
-import { jobTime, jobTitle, jobsState, jobsTitle } from '../shared/app-sent';
+import { jobTime, jobTitle, jobsTitle } from '../shared/app-sent';
 import { jobQuietMs } from '../shared/task-meta';
 import { api } from './api';
 import { copyToast } from './menu';
@@ -13,16 +13,12 @@ import { Icon, Text, WorkDots } from './ui';
  * bubble. A job's report joins its turn's activity row (RunBlock); these are the ones that stand on their own.
  */
 
-const JOB_ICON: Record<JobReport['state'], string> = { passed: 'circle-check', failed: 'circle-x', stopped: 'circle-stop', running: 'clock' };
-/** A pass on code that has changed since is no pass: no green tick look, a clock. */
-const iconOf = (j: JobReport) => (j.old && j.state === 'passed' ? 'clock' : JOB_ICON[j.state]);
 
 /** The words an activity row adds for the job reports its turn was about. Grey, a failure too: the crew is on it. */
 export function JobsBit({ jobs }: { jobs: JobReport[] }) {
   return (
     <span className="run-count run-jobs">
       <span aria-hidden="true">·</span>
-      <Icon name={jobs.length === 1 ? iconOf(jobs[0]) : JOB_ICON[jobsState(jobs)]} size={13} className="run-ic" />
       <span className="run-line">{jobsTitle(jobs)}</span>
     </span>
   );
@@ -65,21 +61,20 @@ export function JobReports({ jobs }: { jobs: JobReport[] }) {
   return (
     <>
       {jobs.map((j, i) => (
-        <Row key={j.id || i} icon={iconOf(j)} title={`${jobTitle(j)} · ${jobTime(j.ms)}`}><JobOutput job={j} /></Row>
+        <Row key={j.id || i} title={`${jobTitle(j)} · ${jobTime(j.ms)}`}><JobOutput job={j} /></Row>
       ))}
     </>
   );
 }
 
 /** One quiet row that opens, drawn like the activity row so the two line up. */
-function Row({ icon, title, id, className = '', children }: { icon: ReactNode; title: string; id?: string; className?: string; children: ReactNode }) {
+function Row({ title, id, className = '', children }: { title: string; id?: string; className?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={'run' + className} data-msg={id}>
       <button type="button" className="run-sum" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <Icon name="chev" size={14} sw={1.6} />
-        {typeof icon === 'string' ? <Icon name={icon} size={13} className="run-ic" /> : icon}
         <span className="run-line">{title}</span>
+        <Icon name="chev" size={12} sw={1.8} />
       </button>
       {open && <div className="run-phases has-notes">{children}</div>}
     </div>
@@ -91,11 +86,11 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** A message the app sent the agent, on its own row: a job you stopped, a note from the main chat, its own follow-up. */
 export function AppLine({ m, className = '' }: { m: Message; className?: string }) {
   const a = m.app!;
-  if (a.kind === 'job' && a.job) return <Row id={m.id} className={className} icon={iconOf(a.job)} title={`${jobTitle(a.job)} · ${jobTime(a.job.ms)}`}><JobOutput job={a.job} /></Row>;
+  if (a.kind === 'job' && a.job) return <Row id={m.id} className={className} title={`${jobTitle(a.job)} · ${jobTime(a.job.ms)}`}><JobOutput job={a.job} /></Row>;
   const words = a.words || m.text;
   const title = a.kind === 'note' ? `${a.from || 'The main chat'} sent a note: ${oneLine(words)}` : `Follow-up it set${a.at ? ` for ${resetLabel(a.at, m.at)}` : ''}: ${oneLine(words)}`;
   return (
-    <Row id={m.id} className={className} icon={a.kind === 'note' ? 'message-square-text' : 'clock'} title={title}>
+    <Row id={m.id} className={className} title={title}>
       <div className="run-note-text"><Text text={words} breaks /></div>
     </Row>
   );

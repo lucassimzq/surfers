@@ -57,13 +57,15 @@ try {
   await live.filter({ hasText: 'Now writing the server side' }).waitFor({ timeout: 30000 });
   assert.ok(!(await live.innerText()).endsWith('.'), 'the live line drops the full stop for its …');
   await shoot('lead-working');
-  const sum = page.locator('.run-sum').last();
-  await page.locator('.run-sum[aria-label$="5 updates"]').last().waitFor({ timeout: 30000 });
-  assert.match(await sum.getAttribute('aria-label'), /^Worked for .+, 5 updates$/);
+  // How long it took is under the reply, there when you point at it.
+  const sum = page.locator('.under button').last();
+  await sum.waitFor({ state: 'attached', timeout: 30000 });
+  assert.match(await sum.innerText(), /^Worked for .+/);
   await page.locator('.reply', { hasText: 'Fixed: the screen heals itself now.' }).waitFor();
   assert.equal(await live.count(), 0, 'no live line once the turn ends');
   assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble');
   await shoot('lead-done');
+  await page.locator('.reply', { hasText: 'Fixed: the screen heals itself now.' }).hover();
   await sum.click();
   const notes = page.locator('.run-phases.has-notes .run-note');
   await notes.first().waitFor();
@@ -78,11 +80,12 @@ try {
   await page.locator('.task-card').filter({ hasText: /screen fix/i }).or(page.locator('.wrow[data-thread*="screen fix" i]')).first().click({ timeout: 15000 });
   await live.filter({ hasText: 'Now the pane UI' }).waitFor({ timeout: 40000 });
   await shoot('task-working');
-  const tsum = page.locator('.task-focus .run-sum[aria-label$="5 updates"]').last();
-  await tsum.waitFor({ timeout: 40000 });
+  const tsum = page.locator('.task-focus .under button').last();
+  await tsum.waitFor({ state: 'attached', timeout: 40000 });
   await page.waitForTimeout(800);
   assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble in the task');
   await shoot('task-done');
+  await page.locator('.task-focus .reply').last().hover();
   await tsum.click();
   await page.locator('.task-focus .run-note').first().waitFor();
   await page.waitForTimeout(300);

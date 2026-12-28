@@ -10,20 +10,40 @@ import { Badge, Icon, NeedMark, RowPin, when } from './ui';
  * nothing waits; pointing at it shows when it last said something, with its last words beside it.
  */
 
-/** The face on every row. Faces and status marks centre 28px from the window's edge. */
-export const SIDE_FACE = 28;
+/** The face on every row. Faces centre 28px from the window's edge. */
+export const SIDE_FACE = 24;
 
-/** What pointing at a row says: its last words, after the time when the row itself has no room for it. */
-export const rowTip = (line: string, at?: number) => [at === undefined ? '' : when(at), clip(line, 160)].filter(Boolean).join(' · ');
+/** What pointing at a row says: its last words. */
+export const rowTip = (line: string) => clip(line, 160);
 
-/** A row's end. The mark never moves or hides; the time and the pin show beside it while the pointer is on the row. */
-export function RowEnd({ at, pinned, onPin, needs, fresh, marked, fold }: { at?: number; pinned: boolean; onPin?: () => void; needs: boolean; fresh: number; marked: boolean; fold?: ReactNode }) {
+/**
+ * A row's end. The mark never moves or hides; the time and the pin show beside it while the pointer is on the row.
+ * onNeeds: the yellow mark goes straight to what waits (a task, a group's thread), where the row itself opens the chat.
+ * A span, because the row is itself a button; the keyboard has ⌥⌘N for the same.
+ */
+export function RowEnd({ at, pinned, onPin, needs, onNeeds, fresh, marked }: { at?: number; pinned: boolean; onPin?: () => void; needs: boolean; onNeeds?: { title: string; go: () => void }; fresh: number; marked: boolean }) {
   return (
     <span className="prow-end">
       {at !== undefined && <span className="prow-when">{when(at)}</span>}
       {onPin && <RowPin pinned={pinned} onToggle={onPin} />}
-      {fold}
-      {needs ? <span className="row-mark"><NeedMark /></span> : fresh > 0 ? <span className="row-mark"><Badge n={fresh} /></span> : marked && <span className="row-mark"><span className="nb">New</span></span>}
+      {needs ? (
+        <span
+          className={'row-mark' + (onNeeds ? ' go' : '')}
+          data-tip={onNeeds ? `Needs you · ${clip(onNeeds.title, 60)}` : undefined}
+          onClick={onNeeds && ((e) => {
+            // The row under it must not open.
+            e.preventDefault();
+            e.stopPropagation();
+            onNeeds.go();
+          })}
+        >
+          <NeedMark />
+        </span>
+      ) : fresh > 0 ? (
+        <span className="row-mark"><Badge n={fresh} /></span>
+      ) : (
+        marked && <span className="row-mark"><span className="nb">New</span></span>
+      )}
     </span>
   );
 }
@@ -90,8 +110,7 @@ export function NeedsBelow({ list }: { list: RefObject<HTMLElement> }) {
     const look = () => {
       frame = 0;
       const x = find(el);
-      // A task speaks with its project's name, which is the row you know it by.
-      setBelow(x ? x.dataset.needs || x.closest<HTMLElement>('[data-project]')?.dataset.project || '' : null);
+      setBelow(x ? x.dataset.needs || '' : null);
     };
     const soon = () => void (frame ||= requestAnimationFrame(look));
     look();

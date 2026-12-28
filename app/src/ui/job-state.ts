@@ -3,7 +3,7 @@ import { forgetIn, onForgetProfile, scoped } from './active-remote';
 
 /*
  * An open job (a task) on the Mac: the notes you left on lines of its changes that haven't been sent yet (shared by
- * the diff and the message box), and replying to a job from its crew's chat. Kept per profile (scoped()).
+ * the diff and the message box). Kept per profile (scoped()).
  */
 
 /** A note on one line of a job's changes. */
@@ -44,23 +44,4 @@ export function notesMessage(list: LineNote[], extra = ''): string {
   return [extra.trim(), head, ...parts, 'Please make these changes and update the pull request.'].filter(Boolean).join('\n');
 }
 
-/**
- * Replying to a job from its crew's chat: the chat's message box then writes to that job (a chip above it says so),
- * until you send, cancel, or pick another. One per crew chat.
- */
-const replies = new Map<string, string>();
-const replySubs = new Set<() => void>();
-const subReplies = (f: () => void) => (replySubs.add(f), () => void replySubs.delete(f));
-
-export function setReplyTo(projectId: string, taskId: string) {
-  if (taskId) replies.set(scoped(projectId), taskId);
-  else replies.delete(scoped(projectId));
-  replySubs.forEach((f) => f());
-}
-
-export function useReplyTo(projectId: string): string {
-  const key = scoped(projectId);
-  return useSyncExternalStore(subReplies, () => replies.get(key) || '');
-}
-
-onForgetProfile((id) => (forgetIn(notes, id), forgetIn(replies, id)));
+onForgetProfile((id) => forgetIn(notes, id));

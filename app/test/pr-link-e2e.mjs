@@ -175,12 +175,11 @@ try {
     assert.deepEqual(await menu(reply.getByRole('button', { name: 'the guide' })), ['Open in browser', 'Open in the sandbox', 'Copy link']);
     await page.keyboard.press('Escape');
 
-    // The pill, first in its row, and one Merge on screen: the row's.
-    const pill = page.locator('.task-panel .pills > :first-child');
-    assert.equal((await pill.innerText()).replace(/\s+/g, ' '), 'PR #147 Ready to merge');
+    // Its changes open from the end of the talk, beside the one Merge on screen.
+    const changes = page.locator('.task-panel [data-changes]');
     assert.equal(await page.locator('.task-panel').getByRole('button', { name: /^Merge/ }).count(), 1, 'one Merge');
-    await pill.click(); await page.locator('.aw.prw').waitFor();
-    assert.equal(await pill.getAttribute('aria-expanded'), 'true');
+    await changes.click(); await page.locator('.aw.prw').waitFor();
+    assert.equal(await page.getByRole('button', { name: /^Merge/ }).count(), 1, 'and still one with the changes open');
     assert.deepEqual(errors.filter((e) => !/ResizeObserver loop/.test(e)), []);
     await ctx.close();
     CARDS[225] = card({ state: 'merged' });

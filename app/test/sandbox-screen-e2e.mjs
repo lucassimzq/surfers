@@ -68,7 +68,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=${token}`);
   await page.getByText('Shop site').first().click();
   await page.locator('.head-pill').click();
-  await page.locator('[data-computer-button]').click();
+  await page.locator('[data-ps-more="computer"]').click();
   const connected = () => page.frameLocator('.cm-frame').locator('html.noVNC_connected').waitFor({ timeout: 30_000 });
   await connected();
   await page.waitForTimeout(1500);

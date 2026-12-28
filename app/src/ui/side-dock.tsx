@@ -6,6 +6,7 @@ import { useAgents } from './agents';
 import { useUpdatedNote } from './app-update';
 import { Icon } from './ui';
 import { keys as shortcut } from './platform';
+import { SIDE_FACE } from './side-list';
 import { UpdateCard } from './update-card';
 
 /**
@@ -79,7 +80,7 @@ export function SideDock({
             connect
           ) : (
             <button type="button" className="me-btn" aria-label={`${YOU_NAME}, open Settings`} data-tip={`Settings  ${shortcut('⌘,')}`} data-open-settings onClick={onSettings}>
-              <CaptainAvatar size={28} />
+              <CaptainAvatar size={SIDE_FACE} />
               <span className="me-t"><b>{YOU_NAME}</b></span>
             </button>
           ))}

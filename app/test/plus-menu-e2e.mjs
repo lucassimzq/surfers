@@ -48,11 +48,14 @@ async function run(mode) {
     const plus = composer.locator('[data-plus]');
     const modelChip = composer.locator('[data-composer-model]');
 
-    // Wait for fake plan usage to load: the ring by the model name. The bottom left says nothing about plans.
-    await composer.locator('[data-model-usage-ring="claude"]').waitFor({ timeout: 20000 });
+    // Wait for fake plan usage to load. By the model's name there is a ring only once it runs short, and the bottom left
+    // says nothing about plans.
+    const chipRing = modelChip.locator('[data-model-usage-ring="claude"]');
+    if (mode) await chipRing.waitFor({ timeout: 20000 });
+    else for (let i = 0; i < 200 && !(await page.evaluate(() => fetch('/api/state', { headers: { 'x-surfers-token': new URLSearchParams(location.search).get('t') || 'e2e' } }).then((x) => x.json()).then((x) => !!x.usage?.claude?.week, () => false))); i++) await page.waitForTimeout(100);
     assert.equal(/%|Back at|Claude/.test(await page.locator('.side-foot').innerText()), false, 'no plan usage at the bottom left');
 
-    // One line: compact 42px box with pixel-exact centering of +, model chip, Send, and their icons.
+    // One line: compact 44px box with pixel-exact centering of +, model chip, Send, and their icons.
     const [pb, mb, sb, cb, pSvg, sSvg] = await Promise.all([
       plus.boundingBox(),
       modelChip.boundingBox(),
@@ -63,7 +66,7 @@ async function run(mode) {
     ]);
     const centerY = (r) => r.y + r.height / 2;
     const centerX = (r) => r.x + r.width / 2;
-    assert.ok(cb.height >= 40 && cb.height <= 44, 'compact single-line height (~42px): ' + cb.height);
+    assert.ok(cb.height >= 40 && cb.height <= 44, 'compact single-line height (44px): ' + cb.height);
     assert.ok(Math.abs(centerY(pb) - centerY(cb)) <= 0.5, `+ button vertically centered in box (${centerY(pb)} vs ${centerY(cb)})`);
     assert.ok(Math.abs(centerY(mb) - centerY(cb)) <= 0.5, `model chip vertically centered in box (${centerY(mb)} vs ${centerY(cb)})`);
     assert.ok(Math.abs(centerY(sb) - centerY(cb)) <= 0.5, `Send button vertically centered in box (${centerY(sb)} vs ${centerY(cb)})`);
@@ -73,13 +76,13 @@ async function run(mode) {
     assert.ok(Math.abs(centerX(sSvg) - centerX(sb)) <= 0.5 && Math.abs(centerY(sSvg) - centerY(sb)) <= 0.5, 'Send icon centered in Send button');
     assert.equal(await composer.locator('[data-plus-ring]').count(), 0, 'no usage ring around +');
 
-    const chipRing = modelChip.locator('[data-model-usage-ring="claude"]');
-    await chipRing.waitFor();
-    const ringBox = await chipRing.boundingBox();
-    assert.ok(Math.abs(centerY(ringBox) - centerY(mb)) <= 0.5, `14px usage ring vertically centered in model chip (${centerY(ringBox)} vs ${centerY(mb)})`);
-    const chipPct = Number(await chipRing.getAttribute('data-pct'));
+    if (mode) {
+      const ringBox = await chipRing.boundingBox();
+      assert.ok(Math.abs(centerY(ringBox) - centerY(mb)) <= 0.5, `14px usage ring vertically centered in model chip (${centerY(ringBox)} vs ${centerY(mb)})`);
+    }
+    const chipPct = mode ? Number(await chipRing.getAttribute('data-pct')) : null;
     if (!mode) {
-      assert.equal(chipPct, 61, 'model chip ring shows fuller window (61%)');
+      assert.equal(await chipRing.count(), 0, 'only the model\'s name while its plan is fine');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-close') || el.classList.contains('tone-limit')), false, 'no warning/limit tint while fine');
       assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when not limited');
     } else if (mode === 'close') {
@@ -226,7 +229,7 @@ async function run(mode) {
     await page.keyboard.type('build the screen fix');
     await page.keyboard.press('Enter');
     // The task opens in the chat's place, from its row in the crew's reply.
-    await page.locator('.wrow').first().click({ timeout: 20000 });
+    await page.locator('.wrow-t').first().click({ timeout: 20000 });
     const tbox = page.locator('.g-panel .composer');
     await tbox.locator('[data-composer-model]').waitFor();
     assert.equal(await tbox.locator('[data-plus-ring]').count(), 0, 'no usage ring on task +');

@@ -77,9 +77,9 @@ try {
     });
     await page.goto(`http://127.0.0.1:${port}/?t=${token}`);
     await page.getByText('Shop site').first().click();
-    // The sandbox is the side panel's Computer tab; the name pill opens the panel.
+    // The sandbox is the Computer page of Details, which opens from the name.
     await page.locator('.head-pill').click();
-    await page.locator('[data-computer-button]').click();
+    await page.locator('[data-ps-more="computer"]').click();
     const offline = page.locator('[data-offline]');
     await offline.waitFor();
     assert.match(await offline.innerText(), /Linux 1 is offline\. OrbStack isn't running\./);

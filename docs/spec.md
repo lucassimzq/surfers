@@ -62,7 +62,7 @@ In:
 - Tasks in separate worktrees, several at once
 - Answering a task's question from the lead chat or from the task itself
 - Review: summary, files, diff, then open a pull request, merge locally, or send back
-- Board per project
+- A list of tasks per project, beside its chat
 - Memory per project as a library of files, plus one library shared by all projects
 - Light and dark, following macOS
 - An iPhone app (`ios/`) that reaches the Mac through the relay
@@ -79,20 +79,20 @@ Out for v1:
 ### The lead splits work
 
 1. You message the lead.
-2. The lead replies in one line and creates task cards in the chat, one per job.
-3. Each card shows the title, a status pill and one plain sentence about what is happening.
+2. The lead replies in one line and starts the tasks, one per job. They show in the Work column beside the chat.
+3. Each row shows its mark, the title and one plain line about what is happening.
 
 The lead routes and reports (decided 2026-11-22, docs/decisions.md "Lead routes, tasks think"). It does only quick answers, one or two file reads, one-off actions (merge, open a pull request, close a task, push the app to your phone), progress questions and passing messages to tasks. Planning, design, mocks, research, investigations and anything needing more than a few reads go to a task straight away, with a short brief: your words plus what the lead knows. The task shows its plan or mock in its own chat, ends on a choice card or a form, shows **Needs you** until you pick, then builds it in the same session. The lead's chat keeps only one line per task started and short reports on updates; when you answer a task's design question in the lead chat, the lead passes it on with message_task.
 
 ### A task needs you
 
-1. The card turns to **Needs you** and shows the question with answer buttons.
-2. The project row in the sidebar gets a yellow dot. So does the Tasks pill.
-3. You answer with a button on the card, or open the task and type something else.
+1. Its row moves to **Needs you**, on top, and shows the question with answer buttons.
+2. The project's row in the sidebar gets the yellow mark, which opens the task.
+3. You answer with a button on the row, or open the task and type something else.
 
 ### Work on a task directly
 
-1. Click a task card. Its thread takes the lead chat's place; the back button (or ⌘[, Esc) returns to the lead.
+1. Click a task. Its thread takes the lead chat's place, and the list stays beside it; the back arrow (or ⌘[, Esc) returns to the lead.
 2. The thread shows the brief, the steps so far in plain words, and the task's messages.
 3. Message the task directly. Close it with the ✕.
 

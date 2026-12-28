@@ -4,9 +4,9 @@ import { Icon, PrPillIcon } from './ui';
 import { prOfTask, prPillSays } from '../shared/pr-status';
 import { togglePrWorkspace, usePrWorkspaceOpen } from './pr-workspace';
 
-/* A chat's pull requests: the PRs pill over its message box opens the PR workspace beside the chat (pr-workspace.tsx),
-   with every pull request's checks, files and reviews. Before there is any pull request, the same pill says Changes
-   and opens the task's work as it is in its copy. There is no Review page and no separate Changes button. */
+/* A task's pull requests open in the PR workspace beside its chat (pr-workspace.tsx), with their checks, files and reviews,
+   from Changes in the Work column and at the end of the task's talk. Before there is any pull request, the same button
+   shows the work as it is in its copy. A group thread, which has no Work column, keeps a PRs pill. */
 
 /** This task's pull requests, open ones first, then merged. Closed ones are left out. */
 export function taskPrs(snap: Snapshot, taskId: string): PullRequest[] {
@@ -43,14 +43,9 @@ export const prLabel = (r: PullRequest) => r.folderName + (r.number ? ' #' + r.n
 /** Whether any of these tasks changed files in a copy that isn't merged yet: the pill shows as Changes then. */
 export const hasChanges = (tasks: Task[]) => tasks.some((t) => t.worktrees.some((w) => !w.merged && (w.changed?.length || 0) > 0));
 
-/** Over the task's message box. Goes inside a `.pills` row. */
-export function PrsPill({ ctx, task }: { ctx: { snap: Snapshot }; task: Task }) {
-  return <PrsListPill prs={taskPrs(ctx.snap, task.id)} chat={'task:' + task.id} changes={hasChanges([task])} />;
-}
-
 /**
- * The PRs pill for any list of pull requests (a task's, a bot chat's, or every bot's in a group thread): opens the PR
- * workspace beside the chat named by `chat`, or closes it. changes: work not in a pull request yet, so the pill shows
+ * The PRs pill over a group thread's message box, for every bot's pull requests there: opens the PR workspace beside the
+ * chat named by `chat`, or closes it. changes: work not in a pull request yet, so the pill shows
  * (as Changes) before there is one.
  */
 export function PrsListPill({ prs, chat, changes }: { prs: PullRequest[]; chat: string; changes?: boolean }) {

@@ -56,9 +56,9 @@ try {
   assert.match(await list.locator('.checklist-head').innerText(), /Fixed and left\s*3 of 3/);
   const next = page.locator('nav.next-card');
   await next.waitFor();
-  // The repo has no remote, so the one true step is merging into main; the agent's own idea comes after it.
-  assert.deepEqual(await next.locator('.choice').allInnerTexts(), ['Merge into main', 'Take screenshots']);
-  assert.equal(await next.locator('.choice.rec').count(), 1);
+  // The repo has no remote, so the one true step is merging into main; then its changes and the agent's own idea.
+  assert.deepEqual(await next.locator('button').allInnerTexts(), ['Merge into main', 'Changes', 'Take screenshots']);
+  assert.equal(await next.locator('.btn:not(.quiet)').count(), 1);
   assert.equal(await next.locator('.choose-q .need-mark').count(), 0, 'no yellow dot: a suggestion is not needs you');
   assert.equal(await page.getByRole('button', { name: 'Mark done' }).count(), 0);
   assert.equal(await page.locator('.ready-box').count(), 0);
@@ -93,7 +93,7 @@ try {
   await page.getByRole('textbox', { name: 'Message this task' }).fill('Before that, ask me which page comes first');
   await page.getByRole('textbox', { name: 'Message this task' }).press('Enter');
   await page.locator('.task-panel .g-pmeta .sicon[aria-label="Needs you"]').waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('nav.next-card').count(), 0, 'gone once you write');
+  assert.deepEqual((await page.locator('nav.next-card button').allInnerTexts()).filter((x) => x !== 'Changes'), [], 'gone once you write');
   await page.waitForTimeout(400);
   await shoot(page, 'task-quiet');
 

@@ -91,9 +91,9 @@ try {
     await page.screenshot({ path: path.join(shots, '3-settings-open' + sfx + '.png') });
     await page.keyboard.press('Escape');
 
-    // 4. The side panel's Computer tab shows its live page, with the picker set to My browser.
+    // 4. The Computer page of Details shows its live page, with the picker set to My browser.
     if (!(await page.locator('.panel.open').count())) await page.locator('.head-pill').click();
-    await page.locator('[data-computer-button]').click();
+    await page.locator('[data-ps-more="computer"]').click();
     await page.locator('[data-sandbox="My browser"]').waitFor();
     await page.locator('[data-sandbox="My browser"] .cm-remote-img').waitFor();
     await page.locator('[data-show-chrome]').waitFor();

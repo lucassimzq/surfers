@@ -15,7 +15,6 @@ type Props = {
   id: AvatarId;
   accessory?: AvatarAccessoryId;
   size?: number;
-  running?: boolean;
   label?: string;
   bump?: unknown;
   noBlink?: boolean;
@@ -31,7 +30,7 @@ export function StillFaces({ children }: { children: ReactNode }) {
 }
 
 /** One floating surfer cat sticker. Running shows a green dot on its bottom right; a new pick replays a small wobble. */
-export function Avatar({ id, accessory, size = 40, running, label, bump, noBlink }: Props) {
+export function Avatar({ id, accessory, size = 40, label, bump, noBlink }: Props) {
   const still = useContext(Still);
   const ref = useRef<HTMLSpanElement>(null);
   // replay the wobble when bump changes (after a pick)
@@ -48,7 +47,6 @@ export function Avatar({ id, accessory, size = 40, running, label, bump, noBlink
   return (
     <span ref={ref} className="avatar" style={{ width: size, height: size }} {...a11y}>
       <CatSvg id={id} accessory={accessory} noBlink={noBlink ?? still} />
-      {running && <span className="avatar-run" />}
     </span>
   );
 }
@@ -76,21 +74,19 @@ export function AppAvatar({ size = 36 }: { size?: number }) {
   );
 }
 
-/** A project's or bot's face. Lists pass running (projectRunning: its lead or any of its tasks is working) for the green dot. */
+/** A project's or bot's face. */
 export function ProjectAvatar({
   project,
   size = 40,
   bump,
-  running,
   noBlink,
 }: {
   project: Pick<Project, 'id' | 'avatar' | 'avatarAccessory'>;
   size?: number;
   bump?: unknown;
-  running?: boolean;
   noBlink?: boolean;
 }) {
-  return <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={size} bump={bump} running={running} noBlink={noBlink} />;
+  return <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={size} bump={bump} noBlink={noBlink} />;
 }
 
 /** Every cat breed. */

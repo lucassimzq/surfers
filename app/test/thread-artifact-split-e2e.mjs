@@ -209,8 +209,10 @@ try {
   assert.equal(await page.locator('.main.g-main-away').count(), 1, 'the task keeps the chat\'s place when the artifact closes');
   assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task stays in the chat\'s place');
   const alone = await taskPanel.boundingBox();
-  const vw = page.viewportSize().width;
-  assert.ok(Math.abs(alone.x + alone.width - vw) <= 1, `the task fills the chat area again (right edge ${alone.x + alone.width} of ${vw})`);
+  // The list the artifact stood in for is back beside it.
+  const list = await page.locator('#side-panel .panel-in').boundingBox();
+  assert.ok(Math.abs(alone.x + alone.width - list.x) <= 1, `the task fills the chat's place again (right edge ${alone.x + alone.width}, the list starts at ${list.x})`);
+  await page.locator('#side-panel .wrow.on').waitFor();
 
   // Re-open by clicking card (full screen), Minimize, then Back to Builder -> returns to crew main chat.
   await taskCard.click();

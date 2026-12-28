@@ -344,13 +344,16 @@ describe('the chat folds notes into their turn', () => {
     const mem = new Map<string, string>();
     g.localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
     g.sessionStorage ??= g.localStorage;
-    const { RunBlock, interleave } = await import('../src/ui/runs');
+    const { RunBlock, interleave, runsUnder } = await import('../src/ui/runs');
     const html = renderToStaticMarkup(createElement(RunBlock, { run: r, notes }));
-    // Icons stand for the words; the words stay in the label and tip.
-    expect(html.replace(/<[^>]+>/g, '')).toBe('27m 0s·3');
+    expect(html.replace(/<[^>]+>/g, '')).toBe('Worked for 27m 0s');
     expect(html).toContain('aria-label="Worked for 27m 0s, 3 updates"');
     // Folded by default: the notes aren't shown until you open it.
     expect(html).not.toContain('One.');
+    // With a reply under it, that reply says how long it took and the row is gone.
+    expect(renderToStaticMarkup(createElement(RunBlock, { run: r, notes, under: true }))).toBe('');
+    const turn = [msg({ id: 'u', role: 'user', text: 'Go' }), msg({ id: 'r', role: 'run', run: r }), msg({ id: 'a1', text: 'First part.' }), msg({ id: 'a2', text: 'Done.' })];
+    expect([...runsUnder(turn)].map(([reply, m]) => [reply, m.id])).toEqual([['a2', 'r']]);
     const phases = [{ startedAt: 10 }, { startedAt: 30 }, {}];
     const order = interleave([{ at: 5 }, { at: 20 }, { at: 25 }, { at: 40 }], phases).map((x) => ('note' in x ? 'n' + x.note.at : 'p' + x.phase));
     expect(order).toEqual(['n5', 'p0', 'n20', 'n25', 'p1', 'n40', 'p2']);

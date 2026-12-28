@@ -90,12 +90,8 @@ try {
 
   // Crew member settings: Images on, Made by.
   await page.locator('.head-pill').click(); // the crew member's settings, in Details, then its Images page
-  // Images sits under Setup, Advanced in the side panel.
-  const setup = page.locator('#side-panel.open .pn-setup-btn');
-  await setup.waitFor();
-  if ((await setup.getAttribute('aria-expanded')) !== 'true') await setup.click();
-  await page.locator('#side-panel .ps-adv').waitFor();
-  if (!(await page.locator('[data-ps-more="images"]').isVisible())) await page.locator('.ps-adv').click();
+  // Images sits under More settings.
+  await page.locator('#side-panel.open [data-ps-more="more"]').click();
   await page.locator('[data-ps-more="images"]').click();
   const sw = page.getByRole('checkbox', { name: 'Make images' });
   await sw.waitFor({ state: 'attached' });

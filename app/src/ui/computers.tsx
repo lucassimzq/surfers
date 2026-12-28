@@ -671,7 +671,7 @@ function PairRemoteCard({ existingIds, onDone }: { existingIds: string[]; onDone
             onKeyDown={(e) => e.key === 'Enter' && void generate()}
           />
           <div className="row">
-            <span className="faint" style={{ fontSize: 12.5, flex: 1 }}>Single-use code, valid for 10 minutes</span>
+            <span className="faint" style={{ fontSize: 12, flex: 1 }}>Single-use code, valid for 10 minutes</span>
             <button type="button" className="btn small quiet" onClick={onDone}>Cancel</button>
             <button type="button" className="btn small" disabled={busy} onClick={() => void generate()}>
               {busy ? 'Creating…' : 'Create pairing command'}
@@ -694,7 +694,7 @@ function PairRemoteCard({ existingIds, onDone }: { existingIds: string[]; onDone
           <div className="cm-pair-cmd" data-pair-command>{cmd}</div>
           <div className="cm-pair-meta">
             <span>{remainingSec > 0 ? 'Waiting for server to connect…' : 'Code expired. Create a new one to try again.'}</span>
-            <span className="row" style={{ gap: 6 }}>
+            <span className="row" style={{ gap: 8 }}>
               <button type="button" className="btn small quiet" onClick={onDone}>Close</button>
               {remainingSec === 0 ? (
                 <button type="button" className="btn small" disabled={busy} onClick={() => void generate()}>New code</button>
@@ -1081,7 +1081,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
                   <b>Direct shell</b>
                   <span className="mono">{execCmd}</span>
                 </span>
-                <span className="row" style={{ gap: 6 }}>
+                <span className="row" style={{ gap: 8 }}>
                   <button type="button" className="btn small quiet" onClick={() => void copyToast(execCmd, 'Command copied')}>Copy</button>
                   {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>{isMac ? 'Open Terminal' : 'Open a console window'}</button>}
                 </span>

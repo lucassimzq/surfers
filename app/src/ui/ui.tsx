@@ -248,12 +248,12 @@ const MARK_OF: Record<TaskStatus, Mark> = { working: 'working', needs: 'needs', 
  * own times say (markOf), over its plain status. of: the task it belongs to, where the same place can show another one.
  * Its word is the label and the hover tip; bare: the word is already next to it.
  */
-export function StatusIcon({ status, mark, bare, says, of }: { status: TaskStatus; mark?: MarkName; bare?: boolean; says?: string; of?: string }) {
+export function StatusIcon({ status, mark, bare, says, tip, of }: { status: TaskStatus; mark?: MarkName; bare?: boolean; says?: string; /** More to say when you point at it, after its word. */ tip?: string; of?: string }) {
   const m = mark || MARK_OF[status];
   const word = says || (m === 'paused' ? 'Working' : MARK_LABEL[m]);
   const { svg, was, moved } = useMark(m, of);
   return (
-    <span className={`sicon ${status} mk-${m}${moved ? ' moved' : ''}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
+    <span className={`sicon ${status} mk-${m}${moved ? ' moved' : ''}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': tip ? `${word} · ${tip}` : word })}>
       <svg ref={svg} className={was ? 'going' : undefined} viewBox="0 0 18 18" aria-hidden="true">
         {was && <g key={was} className="was">{MARKS[was]}</g>}
         <g key={m} className="now">{MARKS[m]}</g>
@@ -450,7 +450,7 @@ function yesterday(now: number): Date {
   return y;
 }
 
-/** A time line between chat messages: "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM". */
+/** When exactly something was said: "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM". */
 export function stampLabel(ts: number): string {
   const now = Date.now();
   const time = timeOf(ts);
@@ -460,10 +460,15 @@ export function stampLabel(ts: number): string {
   return dayMonthOf(ts) + ', ' + time;
 }
 
-/** Where a time line goes: before the first message, and before any message an hour or more after the one above it. */
-export function stampBefore<T extends { at: number }>(msgs: T[], i: number): string {
-  if (i > 0 && msgs[i].at - msgs[i - 1].at < 3600e3) return '';
-  return stampLabel(msgs[i].at);
+/** The day a message was written on, for the line between days: "Today", "Yesterday", "Tuesday", "18 Nov". */
+export function dayLabel(ts: number): string {
+  const now = Date.now();
+  return sameDay(ts, now) ? 'Today' : when(ts);
+}
+
+/** Where a day's line goes: before the first message, and before the first one of each new day. */
+export function dayBefore<T extends { at: number }>(msgs: T[], i: number): string {
+  return i > 0 && sameDay(msgs[i].at, msgs[i - 1].at) ? '' : dayLabel(msgs[i].at);
 }
 
 import { boxOpened } from './box-focus';
@@ -478,9 +483,9 @@ export { messageTime };
  * `breaks` keeps single line breaks, for your own messages, which you wrote line by line.
  */
 /** A job's status on its row, or a pause while its AI's plan has run out and it waits for the reset. */
-export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
+export function JobMark({ t, usage, tip }: { t: Task; usage: Snapshot['usage']; tip?: string }) {
   const until = pausedUntil(t, usage);
-  if (!until) return <StatusIcon of={t.id} status={t.status} mark={markOf(t, Date.now())} />;
+  if (!until) return <StatusIcon of={t.id} status={t.status} mark={markOf(t, Date.now())} tip={tip} />;
   return <StatusIcon of={t.id} status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 

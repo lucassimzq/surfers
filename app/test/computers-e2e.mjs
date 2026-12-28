@@ -124,9 +124,9 @@ try {
     await hp.locator('[data-computers]').waitFor();
     await hp.screenshot({ path: path.join(shots, 'real-settings-home' + sfx + '.png') });
     await hp.keyboard.press('Escape');
-    // The sandbox is the side panel's Computer tab; the name pill opens the panel.
+    // The sandbox is the Computer page of Details, which opens from the name.
     if (!(await hp.locator('.panel.open').count())) await hp.locator('.head-pill').click();
-    await hp.locator('[data-computer-button]').click();
+    await hp.locator('[data-ps-more="computer"]').click();
     if (scheme === 'light') {
       await hp.getByText('Pick the sandbox this crew member uses').waitFor();
       await hp.screenshot({ path: path.join(shots, 'no-sandbox-picked.png') });

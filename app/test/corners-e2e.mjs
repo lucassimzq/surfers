@@ -53,8 +53,8 @@ const corners = (page) => page.evaluate(() => {
   const best = new Map();
   for (const el of document.querySelectorAll('button, [role=button]')) {
     const r = el.getBoundingClientRect(); const c = getComputedStyle(el);
-    // The crew's face in the panel's header is a picture beside a name, on the panel's text line.
-    if (el.matches('.pn-av') || r.width < 20 || r.height < 20 || r.height > 48 || c.visibility === 'hidden' || +c.opacity === 0 || !top(el)) continue;
+    // Work and Details are words in a line of text, never a ground.
+    if (el.matches('.panel-tabs button') || r.width < 20 || r.height < 20 || r.height > 48 || c.visibility === 'hidden' || +c.opacity === 0 || !top(el)) continue;
     const rad = c.borderTopLeftRadius.endsWith('%') ? (parseFloat(c.borderTopLeftRadius) / 100) * r.height : parseFloat(c.borderTopLeftRadius);
     if (rad < r.height / 2 - 1) continue;
     const pane = el.parentElement?.closest(PANES);
@@ -142,22 +142,22 @@ try {
   const box = async (sel) => (await calm(page), page.locator(sel).first()).evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
 
   // ---- Projects: the chat, a job, its artifact, the side panel. ----
-  await page.locator('.proj-head', { hasText: 'Surfers' }).click();
+  await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.fill('build an artifact in a task'); await msg.press('Enter');
   await until(async () => (await api('GET', '/api/state')).tasks.some((t) => t.projectId === dev.id && t.status === 'ready'), 'the job finished');
   await wait(600);
   await look('project chat');
   await page.locator('.head-pill').click();
-  await page.locator('#side-panel.open .pn-setup-btn').click();
-  await page.locator('#side-panel .ps-adv').waitFor(); await wait(400);
-  await look('side panel');
-  await page.locator('#side-panel .ps-adv').click(); await page.locator('#side-panel .ps-adv').scrollIntoViewIfNeeded();
-  await look('side panel, Advanced');
+  await page.locator('#side-panel [data-ps-more="memory"]').waitFor(); await wait(400);
+  await look('Details');
+  await page.locator('#side-panel [data-ps-more="more"]').click();
+  await look('More settings');
+  await page.locator('#side-panel .ps-back').click();
   await page.locator('#side-panel [data-ps-more="memory"]').click();
   await look('side panel, Memory');
   await page.getByRole('button', { name: 'Close panel' }).click(); await wait(400);
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   await page.locator('.task-panel').waitFor();
   await look('open job');
   await page.locator('.task-panel .artifact-card').first().click();
@@ -168,13 +168,15 @@ try {
   await page.locator('.aw').getByRole('button', { name: 'Picture in picture' }).click(); await page.locator('.aw.aw-pip').waitFor();
   await look('artifact, picture in picture');
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
-  const changes = page.locator('.task-panel .pr-pill');
+  const changes = page.locator('.task-panel [data-changes]');
   {
     await changes.first().click(); await page.locator('.prw').waitFor();
     await look('changes beside the job');
-    await page.locator('.prw').getByRole('button', { name: /Full screen/ }).click(); await page.locator('.prw.aw-full').waitFor();
+    const full = async () => { await page.locator('.prw .prw-acts').getByRole('button', { name: 'More' }).click(); await page.getByRole('menuitem', { name: 'Full screen' }).click(); await page.locator('.prw.aw-full').waitFor(); };
+    await full();
     await look('changes, full screen');
-    await page.locator('.prw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
+    await page.locator('.prw').getByRole('button', { name: 'Exit full screen' }).click(); await page.locator('.prw.aw-split').waitFor();
+    await page.locator('.prw').getByRole('button', { name: 'Back to Work' }).click(); await wait(300);
   }
   await page.locator('.task-panel').getByRole('button', { name: 'More', exact: true }).waitFor();
   // Memory and the large computer take the chat's place, with Back on the left.
@@ -237,10 +239,10 @@ try {
     const clear = async (sel, what) => near((await box(sel)).l, 132, `${what} starts 8px after the button`);
     const crumb = async () => (await box('.main:not(.g-main-away), .g-panel.g-promoted')).l;
     // By the button, on a chat: the page takes the full width, and the pill sits in its middle.
-    await page.locator('.proj-head', { hasText: 'Surfers' }).click(); await wait(300);
+    await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click(); await wait(300);
     await toggle.click(); await page.mouse.move(700, 500); await wait(400);
     await gone('chat'); near(await crumb(), 0, 'the chat starts at the window\'s edge');
-    near((await box('.main .head-pill')).cx, 680.5, 'the pill sits in the middle of the window', 1);
+    near((await box('.main .head-pill')).cx, (1360 - 352) / 2, 'the name sits in the middle of the chat', 1);
     assert.match(await toggle.getAttribute('aria-label'), /^Open sidebar/);
     await look('closed, chat', { hover: false });
     // Something needs you: the button says so, and it is the yellow mark, inside the button's corner.
@@ -250,18 +252,18 @@ try {
     assert.match(await toggle.getAttribute('aria-label'), /1 needs you/);
     await look('closed, needs you', { hover: false });
     // The other headers on the left keep clear of it.
-    await page.locator('.crew-chat .wrow').first().click(); await page.locator('.task-panel').waitFor(); await wait(400);
+    await page.locator('.wrow.ready .wrow-t').first().click(); await page.locator('.task-panel').waitFor(); await wait(400);
     await gone('job'); await clear('.task-panel .g-back', 'Back in a job'); await look('closed, job', { hover: false });
     await page.locator('.task-panel .artifact-card').first().click(); await page.locator('.aw.aw-full').waitFor(); await wait(400);
     near((await box('.aw.aw-full')).l, 0, 'a full screen artifact starts at the window\'s edge'); await clear('.aw-full .aw-head > *', 'an artifact\'s name');
     await look('closed, artifact', { hover: false });
     // The button works over a full screen artifact too.
-    await toggle.click(); await wait(300); near((await box('.aw.aw-full')).l, 302, 'opening the sidebar moves the artifact over'); await toggle.click(); await wait(300);
+    await toggle.click(); await wait(300); near((await box('.aw.aw-full')).l, 272, 'opening the sidebar moves the artifact over'); await toggle.click(); await wait(300);
     await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
-    await page.locator('.task-panel .pr-pill').click(); await page.locator('.prw').waitFor();
-    await page.locator('.prw').getByRole('button', { name: 'Full screen' }).click(); await page.locator('.prw.aw-full').waitFor(); await wait(300);
-    await clear('.prw-top > *', 'a pull request\'s name'); await look('closed, changes', { hover: false });
-    await page.locator('.prw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
+    await page.locator('.task-panel [data-changes]').click(); await page.locator('.prw').waitFor();
+    await page.locator('.prw .prw-acts').getByRole('button', { name: 'More' }).click(); await page.getByRole('menuitem', { name: 'Full screen' }).click(); await page.locator('.prw.aw-full').waitFor(); await wait(300);
+    await clear('.prw-top > *', 'the way out of full screen'); await look('closed, changes', { hover: false });
+    await page.locator('.prw').getByRole('button', { name: 'Exit full screen' }).click(); await page.locator('.prw').getByRole('button', { name: 'Back to Work' }).click(); await wait(300);
     await palette('Memory'); await page.locator('.main .task-back').waitFor(); await wait(300);
     await clear('.main .task-back', 'Back in Memory'); await page.locator('.main .task-back').click();
     await palette('Launch'); await page.getByRole('textbox', { name: /Message Launch/ }).waitFor(); await wait(300);
@@ -272,20 +274,20 @@ try {
     // It stays closed across a restart, opens by ⌘\, and closes by dragging its edge in.
     await page.reload(); await page.locator('.side-toggle').waitFor(); await wait(500); await gone('after a restart');
     await page.keyboard.press(MOD + '+\\'); await wait(300);
-    near((await box('.side')).w, 302, 'open again, at its width');
-    await page.mouse.move(302, 400); await page.mouse.down(); await page.mouse.move(250, 400, { steps: 4 });
-    near((await box('.side')).w, 302, 'it never gets narrower than its smallest width');
+    near((await box('.side')).w, 272, 'open again, at its width');
+    await page.mouse.move(272, 400); await page.mouse.down(); await page.mouse.move(250, 400, { steps: 4 });
+    near((await box('.side')).w, 272, 'it never gets narrower than its smallest width');
     await page.mouse.move(120, 400, { steps: 6 }); await wait(100); await gone('dragged in');
     await page.mouse.move(340, 400, { steps: 6 }); await wait(100); near((await box('.side')).w, 340, 'and back out in the same drag');
     await page.mouse.move(100, 400, { steps: 6 }); await page.mouse.up(); await wait(200); await gone('let go');
-    await toggle.click(); await wait(300); near((await box('.side')).w, 302, 'and the button brings it back');
+    await toggle.click(); await wait(300); near((await box('.side')).w, 272, 'and the button brings it back');
     assert.deepEqual(wrong, [], 'corners with the sidebar closed');
     // With another app in front, animations stop. A job opened then still ends up in its place, not at the slide's start.
-    await page.locator('.proj-head', { hasText: 'Surfers' }).click(); await wait(300);
+    await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click(); await wait(300);
     await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('anim-paused')), true, 'animations stop in the background');
-    await page.locator('.crew-chat .wrow').first().evaluate((e) => e.click()); await page.locator('.task-panel').waitFor(); await wait(500);
-    near((await box('.task-panel .g-back')).l - 303, 8, 'Back is in its corner with the window in the background');
+    await page.locator('.wrow').first().evaluate((e) => e.click()); await page.locator('.task-panel').waitFor(); await wait(500);
+    near((await box('.task-panel .g-back')).l - 272, 8, 'Back is in its corner with the window in the background');
     assert.equal(await page.locator('.task-panel').evaluate((e) => getComputedStyle(e).opacity), '1', 'and the job is fully drawn');
     assert.deepEqual(errors, [], 'no page errors');
     console.log('corners-e2e: ok, shots in ' + shots);

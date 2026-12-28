@@ -19,7 +19,7 @@ import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../sha
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
-import { Avatar, StillFaces } from './avatar';
+import { Avatar, StillFaces, ProjectAvatar } from './avatar';
 import { appMessages, taskMessages, threadMsgs } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { forgetIn, onForgetProfile, scoped } from './active-remote';
@@ -27,7 +27,7 @@ import { forgetIn, onForgetProfile, scoped } from './active-remote';
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, stampBefore, stampLabel, useOutside, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, dayBefore, stampLabel, useOutside, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -46,7 +46,7 @@ import { RowEnd, SIDE_FACE, rowTip } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
-import { PanelId, ProjectSettings } from './details';
+import { ProjectSettings } from './details';
 import { effortLabel } from './ui';
 import { keys, drag } from './platform';
 
@@ -57,8 +57,8 @@ import { keys, drag } from './platform';
  */
 
 /**
- * How a group looks wherever a bot would show its avatar: its first faces overlapping side by side on a diagonal, each
- * with a thin ring in the background colour (--avatar-cut) so they read apart. No square behind them. One bot: its face.
+ * How a group looks wherever a bot would show its avatar: its first faces overlapping side by side on a diagonal. No
+ * square behind them. One bot: its face.
  */
 export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; group: Group; size?: number }) {
   const bots = membersOf(group, ctx.snap.projects).slice(0, 3);
@@ -79,20 +79,21 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
   );
 }
 
-/** A group in the sidebar: one line like every other row. The green dot says a thread is at work; its tip says who does what. */
-export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; onOpen: () => void; onMenu: () => MenuItem[]; onPin: () => void }) {
+/** A group in the sidebar: one line like every other row. Its tip says who does what. */
+export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; /** Its chat, or straight to one of its threads. */ onOpen: (threadId?: string) => void; onMenu: () => MenuItem[]; onPin: () => void }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
   const live = groupLiveSummary(group, snap);
   const working = live.workingCount > 0;
   const needs = live.needsCount > 0;
+  const asks = threads.find((th) => threadStatus(th, snap.tasks) === 'needs');
   return (
     <div className="pgroup">
       <button
-        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '') + (working ? ' is-working' : '')}
+        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '')}
         aria-current={open ? 'page' : undefined}
-        onClick={onOpen}
+        onClick={() => onOpen()}
         onContextMenu={(e) => {
           e.preventDefault();
           openMenu(e.clientX, e.clientY, onMenu(), e.currentTarget);
@@ -104,10 +105,9 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
       >
         <span className="prow-av">
           <GroupFace ctx={ctx} group={group} size={SIDE_FACE} />
-          {working && <span className="avatar-run" />}
         </span>
         <span className="prow-name">{group.name}</span>
-        <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} fresh={fresh} marked={!!group.unread} />
+        <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} onNeeds={asks && { title: asks.title || group.name, go: () => onOpen(asks.id) }} fresh={fresh} marked={!!group.unread} />
       </button>
     </div>
   );
@@ -852,14 +852,10 @@ function GroupSidePanel({
 
         {shown && (inspectBot ? (
           <div className="panel-body" key={inspectBot.id}>
-            <PanelId
-              ctx={ctx}
-              project={inspectBot}
-              line={[
-                'Crew member',
-                inspectBot.folders.length ? `${inspectBot.folders.length} folder${inspectBot.folders.length === 1 ? '' : 's'}` : '',
-              ].filter(Boolean).join(' · ')}
-            />
+            <div className="pn-who-top">
+              <ProjectAvatar project={inspectBot} size={40} />
+              <h2 className="pn-name">{inspectBot.name}</h2>
+            </div>
             <div className="gp-dm-bar">
               <button
                 type="button"
@@ -873,14 +869,16 @@ function GroupSidePanel({
             <ProjectSettings
               ctx={ctx}
               project={inspectBot}
+              onClose={() => setInspectBotId(null)}
               onDelete={() => onDeleteCrew(inspectBot)}
               onMemoryFile={(id) => (onClose(), onMemoryFile(inspectBot, id))}
             />
           </div>
         ) : (
           <div className="panel-body gp-body" key={group.id}>
-            <div className="panel-id">
-              <GroupFace ctx={ctx} group={group} size={64} />
+            <div className="gp-id">
+              <div className="pn-who-top">
+              <GroupFace ctx={ctx} group={group} size={40} />
               {editingName ? (
                 <input
                   className="pn-name-input"
@@ -908,6 +906,7 @@ function GroupSidePanel({
                   </button>
                 </h2>
               )}
+              </div>
               <input
                 className="gp-about-input"
                 aria-label="What this group is for"
@@ -930,7 +929,6 @@ function GroupSidePanel({
             <div className="gp-sec">
               <div className="gcap">
                 <span>Crew ({members.length})</span>
-                <span>Click to configure</span>
               </div>
               <div className="group">
                 {members.map((b) => (
@@ -951,7 +949,7 @@ function GroupSidePanel({
                       onClick={() => setInspectBotId(b.id)}
                       aria-label={`${b.name}, open settings`}
                     >
-                      <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={30} />
+                      <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={SIDE_FACE} />
                       <span className="frow-name">
                         <b>{b.name}</b>
                         <span>{b.job || agentLabel(b.agent || 'claude')}</span>
@@ -1046,8 +1044,8 @@ function GroupSidePanel({
                   </div>
                 ) : (
                   <div className="grow">
-                    <button type="button" className="linkbtn" onClick={() => setAddingCrew(true)} data-gp-add-crew>
-                      <Icon name="plus" size={15} />
+                    <button type="button" className="gp-add" onClick={() => setAddingCrew(true)} data-gp-add-crew>
+                      <Icon name="plus" size={16} />
                       Add crew
                     </button>
                   </div>
@@ -1115,7 +1113,7 @@ function Feed({ ctx, group, members, threads, open, onThread }: { ctx: Ctx; grou
           )}
           {list.slice(from).flatMap((th, j) => {
             const i = from + j;
-            const stamp = stampBefore(list.map((x) => ({ at: x.createdAt })), i);
+            const stamp = dayBefore(list.map((x) => ({ at: x.createdAt })), i);
             return [stamp ? <div key={'at-' + th.id} className="stamp">{stamp}</div> : null, <Post key={th.id} ctx={ctx} th={th} names={names} open={open === th.id} onOpen={() => onThread(th.id)} />];
           })}
           {posting.map((p) => (
@@ -1366,7 +1364,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           <StillFaces>
           {msgs.slice(shownFrom).flatMap((m, j) => {
             const i = shownFrom + j;
-            const stamp = stampBefore(msgs, i);
+            const stamp = dayBefore(msgs, i);
             if (stamp) prevBot = null;
             let showHead = true;
             if (m.role === 'assistant') {

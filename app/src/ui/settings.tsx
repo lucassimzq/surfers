@@ -271,7 +271,7 @@ function ImportSheet({ ctx, found, onClose }: { ctx: Ctx; found: FoundMcpView; o
         <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>Found on this {MAC}. Pick what to bring. Nothing changes in those tools, and every AI here can use what you import.</p>
         {found.tools.map((t) => (
           <div key={t.tool}>
-            <div className="gcap"><span className="row" style={{ gap: 6 }}><AgentMark id={TOOL_AGENT[t.tool]} />{t.label}</span><span title={t.file}>{t.servers.length} {t.servers.length === 1 ? 'server' : 'servers'}</span></div>
+            <div className="gcap"><span className="row" style={{ gap: 8 }}><AgentMark id={TOOL_AGENT[t.tool]} />{t.label}</span><span title={t.file}>{t.servers.length} {t.servers.length === 1 ? 'server' : 'servers'}</span></div>
             <div className="group">
               {t.servers.map((x) => (
                 <label key={x.name + x.line} className={'grow np-folder' + (x.have ? ' is-have' : '')}>
@@ -283,7 +283,7 @@ function ImportSheet({ ctx, found, onClose }: { ctx: Ctx; found: FoundMcpView; o
           </div>
         ))}
         {missing.length > 0 && (
-          <div className="gcap"><span className="row" style={{ gap: 6 }}>{missing.map((t) => <span key={t} className="row" style={{ gap: 4 }}><AgentMark id={TOOL_AGENT[t]} />{TOOL_LABEL[t]}</span>)}</span><span>Nothing found</span></div>
+          <div className="gcap"><span className="row" style={{ gap: 8 }}>{missing.map((t) => <span key={t} className="row" style={{ gap: 4 }}><AgentMark id={TOOL_AGENT[t]} />{TOOL_LABEL[t]}</span>)}</span><span>Nothing found</span></div>
         )}
         <div className="mcp-sheet-foot">
           <button className="btn small quiet" onClick={onClose}>Cancel</button>
@@ -582,7 +582,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
           <Icon name="back" size={14} />
           Apps
         </button>
-        <div className="row" style={{ gap: 10, paddingRight: 36 }}>
+        <div className="row" style={{ gap: 12, paddingRight: 36 }}>
           {s.catalogId && <Mono name={s.name} id={s.catalogId} />}
           <h2 className="set-h">{s.name}</h2>
           <span className="cm-status"><span className={'cm-dot ' + dotClass(s)} />{s.status === 'connected' ? 'Connected' : statusText(s)}</span>
@@ -703,7 +703,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
         <div>
           <div className="gcap" style={{ alignItems: 'center' }}>
             <span className="sr-t">Tools{asks > 0 && <Info>Ask: a task stops and waits for your OK each time. A crew member's own chat can't ask, so it can't use these.</Info>}</span>
-            <span className="row" style={{ gap: 6 }}>
+            <span className="row" style={{ gap: 8 }}>
               New tools <Select label="Rule for new tools" value={s.newTools} options={RULE_LABEL} onChange={(newTools) => void patch({ newTools })} />
             </span>
           </div>

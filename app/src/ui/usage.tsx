@@ -82,11 +82,11 @@ export function chipUsageInfo(u: PlanUsage | undefined, now: number, agent: Agen
   };
 }
 
-/** Crisp 14px circular plan usage ring sitting inline inside the model chip (right of model name, before chevron). */
+/** How much of its plan an AI used, as a small ring beside the model's name. Only once it runs short: until then the name is enough. */
 export function ModelUsageRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
   const now = useNow();
   const info = chipUsageInfo(ctx.snap.usage?.[agent], now, agent);
-  if (!info) return null;
+  if (!info || info.state === 'ok') return null;
   const pct = Math.max(0, Math.min(100, info.pct));
   return (
     <svg className="mchip-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" data-model-usage-ring={agent} data-pct={info.pct} aria-hidden="true">

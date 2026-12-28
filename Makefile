@@ -39,7 +39,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e settings-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e work-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e settings-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -269,7 +269,7 @@ job-reports-e2e: build ## A background job's report joins the activity row and n
 wide-code-e2e: build ## A chat that ends on a long command shows all of it: the code block fits its bubble above the message box as the box grows and the window resizes, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/wide-code-e2e.mjs
 
-panel-perf-e2e: build ## The side panel slides in and out without dropped or skipped frames over a long chat, in WebKit; BROWSER=chrome for Chrome, TRACE=1 for every frame (needs Playwright)
+panel-perf-e2e: build ## The column on the right slides in and out without dropped or skipped frames over a long chat, in WebKit; BROWSER=chrome for Chrome, TRACE=1 for every frame (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/panel-perf-e2e.mjs
 
 choices-e2e: build ## Decision buttons and the Artifacts pill on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
@@ -290,7 +290,7 @@ artifact-window-e2e: build ## The artifact viewer (opens full screen on press, M
 pr-workspace-e2e: build ## The PR workspace beside a task (checks and a failed log, files from the copy with review comments, untrack, full screen) on the fake engine; BROWSER=chrome, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/pr-workspace-e2e.mjs
 
-pr-link-e2e: build ## Pull request links in chats: icon colours, the hover card and its 5 minute memory, click and right-click, the PRs pill in a task and one Merge on screen, in WebKit; BROWSER=chrome for Chrome; light and dark shots in $$SHOTS (needs Playwright)
+pr-link-e2e: build ## Pull request links in chats: icon colours, the hover card and its 5 minute memory, click and right-click, one Merge on screen, in WebKit; BROWSER=chrome for Chrome; light and dark shots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/pr-link-e2e.mjs
 
 find-e2e: build ## ⌘F find bar in the chat and in an HTML artifact on the fake engine, screenshots in $$SHOTS (needs Playwright)
@@ -302,7 +302,7 @@ thread-artifact-split-e2e: build ## Group and crew task threads promote to the l
 progress-e2e: build ## Progress notes fold away on the fake engine: never a bubble mid-turn, the live line, "Worked for … · 5 updates", lead and task, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/progress-e2e.mjs
 
-plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no sidebar task rows or Board tab), a crew with a repo keeps its task rows, and an open task takes the chat's place (same pill and message box position, crew name, Back and Esc go back); in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no Work column), a crew with a repo has its tasks in the Work column, and an open task takes the chat's place (same pill and message box position, crew name, Back and Esc go back); in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/plain-chat-e2e.mjs
 
 lifecycle-e2e: build ## Ready with Fixed and left and the Next card, merging (stays Ready), picking it up again and Mark as resolved on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
@@ -333,8 +333,11 @@ usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, t
 usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
 
-side-e2e: build ## The sidebar's one list on the fake engine: one button in the top row, you, Search and New at the foot, Pinned, Crews, Projects and Apps with folds, one-line rows, a project's tasks (needs you, ready, working, then the rest folded), the pill for what needs you further down, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+side-e2e: build ## The sidebar's one list on the fake engine: one button in the top row, you, Search and New at the foot, Pinned, Crews, Projects and Apps with folds, one-line rows, a project's yellow mark that opens the task that waits, no tasks in the list, the pill for what needs you further down, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/side-e2e.mjs
+
+work-e2e: build ## The Work column beside a project's chat on the fake engine: its place and sizes, needs you with its answers, ready, working and what is over behind one line, one black button, opening a task and three ways back, the changes in its place, Details, put away and after a restart, a narrow window, a crew member with no repo, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/work-e2e.mjs
 
 corners-e2e: build ## Every corner button on every screen sits as far from the side as from the top, no square hovers, and the sidebar closes completely, in WebKit; screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/corners-e2e.mjs
@@ -342,7 +345,7 @@ corners-e2e: build ## Every corner button on every screen sits as far from the s
 dropdowns-e2e: build ## A press on an open dropdown's own button closes it, for every dropdown on every screen, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/dropdowns-e2e.mjs
 
-control-scale-e2e: build ## Every button, icon button, chip and tab is S 28 or M 36 and round, side by side 8px apart, icons centred from pixels; a project chat's job is one line on one card as wide as the message box; the side panel is one page (computer, then Setup); WebKit, BROWSER=chrome for Chrome; shots in $SHOTS (needs Playwright)
+control-scale-e2e: build ## Every button, icon button, chip and tab is S 28 or M 36 and round, side by side 8px apart, icons centred from pixels; tasks are rows in the Work column, never cards in the chat; WebKit, BROWSER=chrome for Chrome; shots in $SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/control-scale-e2e.mjs
 
 settings-e2e: build ## Settings: every page's rows and controls line up to the half pixel, light and dark; old links open the right page; Check for updates asks again, for one AI and for all, and a failed check says so; WebKit, BROWSER=chrome for Chrome; screenshots in $$SHOTS (needs Playwright)
@@ -351,7 +354,7 @@ settings-e2e: build ## Settings: every page's rows and controls line up to the h
 updates-e2e: build ## The update card on the fake engine: one click, several, a failure and Try again, Later and Undo, an update a job waits on, the sidebar closed, Settings; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/updates-e2e.mjs
 
-pins-e2e: build ## Pinned chats in the sidebar on the fake engine: one click on the pin a row shows under the pointer, the Pinned block that stays put while the list scrolls, ⌘1 to ⌘9, ⌥⌘1 to ⌥⌘3 for the side panel, pins first in ⌘K, rows the same width with and without a scroll bar, the pin centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+pins-e2e: build ## Pinned chats in the sidebar on the fake engine: one click on the pin a row shows under the pointer, the Pinned block that stays put while the list scrolls, ⌘1 to ⌘9, ⌥⌘1 and ⌥⌘2 for Work and Details, pins first in ⌘K, rows the same width with and without a scroll bar, the pin centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/pins-e2e.mjs
 
 icon-centre-e2e: build ## Every icon is exactly centred in its button or box, measured from pixels on 26 screens in light and dark (icons, icon buttons, badges, status marks, icon+text rows; within 0.5px); WebKit at 2x, BROWSER=chrome for Chrome; SHOTS=<dir> saves crops of any that are off, REPORT=<file> every measurement (needs Playwright)

@@ -50,7 +50,7 @@ const MAX_MESSAGES = 40;
  * in a chat, or a setting or an action, so nothing needs hunting through menus.
  * Typing "switch" lists moving this project to another AI.
  */
-export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newproject' | 'newgroup') => void; onView: (v: 'chat' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs' | 'pin') => void }) {
+export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newproject' | 'newgroup') => void; onView: (v: 'chat' | 'computer' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs' | 'pin') => void }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const { view } = useAgents();
@@ -80,7 +80,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
         });
       }
       const goTab: Record<PanelTab, { label: string; words: string; icon: string }> = {
-        computer: { label: 'Computer', words: 'open view panel sandbox browser screen routines', icon: 'screen' },
+        work: { label: 'Work', words: 'open view panel tasks jobs board list', icon: 'tasks' },
         details: { label: project && chatShape(project) === 'work' ? 'Project settings' : 'Crew member settings', words: 'open view panel setup details settings folders memory usage', icon: 'settings' },
       };
       out.push({ id: 'view-chat', group: 'Go to', label: 'Chat', words: 'open view tab', icon: <Icon name="chat" size={16} />, run: () => onView('chat') });
@@ -88,6 +88,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
         const g = goTab[t];
         out.push({ id: 'view-' + t, group: 'Go to', label: g.label, words: g.words, icon: <Icon name={g.icon} size={16} />, run: () => onView(t) });
       }
+      out.push({ id: 'view-computer', group: 'Go to', label: 'Computer', words: 'open view panel sandbox browser screen', icon: <Icon name="screen" size={16} />, run: () => onView('computer') });
       // Memory isn't a tab any more (it's a row in Details), so this opens it in the chat's place.
       out.push({ id: 'view-memory', group: 'Go to', label: 'Memory', words: 'open view notes remember', icon: <Icon name="memory" size={16} />, run: () => ctx.openMemory() });
     }
@@ -130,7 +131,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('details', 'Open or close Details', keys('⌘I'), 'side panel crew member group settings info', () => press('i', 'KeyI', document.body));
     if (project) {
       const n = panelTabs(project).length;
-      key('tabs', 'Side panel: computer, then setup', `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}`, 'details setup computer panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
+      key('tabs', n > 1 ? 'Beside the chat: Work, then Details' : 'Beside the chat: Details', n > 1 ? `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}` : keys('⌥⌘1'), 'details work tasks panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
     }
     key('attach', 'Attach files', keys('⌘U'), 'upload file image paperclip', () => press('u', 'KeyU'));
     key('again', 'Open Find, then step to the next or previous match', `${keys('⌘G')} · ${keys('⇧⌘G')}`, 'search step result', () => press('f', 'KeyF'));

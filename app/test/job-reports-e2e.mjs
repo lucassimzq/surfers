@@ -64,7 +64,7 @@ try {
 
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
-  await page.locator('.crew-chat .wrow', { hasText: 'Switch look' }).first().click();
+  await page.locator('.wrow-t', { hasText: 'Switch look' }).first().click();
   const chat = page.locator('.task-focus');
   await chat.locator('.jobstrip').waitFor();
   await page.waitForTimeout(600);
@@ -92,7 +92,7 @@ try {
   for (const [i, l] of look.entries()) {
     assert.equal(l.left, look[0].left, `row ${i} starts where the others do`);
     assert.equal(l.h, look[0].h, `row ${i} is as tall as the others (${l.h} and ${look[0].h})`);
-    assert.equal(l.parts[1].left, look[0].parts[1].left, `row ${i}: its icon is under the others`);
+    assert.equal(l.parts[0].left, look[0].parts[0].left, `row ${i}: its words start under the others'`);
     assert.ok(l.right <= l.col, `row ${i} stays in the chat`);
     for (const p of l.parts) assert.ok(Math.abs(p.off) <= 0.5, `row ${i}: a part sits ${p.off}px off its middle`);
   }

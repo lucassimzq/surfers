@@ -25,9 +25,10 @@ import { PrTabs, PrTabsPop, type Entry, type TabsPop } from './pr-tabs';
 
 /*
  * The PR viewer: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the artifact's
- * split. Three parts, top to bottom (owner's pick, 2026-12-27):
- *   the tabs      one per pull request, like a browser's (pr-tabs.tsx);
- *   one row       Files, Checks, Reviews and About, then the one button for what it needs next, and a menu for the rest;
+ * split, where the Work column was. Three parts, top to bottom (owner's pick, 2026-12-28, "B"):
+ *   the top       ‹ Work, which brings the column back, and on the right the one button for what it needs next with a
+ *                 menu for the rest. With more than one pull request, a tab each between them (pr-tabs.tsx);
+ *   the words     Files, Checks, Reviews and About;
  *   the page      the open one of those four. Files comes ready from pr-files.ts, so switching files never waits.
  *
  * Changes come straight from the task's copy on this Mac (GET /api/prs/:id/changes, /api/tasks/:id/changes), so they
@@ -173,6 +174,8 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
     return Number.isFinite(n) && n >= 320 ? n : null;
   });
   const [pop, setPop] = useState<TabsPop>(null);
+  // Where the open pane puts its button and menu: at the end of the top row.
+  const [acts, setActs] = useState<HTMLElement | null>(null);
   const [wrap, setWrap] = useState(() => localStorage.getItem(DIFF_WRAP_KEY) !== '0');
   const kept = useRef(new Map<string, unknown>()).current;
   useFilesKept();
@@ -193,8 +196,8 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
     if (side) ro.observe(side);
     return () => ro.disconnect();
   }, []);
-  // Wider than an artifact by default: code needs the room.
-  const width = wsW ? fitSplitWidth(splitW ?? Math.round(wsW * 0.6), wsW) : splitW ?? 640;
+  // Half the room, and 600px at least: code needs it.
+  const width = wsW ? fitSplitWidth(splitW ?? Math.max(600, Math.round(wsW * 0.5)), wsW) : splitW ?? 600;
 
   const dragSplit = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
@@ -300,24 +303,37 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
   }, []);
 
   const looking = local.loading && !local.data;
+  const tabs = entries.length > 1;
+  // A group thread has no Work column to go back to.
+  const inThread = chat.startsWith('thread');
+  // Both panes' menus end with what is about the viewer itself.
+  const viewMenu: MenuItem[] = [
+    { label: wrap ? 'Wrap long lines ✓' : 'Wrap long lines', run: toggleWrap },
+    { label: mode === 'full' ? 'Exit full screen' : 'Full screen', run: () => setArtifactMode(mode === 'full' ? 'split' : 'full') },
+    ...(!tabs && others.length ? [{ label: 'Open another pull request…', run: () => setPop('add') }] : []),
+  ];
   const several = new Set(entries.map((x) => (x.kind === 'pr' ? x.pr.taskId : x.task.id))).size > 1;
   const panel = (
     <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
-      <div className={'prw-top' + (entries.length > 1 ? '' : ' one')} data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={top}>
-        <PrTabs entries={entries} entry={entry} onPick={pick} onShut={shut} others={others} onAdd={add} pop={pop} setPop={setPop} looking={looking} />
-        <button className="iconbtn" aria-label={mode === 'full' ? 'Exit full screen' : 'Full screen'} data-tip={mode === 'full' ? 'Exit full screen  Esc' : 'Full screen'} onClick={() => setArtifactMode(mode === 'full' ? 'split' : 'full')}>
-          <Icon name={mode === 'full' ? 'collapse' : 'expand'} size={15} />
-        </button>
-        <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={closeArtifact}>
-          <Icon name="close" size={16} />
-        </button>
+      <div className={'prw-top' + (tabs ? '' : ' one')} data-tauri-drag-region={drag('deep')} ref={top}>
+        {mode === 'full' ? (
+          <button className="iconbtn" aria-label="Exit full screen" data-tip="Exit full screen  Esc" onClick={() => setArtifactMode('split')}>
+            <Icon name="collapse" size={15} />
+          </button>
+        ) : (
+          <button type="button" className="prw-out" aria-label={inThread ? 'Close the changes' : 'Back to Work'} data-tip="Close  Esc" onClick={() => (inThread ? closeArtifact() : ctx.openWork())}>
+            <Icon name="back" size={16} />{inThread ? 'Back' : 'Work'}
+          </button>
+        )}
+        {tabs || !entry ? <PrTabs entries={entries} entry={entry} onPick={pick} onShut={shut} others={others} onAdd={add} pop={pop} setPop={setPop} looking={looking} /> : <span className="prw-grow" />}
+        <div className="prw-acts" ref={setActs} />
         {pop && <PrTabsPop key={pop} pop={pop} box={top} entries={entries} entry={entry} others={others} group={group} onPick={pick} onAdd={add} close={() => setPop(null)} />}
       </div>
       {entry ? (
         entry.kind === 'pr' ? (
-          <PrPane key={entry.key} ctx={ctx} pr={entry.pr} ask={ask} task={ctx.snap.tasks.find((t) => t.id === entry.pr.taskId)} showTask={several} kept={kept} wrap={wrap} toggleWrap={toggleWrap} />
+          <PrPane key={entry.key} ctx={ctx} pr={entry.pr} ask={ask} task={ctx.snap.tasks.find((t) => t.id === entry.pr.taskId)} showTask={several} kept={kept} wrap={wrap} acts={acts} viewMenu={viewMenu} />
         ) : (
-          <LocalPane key={entry.key} ctx={ctx} task={entry.task} repo={entry.repo} ask={ask} wrap={wrap} toggleWrap={toggleWrap} />
+          <LocalPane key={entry.key} ctx={ctx} task={entry.task} repo={entry.repo} ask={ask} wrap={wrap} acts={acts} viewMenu={viewMenu} />
         )
       ) : (
         <div className="df-empty">{looking ? 'Looking at the changes…' : 'Nothing here yet. Pull requests and changes show here once the crew makes them.'}</div>
@@ -356,7 +372,7 @@ function Subs({ tab, tabs, onPick }: { tab: Sub; tabs: { id: Sub; name: string; 
 
 const count = (n: number) => (n ? <span className="prw-sub-n">{n}</span> : null);
 
-function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx: Ctx; pr: PullRequest; task?: Task; ask: AskCrew; showTask: boolean; kept: Map<string, unknown>; wrap: boolean; toggleWrap: () => void }) {
+function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, acts, viewMenu }: { ctx: Ctx; pr: PullRequest; task?: Task; ask: AskCrew; showTask: boolean; kept: Map<string, unknown>; wrap: boolean; acts: HTMLElement | null; viewMenu: MenuItem[] }) {
   const opened = pr.state === 'open';
   const details = useLoad<PrDetails>(pr.number ? `d:${pr.id}|${pr.headSha || ''}:${pr.checks}:${pr.mergeable || ''}:${pr.state}` : null, () => api<PrDetails>('GET', `/api/prs/${pr.id}/details`), kept);
   const d = details.data;
@@ -463,10 +479,8 @@ function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx:
           ]
         : [],
       pr.branch ? [{ label: 'Copy branch name', run: () => void copyToast(pr.branch!, 'Copied branch name') }] : [],
-      [
-        { label: 'Check now', run: () => void ctx.run(() => api('POST', '/api/prs/refresh')) },
-        { label: wrap ? 'Wrap long lines ✓' : 'Wrap long lines', run: toggleWrap },
-      ],
+      viewMenu,
+      [{ label: 'Check now', run: () => void ctx.run(() => api('POST', '/api/prs/refresh')) }],
       opened && pr.number
         ? [
             ...(pr.draft ? [] : [amArmed ? { label: 'Cancel auto-merge', run: () => void cancelAutoMerge() } : { label: 'Merge when CI passes', run: () => void armAutoMerge() }]),
@@ -499,7 +513,7 @@ function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx:
   const main = !opened ? (
     pr.state === 'untracked' ? (
       <TapButton tap={tap(`Open the pull request for ${pr.branch || label}.`, 'open')} className="btn small prw-main" tip="Asks the crew to open this pull request" disabled={holding}>
-        <Icon name="pr" size={14} /> {asked === 'open' ? ASKED : 'Open PR'}
+        {asked === 'open' ? ASKED : 'Open PR'}
       </TapButton>
     ) : null
   ) : fixing ? (
@@ -508,23 +522,23 @@ function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx:
     </button>
   ) : stage === 'fail' ? (
     <TapButton tap={fixTap} className="btn small prw-main" tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} disabled={holding}>
-      <Icon name="reload" size={14} /> {asked === 'fix' ? ASKED : 'Fix checks'}
+      {asked === 'fix' ? ASKED : 'Fix checks'}
     </TapButton>
   ) : stage === 'conflicts' ? (
     <TapButton tap={tap(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`, 'conflicts')} className="btn small prw-main" tip={`Asks the crew to fix conflicts with ${base}`} disabled={holding}>
-      <Icon name="git" size={14} /> {asked === 'conflicts' ? ASKED : 'Fix conflicts'}
+      {asked === 'conflicts' ? ASKED : 'Fix conflicts'}
     </TapButton>
   ) : stage === 'draft' ? null : amArmed ? (
     <button type="button" className="btn small quiet prw-main prw-auto armed" disabled={amBusy} data-tip={autoMergeLabel(am!)} onClick={() => void cancelAutoMerge()}>
-      <Icon name="clock" size={14} /> {amBusy ? 'Cancelling…' : 'Cancel auto-merge'}
+      {amBusy ? 'Cancelling…' : 'Cancel auto-merge'}
     </button>
   ) : pr.number && (stage === 'run' || stage === 'blocked') ? (
     <button type="button" className="btn small quiet prw-main prw-auto" disabled={amBusy} data-tip={`Enables ${hName} auto-merge, or merges from Surfers once CI passes`} onClick={() => void armAutoMerge()}>
-      <Icon name="clock" size={14} /> {amBusy ? 'Arming…' : 'Auto-merge'}
+      {amBusy ? 'Arming…' : 'Auto-merge'}
     </button>
   ) : (
-    <TapButton tap={{ ...tap(`Merge ${label} (${pr.url}).`, 'merge'), stale: () => snapNow()?.prs.find((x) => x.id === pr.id)?.state !== 'open' }} className="btn small prw-main prw-merge" tip="Asks the crew to merge it" disabled={holding}>
-      <Icon name="merged" size={14} /> {asked === 'merge' ? ASKED : 'Merge'}
+    <TapButton tap={{ ...tap(`Merge ${label} (${pr.url}).`, 'merge'), stale: () => snapNow()?.prs.find((x) => x.id === pr.id)?.state !== 'open' }} className="btn small prw-main" tip="Asks the crew to merge it" disabled={holding}>
+      {asked === 'merge' ? ASKED : 'Merge'}
     </TapButton>
   );
 
@@ -541,11 +555,14 @@ function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx:
           { id: 'reviews', name: 'Reviews', note: verdict.tone === 'fail' ? <span className="prw-sub-bad">{said}</span> : count(said), tip: said ? verdict.text : undefined },
           { id: 'about', name: 'About' },
         ]} />
-        <div className="prw-acts">
-          {main}
-          <button type="button" className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
-        </div>
       </div>
+      {acts && createPortal(
+        <>
+          <button type="button" className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
+          {main}
+        </>,
+        acts,
+      )}
 
       <div className="prw-body">
         {details.error && tab !== 'files' && (
@@ -788,7 +805,7 @@ function Reviews({ d, loading, onAsk, onShow }: { d?: PrDetails; loading: boolea
 
 // ---------- work in no pull request ----------
 
-function LocalPane({ ctx, task, repo, ask, wrap, toggleWrap }: { ctx: Ctx; task: Task; repo: RepoChanges; ask: AskCrew; wrap: boolean; toggleWrap: () => void }) {
+function LocalPane({ ctx, task, repo, ask, wrap, acts, viewMenu }: { ctx: Ctx; task: Task; repo: RepoChanges; ask: AskCrew; wrap: boolean; acts: HTMLElement | null; viewMenu: MenuItem[] }) {
   const w = task.worktrees.find((x) => x.folderName === repo.folderName && !x.merged);
   const working = !!task.busy || task.status === 'working';
   const { asked, holding, tap } = useAsk(ctx, ask, task.id, 'new-' + task.id, working);
@@ -809,7 +826,7 @@ function LocalPane({ ctx, task, repo, ask, wrap, toggleWrap }: { ctx: Ctx; task:
   const more = (e: React.MouseEvent<HTMLButtonElement>) =>
     openMenuUnder(e.currentTarget, [
       ...(repo.branch ? [{ label: 'Copy branch name', run: () => void copyToast(repo.branch!, 'Copied branch name') }] : []),
-      { label: wrap ? 'Wrap long lines ✓' : 'Wrap long lines', run: toggleWrap },
+      ...viewMenu,
       ...(w && !w.removed ? ['-' as const, { label: 'Open in VS Code', run: () => void ctx.run(() => openCopyInEditor(task.id, w)) }, { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${task.id}/copy/show`, { folder: w.folderName })) }] : []),
     ]);
   const now = list || repo;
@@ -817,15 +834,18 @@ function LocalPane({ ctx, task, repo, ask, wrap, toggleWrap }: { ctx: Ctx; task:
     <div className="prw-pane">
       <div className="prw-bar">
         <Subs tab={tab} onPick={setTab} tabs={[{ id: 'files', name: 'Files', note: count(now.files.length) }, { id: 'about', name: 'About' }]} />
-        <div className="prw-acts">
+      </div>
+      {acts && createPortal(
+        <>
+          <button type="button" className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
           {!repo.inPlace && (
             <TapButton tap={tap(`Open a pull request for your changes in ${repo.folderName}.`, 'open')} className="btn small prw-main" tip="Asks the crew to open a pull request" disabled={holding}>
-              <Icon name="pr" size={14} /> {asked === 'open' ? ASKED : 'Open PR'}
+              {asked === 'open' ? ASKED : 'Open PR'}
             </TapButton>
           )}
-          <button type="button" className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
-        </div>
-      </div>
+        </>,
+        acts,
+      )}
       <div className="prw-body">
         {tab === 'files' ? (
           <Files files={files} spot={spot} comments={NONE} empty="No file changes yet." noteTask={task.id} wrap={wrap} />

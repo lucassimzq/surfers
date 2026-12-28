@@ -43,11 +43,11 @@ try {
   const usage = page.locator('[data-usage]');
   const back = page.locator('.ps-back');
 
-  // Before any turn: Details has no Usage row.
+  // Before any turn: Details says there is nothing yet, and there is no page to open.
   await page.locator('.head-pill').click();
-  await page.locator('.pn-setup-btn').click();
   await page.locator('[data-ps-more="memory"]').waitFor();
-  assert.equal(await row.count(), 0, 'no Usage row before anything was used');
+  assert.equal(await row.count(), 0, 'no Usage page before anything was used');
+  assert.match(await page.locator('#side-panel .ps-row', { hasText: 'Usage' }).innerText(), /Nothing yet/);
 
   // A lead turn: the row shows what the lead used, and opens its page.
   await box.fill('hello there');
@@ -76,8 +76,10 @@ try {
   // A task: with it open in the chat's place, the same row is about the task.
   await box.fill('build the screen fix');
   await box.press('Enter');
+  await page.getByRole('tab', { name: 'Work' }).click();
   await page.locator('.wrow[data-thread*="screen fix" i]').first().click({ timeout: 15000 });
-  await page.locator('.task-panel').waitFor();
+  await page.locator('.task-panel .task-pill').click();
+  await row.waitFor();
   await page.waitForFunction((lead) => { const t = document.querySelector('[data-ps-more="usage"]')?.textContent || ''; return /\$\d/.test(t) && !t.includes(lead); }, leadCost, { timeout: 60000 });
   const taskCost = (await row.innerText()).match(/\$[\d.]+/)[0];
   assert.ok(parseFloat(taskCost.slice(1)) > 1, 'a task turn costs more than the lead hello: ' + taskCost);
