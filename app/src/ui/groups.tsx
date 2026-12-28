@@ -1333,6 +1333,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           m={m}
           className={isPendingId(m.id) ? ' pending' : ''}
           mentions={names}
+          names={(id) => bot(id)?.name || 'Crew'}
           onLink={(u, w) => ctx.openLink(members[0]?.id || '', u, w)}
         />
       );
@@ -1358,7 +1359,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             </div>
           )}
           <div className="reply g-reply">
-            <Text text={m.text} reply mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} actions={{ at: m.at }} />
+            <Text text={m.text} reply mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} actions={{ react: { id: m.id, yours: m.yours }, at: m.at }} />
           </div>
           {madeBy(lay.under.get(m.id))}
           {b && lastOf.get(b.id) === m.id && prRows(b.id, m.id)}

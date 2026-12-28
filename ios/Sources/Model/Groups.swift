@@ -58,7 +58,7 @@ enum Groups {
     /// Thread replies after you last opened it, from the group or its bots.
     static func unread(_ th: GroupThread, _ messages: [Message]) -> Int {
         let seen = th.seenAt ?? 0
-        return messages.filter { $0.threadId == th.id && $0.role != "user" && $0.role != "system" && $0.at > seen }.count
+        return messages.filter { $0.threadId == th.id && $0.role != "user" && $0.role != "system" && $0.react == nil && $0.at > seen }.count
     }
 
     static func unread(_ g: ChatGroup, threads: [GroupThread], messages: [Message]) -> Int {
@@ -144,7 +144,7 @@ enum Groups {
     /// "N replies · x of y done": the line under a thread card.
     static func cardLine(_ th: GroupThread, _ messages: [Message]) -> String {
         let msgs = self.messages(th, messages)
-        let replies = msgs.filter { $0.role == "assistant" }.count
+        let replies = msgs.filter { $0.role == "assistant" && $0.react == nil }.count
         var out = "\(replies) \(replies == 1 ? "reply" : "replies")"
         let plan = th.plan ?? []
         if !plan.isEmpty { out += " · \(plan.filter { $0.state == "done" }.count) of \(plan.count) done" }

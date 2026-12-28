@@ -158,7 +158,7 @@ enum CrewChat {
                     // "said": in a plain chat, what the task's turn ended on. Its newest word offers the next steps too.
                     if news.kind == "done" || news.kind == "said" { r.latestDone[about.id] = m.id }
                     else if news.kind == "ask" { r.asking[about.id] = stillAsks(m, byId[about.id]) ? m.id : nil }
-                } else if !r.yours.isEmpty, m.progress != true, m.fromTask == nil, said(m.text) {
+                } else if !r.yours.isEmpty, !m.isProgressNote, m.fromTask == nil, said(m.text) {
                     r.replyTo[r.yours] = m.id
                 }
             case "card":

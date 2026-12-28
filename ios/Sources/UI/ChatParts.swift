@@ -289,7 +289,7 @@ struct MessageList: View {
         if let crew, (rows.crew?.folded.contains(m.id) == true && crew.digest == nil) || (crew.newsFolded && crew.updates == nil) {
             EmptyView()
         } else {
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
+        SameRow(row: MessageRow(message: m, shows: rows.shows[m.id] ?? [], notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
             .background {
                 // Neutral, since yellow means "needs you".
@@ -657,7 +657,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.jobs == b.row.jobs && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew && a.row.runLabel == b.row.runLabel
+            a.row.message == b.row.message && a.row.shows == b.row.shows && a.row.notes == b.row.notes && a.row.jobs == b.row.jobs && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew && a.row.runLabel == b.row.runLabel
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -668,6 +668,8 @@ struct SameRow: View, Equatable {
 struct MessageRow: View {
     @Environment(AppStore.self) private var store
     let message: Message
+    /// The emoji agents put on your message (Reactions).
+    var shows: [Reactions.Shown] = []
     /// For a run: the progress notes of its turn, folded into its worked row.
     var notes: [Message] = []
     /// For a run: the background job reports its turn was about.
@@ -722,6 +724,7 @@ struct MessageRow: View {
                                 Button("Reply in thread", systemImage: "bubble.left.and.text.bubble.right", action: onThread)
                             }
                         }
+                        .reactions(feed ? [] : shows) { id in id.flatMap { store.project($0)?.name } ?? store.project(message.projectId)?.name ?? "Your crew" }
                 }
                 ForEach(others, id: \.id) { file in
                     SentFile(projectId: message.projectId, file: file)
@@ -739,6 +742,7 @@ struct MessageRow: View {
                 if let state = message.midTurn, state != "read" {
                     MidTurnLine(message: message).padding(.trailing, feed ? 0 : 4)
                 }
+                if let line = shows.compactMap(\.line).first { LaterLine(line: line).padding(.trailing, feed ? 0 : 4) }
                 if message.waiting == true {
                     WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
@@ -764,12 +768,12 @@ struct MessageRow: View {
             } else if let crew, !crew.work.isEmpty {
                 // The reply and the work it started, one row.
                 VStack(alignment: .leading, spacing: 3) {
-                    ReplyText(text: message.text, at: message.at, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
+                    ReplyText(text: message.text, at: message.at, message: message, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
                     WorkRows(ids: crew.work, asking: crew.asking, host: crew.host, plain: crew.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                ReplyText(text: message.text, at: message.at, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
+                ReplyText(text: message.text, at: message.at, message: message, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
             }
         case "card":
             if let crew, let ids = crew.digest {
