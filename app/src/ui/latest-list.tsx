@@ -37,7 +37,7 @@ export function LatestList<T extends { id: string }>({ items, row }: { items: T[
 
   return (
     <div ref={box} className="side-list">
-      <Glide items=".prow, .srow" className="plist">
+      <Glide items=".prow" className="plist">
         {items.map((x) => (
           <div key={x.id} className="side-item" data-side-id={x.id}>
             {row(x)}

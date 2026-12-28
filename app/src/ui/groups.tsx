@@ -57,8 +57,8 @@ import { keys, drag } from './platform';
  */
 
 /**
- * How a group looks wherever a bot would show its avatar: its first faces overlapping side by side on a diagonal, each
- * with a thin ring in the background colour (--avatar-cut) so they read apart. No square behind them. One bot: its face.
+ * How a group looks wherever a bot would show its avatar: its first faces overlapping side by side on a diagonal. No
+ * square behind them. One bot: its face.
  */
 export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; group: Group; size?: number }) {
   const bots = membersOf(group, ctx.snap.projects).slice(0, 3);
@@ -79,20 +79,21 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
   );
 }
 
-/** A group in the sidebar: one line like every other row. The green dot says a thread is at work; its tip says who does what. */
-export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; onOpen: () => void; onMenu: () => MenuItem[]; onPin: () => void }) {
+/** A group in the sidebar: one line like every other row. Its tip says who does what. */
+export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; /** Its chat, or straight to one of its threads. */ onOpen: (threadId?: string) => void; onMenu: () => MenuItem[]; onPin: () => void }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
   const live = groupLiveSummary(group, snap);
   const working = live.workingCount > 0;
   const needs = live.needsCount > 0;
+  const asks = threads.find((th) => threadStatus(th, snap.tasks) === 'needs');
   return (
     <div className="pgroup">
       <button
-        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '') + (working ? ' is-working' : '')}
+        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '')}
         aria-current={open ? 'page' : undefined}
-        onClick={onOpen}
+        onClick={() => onOpen()}
         onContextMenu={(e) => {
           e.preventDefault();
           openMenu(e.clientX, e.clientY, onMenu(), e.currentTarget);
@@ -104,10 +105,9 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
       >
         <span className="prow-av">
           <GroupFace ctx={ctx} group={group} size={SIDE_FACE} />
-          {working && <span className="avatar-run" />}
         </span>
         <span className="prow-name">{group.name}</span>
-        <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} fresh={fresh} marked={!!group.unread} />
+        <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} onNeeds={asks && { title: asks.title || group.name, go: () => onOpen(asks.id) }} fresh={fresh} marked={!!group.unread} />
       </button>
     </div>
   );

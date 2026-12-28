@@ -16,7 +16,6 @@ import { Icon, NeedMark } from './ui';
 import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip } from './side-list';
 import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
 import { appOwner, type BotApp } from '../shared/apps';
-import { TaskRows } from './task-list';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
 import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
@@ -37,7 +36,7 @@ import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
 import { spaceOf } from '../shared/spaces';
-import { needsNow } from '../shared/task-sections';
+import { needsNow, sections } from '../shared/task-sections';
 import { recall, remember } from './storage';
 import { Foam, PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
@@ -145,7 +144,7 @@ const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 // The sidebar is one list with a quiet top (owner's pick, 2026-12-28): beside the traffic lights only the button that
 // closes it. Closed, it is gone and that button stays where it was (owner, 2026-12-22: the folded rail was an almost
 // empty strip).
-const SIDE_MIN_W = 302;
+const SIDE_MIN_W = 272;
 const SIDE_DEFAULT_W = SIDE_MIN_W;
 const SIDE_MAX_W = 404;
 // Dragging the sidebar narrower than this closes it.
@@ -153,17 +152,6 @@ const SIDE_SNAP_CLOSE = 190;
 /** Whether you put the Work column away ('away'). */
 const WORK_KEY = 'surfers-work';
 const SECTIONS_KEY = 'surfers-side-folded';
-const FOLDED_KEY = 'surfers-projects-folded';
-const UNFOLDED_KEY = 'surfers-projects-unfolded';
-
-function readJson<T>(key: string, empty: T): T {
-  try {
-    const v = JSON.parse(recall(key) || 'null');
-    return v && typeof v === 'object' ? (v as T) : empty;
-  } catch {
-    return empty;
-  }
-}
 
 /** How the window stood in a profile when you left it, so coming back is coming back to it. In memory only. */
 interface Place {
@@ -179,8 +167,6 @@ interface Place {
   column: Column;
   groupPanelOpen: boolean;
   shut: SideSection[];
-  folded: string[];
-  unfolded: string[];
   memOpen: string;
   skillOpen: string;
   newSince: { pid: string; at: number } | null;
@@ -272,21 +258,6 @@ export function App() {
     setShut(next);
     keep(SECTIONS_KEY, foldedRaw(next));
   };
-  // Projects whose tasks you folded away while you were in them, and others whose tasks you opened from the list.
-  const [folded, setFolded] = useState<string[]>(() => {
-    const v = readJson<string[]>(FOLDED_KEY, []);
-    return Array.isArray(v) ? v : [];
-  });
-  const [unfolded, setUnfolded] = useState<string[]>(() => {
-    const v = readJson<string[]>(UNFOLDED_KEY, []);
-    return Array.isArray(v) ? v : [];
-  });
-  useEffect(() => {
-    keep(UNFOLDED_KEY, unfolded.length ? JSON.stringify(unfolded) : null);
-  }, [unfolded]);
-  useEffect(() => {
-    keep(FOLDED_KEY, folded.length ? JSON.stringify(folded) : null);
-  }, [folded]);
   const [sideSnapZone, setSideSnapZone] = useState(false);
   useEffect(() => {
     remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
@@ -574,8 +545,6 @@ export function App() {
         setColumn((c) => back?.column || (c.details || c.peek ? { ...c, details: false, peek: false } : c));
         setGroupPanelOpen(!!back?.groupPanelOpen);
         setShut(back ? back.shut : foldedSections(nextId ? null : recall(SECTIONS_KEY)));
-        setFolded(back ? back.folded : []);
-        setUnfolded(back ? back.unfolded : []);
         setNewSince(back ? back.newSince : null);
         setMemWant((w) => (back?.view === 'memory' && back.memOpen ? { id: back.memOpen, n: (w?.n || 0) + 1 } : undefined));
         setSkillWant((w) => (back?.view === 'skills' && back.skillOpen ? { id: back.skillOpen, n: (w?.n || 0) + 1 } : undefined));
@@ -1111,7 +1080,7 @@ export function App() {
   // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
   useMinute();
 
-  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, folded, unfolded, memOpen, skillOpen, newSince, art: null };
+  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, memOpen, skillOpen, newSince, art: null };
 
   if (!token) {
     return (
@@ -1244,7 +1213,7 @@ export function App() {
     const b = perList(leadMessages(snapNow.messages, p.id), 'blocked', () => leadMessages(snapNow.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
-  // A project's jobs, listed under it in Projects, in sections (task-list.tsx). A bot's work for a group thread stays hidden: it shows in the thread. A crew
+  // A project's tasks, listed in its Work column (work.tsx). A bot's work for a group thread stays hidden: it shows in the thread. A crew
   // with no repo has no jobs to list: its work lives in its chat.
   const tasksOf = (p: Project) => (chatShape(p) === 'plain' ? [] : snapNow.tasks.filter((t) => t.projectId === p.id && !t.threadId));
 
@@ -1352,15 +1321,6 @@ export function App() {
     },
   ];
 
-  const row = (p: Project) => {
-    const open = !group && project?.id === p.id;
-    return (
-      // Crews lists who you talk to, never their tasks or Apps (owner, 2026-12-19): work shows as cards in the chat.
-      <div key={p.id} className="pgroup">
-        {head(p, open)}
-      </div>
-    );
-  };
   // What a crew member's row, and a folded section, counts as new: the open chat counts its own new replies only.
   // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks, jobNew));
@@ -1384,29 +1344,43 @@ export function App() {
       {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
     </>
   );
-  const head = (p: Project, open: boolean) => {
+  // One row per crew member and per project, and never a task under it (owner's pick 2026-12-28, "B"): a project's tasks
+  // are in its Work column, and its row says how much is new there. A press opens the chat; a press on the yellow mark
+  // goes straight to the task that waits for you.
+  const row = (p: Project) => {
+    const open = !group && project?.id === p.id;
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
-    const subLine = blockedLine(p) || replyText(p.lastLine);
     const needNow = needs(p);
+    const asks = sections(tasksOf(p), Date.now()).needs.find((t) => t.id !== taskId);
     return (
-      <>
+      <div className="pgroup" data-project={spaceOf(p) === 'projects' ? p.name : undefined}>
         <RowTag
           className={'prow' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
-          data-tip={renaming === p.id ? undefined : rowTip(subLine)}
+          data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine))}
           data-tip-pos="right"
           data-needs={needNow ? p.name : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
-            <ProjectAvatar project={p} size={SIDE_FACE} running={busy(p)} />
+            <ProjectAvatar project={p} size={SIDE_FACE} />
           </span>
           {rowName(p)}
-          {renaming !== p.id && <RowEnd at={p.lastActivity} pinned={!!p.pinnedAt} onPin={() => pinProject(p)} needs={needNow} fresh={fresh} marked={marked(p, open)} />}
+          {renaming !== p.id && (
+            <RowEnd
+              at={p.lastActivity}
+              pinned={!!p.pinnedAt}
+              onPin={() => pinProject(p)}
+              needs={needNow}
+              onNeeds={asks && { title: asks.title, go: () => ctx.openTask(asks.id) }}
+              fresh={fresh}
+              marked={marked(p, open)}
+            />
+          )}
         </RowTag>
-      </>
+      </div>
     );
   };
 
@@ -1490,80 +1464,13 @@ export function App() {
         ctx={ctx}
         group={x.g}
         open={group?.id === x.g.id}
-        onOpen={() => pickGroup(x.g!)}
+        onOpen={(threadId) => (threadId ? pickGroup(x.g!, threadId) : pickGroup(x.g!))}
         onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)}
         onPin={() => void run(() => api('PATCH', `/api/groups/${x.g!.id}`, { pinned: !x.g!.pinnedAt }))}
       />
     ) : x.p ? (
-      spaceOf(x.p) === 'projects' ? projectBlock(x.p) : row(x.p)
+      row(x.p)
     ) : null;
-  // A project's row, with its tasks under it, one line each (task-list.tsx). The project you are in shows them all; any
-  // other only the ones that need you, until you open its fold (it shows at the row's end when you point at it, or ← and
-  // →). The row itself says what its own chat has, and what no line under it shows.
-  const projFolded = (id: string) => (!group && project?.id === id ? folded.includes(id) : !unfolded.includes(id));
-  const toggleFold = (id: string) => {
-    const flip = (f: string[]) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]);
-    if (!group && project?.id === id) setFolded(flip);
-    else setUnfolded(flip);
-  };
-  const projectBlock = (p: Project) => {
-    const open = !group && project?.id === p.id;
-    const isFolded = projFolded(p.id);
-    const only = isFolded && !open;
-    const own = tasksOf(p);
-    const out = !isFolded ? [] : only ? own.filter((t) => !needsNow(t, Date.now())) : own;
-    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + rowTasksUnread(p, out, jobNew);
-    const needNow = isFolded && open ? needs(p) : leadNeeds(p);
-    const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
-    const foldKey = (e: React.KeyboardEvent) => {
-      if ((e.key === 'ArrowLeft' && !isFolded) || (e.key === 'ArrowRight' && isFolded)) {
-        e.preventDefault();
-        toggleFold(p.id);
-      } else delKey(() => del(p))(e);
-    };
-    return (
-      <div className="pgroup proj" data-project={p.name}>
-        <RowTag
-          className={'prow proj-head' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
-          aria-current={open && (!focusTask || isFolded) ? 'page' : undefined}
-          data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine), p.lastActivity)}
-          data-tip-pos="right"
-          data-needs={needNow ? p.name : undefined}
-          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: foldKey })}
-        >
-          <span className="prow-av">
-            <ProjectAvatar project={p} size={SIDE_FACE} running={isFolded && busy(p)} />
-          </span>
-          {rowName(p)}
-          {renaming !== p.id && (
-            <RowEnd
-              pinned={!!p.pinnedAt}
-              onPin={() => pinProject(p)}
-              needs={needNow}
-              fresh={fresh}
-              marked={marked(p, open)}
-              fold={own.length > 0 && (
-                <span
-                  className="proj-fold"
-                  aria-hidden="true"
-                  data-tip={isFolded ? 'Show tasks' : 'Hide tasks'}
-                  onClick={(e) => {
-                    // The row under it must not open.
-                    e.preventDefault();
-                    e.stopPropagation();
-                    toggleFold(p.id);
-                  }}
-                >
-                  <Icon name={isFolded ? 'fwd' : 'chev'} size={16} />
-                </span>
-              )}
-            />
-          )}
-        </RowTag>
-        {(!isFolded || only) && <TaskRows ctx={ctx} project={p} tasks={own} only={only ? 'needs' : undefined} newIn={(t) => (taskId === t.id && looking ? 0 : jobNew(t))} />}
-      </div>
-    );
-  };
   // What + adds, for the whole list or one section of it. Crew you hid, or who are only in a group, are offered too.
   const newMenu = (x?: 'crews' | 'projects'): MenuItem[] => {
     const again = (s: 'crews' | 'projects'): MenuItem[] =>

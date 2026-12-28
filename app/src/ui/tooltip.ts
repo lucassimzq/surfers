@@ -13,7 +13,7 @@ const PAD = 8;
 const TIP_CLEAR = 10;
 
 /** Elements whose tooltip prefers to open above rather than below (bottom docks, chat feeds, sidebar footer/rows). */
-const PREFER_TOP = '.composer, .chatcol, .srow, .side-foot, .jump-down';
+const PREFER_TOP = '.composer, .chatcol, .side-foot, .jump-down';
 
 /**
  * data-tip-cut: the tip only shows while the text in the element's [data-cut] part is cut off (a long job title in the

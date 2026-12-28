@@ -17,7 +17,7 @@ export type Section = 'needs' | 'ready' | 'working' | 'idle' | 'resolved';
 export const SECTIONS: Section[] = ['needs', 'ready', 'working', 'idle', 'resolved'];
 export const SECTION_LABEL: Record<Section, string> = { needs: 'Needs you', ready: 'Ready', working: 'Working', idle: 'Idle', resolved: 'Resolved' };
 /** How many rows a section shows before "Show all". What needs you is never cut. In the sidebar idle and resolved rest
- * behind one line until you open it (task-list.tsx). */
+ * behind one line until you open it (work.tsx). */
 export const SECTION_SHOWN: Record<Section, number> = { needs: Infinity, ready: 6, working: Infinity, idle: 6, resolved: 20 };
 
 /** What counts as a task saying something to you (Task.repliedAt). */

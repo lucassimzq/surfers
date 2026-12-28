@@ -96,6 +96,8 @@
 }
 @media (prefers-color-scheme: dark) {
   .main, .panel, .aw.aw-split, .g-panel { --bg: #121212; }
+  /* The open row is two steps above the ground, one under the pointer one: easy to find with no other mark on it. */
+  .side, html:not(.side-closed) .side-toggle { --raised: #282828; --hover: #2E2E2E; }
 }
 /* end style tokens */
 * { box-sizing: border-box; }
@@ -174,12 +176,12 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
    is long enough to scroll; that room is always kept (overflow-y: scroll, since WebKit has no scrollbar-gutter for
    styled scroll bars), out in the sidebar's own right padding, so rows are the same width whether or not it scrolls.
    --sbw is the scroll bar's real width, measured in App.tsx: 8px in the Mac app, 0 where scroll bars float. */
-.side-scroll { flex: 1; min-height: 0; overflow-y: scroll; padding: 4px calc(8px - var(--sbw, 0px)) 14px 8px; mask-image: linear-gradient(to bottom, transparent, var(--mask) 8px, var(--mask) calc(100% - 14px), transparent); }
+.side-scroll { flex: 1; min-height: 0; overflow-y: scroll; padding: 8px calc(8px - var(--sbw, 0px)) 14px 8px; mask-image: linear-gradient(to bottom, transparent, var(--mask) 8px, var(--mask) calc(100% - 14px), transparent); }
 .plist { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: visible; }
-.side-scroll section + section { margin-top: 12px; }
+.side-scroll section + section { margin-top: 16px; }
 /* A section's heading, in line with the faces' left edge. + shows while the pointer is on it, on the marks' line. */
 .side-h { position: relative; height: 28px; padding: 0 9px 0 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.side-h-fold { height: 28px; padding: 0 8px 0 6px; border: 0; border-radius: 10px; background: transparent; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; color: var(--ink3); }
+.side-h-fold { height: 28px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink3); }
 button.side-h-fold:hover { color: var(--ink); }
 /* The keys that open the pins, shown while the pointer is on them. */
 .side-h-keys { font-size: 12px; color: var(--ink3); opacity: 0; transition: opacity var(--d1); }
@@ -188,28 +190,32 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .side-h:hover .side-h-add, .side-h-add:focus-visible, .side-h-add[data-menu='open'] { opacity: 1; }
 .side-h-add:hover, .side-h-add[data-menu='open'] { background: var(--hover); color: var(--ink); }
 .side-h-add[data-menu='open'] { outline: 0; }
-/* A row: a 28px face and a name in 40px. */
-.prow { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 9px 0 6px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
+/* A row: a 24px face and a name in 36px. Quiet until it is the open one or has something for you. */
+.prow { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 9px 0 8px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
 .prow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .prow[aria-current='page'] { background: var(--raised); }
-.prow-av { width: 28px; height: 28px; }
-.prow-name { flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { font-weight: 500; }
+.prow-av { width: 24px; height: 24px; }
+.prow-name { flex: 0 1 auto; min-width: 0; font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { color: var(--ink); font-weight: 500; }
 .prow input.rename { margin: -1px -5px; font-size: 14px; font-weight: 500; }
 /* The muted mark sits right after the name. */
 .prow-pin { flex: none; margin-left: -4px; color: var(--ink3); }
 .prow-end { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
 /* What waits: the yellow mark or a count, one or the other, all centred on one line down the list. */
 .row-mark { flex: none; min-width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
-/* When it last said something, the pin and a project's fold: only while the pointer is on the row. The mark stays. */
+/* The yellow mark is its own button where it can go straight to what waits: a round ground shows under the pointer. */
+.row-mark.go { position: relative; }
+.row-mark.go::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.row-mark.go:hover::before { background: var(--hover); }
+.row-mark.go > .need-mark { position: relative; }
+/* When it last said something, and the pin: only while the pointer is on the row. The mark stays. */
 .prow-when { font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.prow-pinbtn, .proj-fold { flex: none; width: var(--ctl-s); height: var(--ctl-s); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--ink2); }
-.prow-end > :is(.prow-pinbtn, .proj-fold):last-child { margin-right: -5px; }
-.prow-pinbtn:hover, .proj-fold:hover { background: var(--hover); color: var(--ink); }
+.prow-pinbtn { flex: none; width: var(--ctl-s); height: var(--ctl-s); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--ink2); }
+.prow-end > .prow-pinbtn:last-child { margin-right: -5px; }
+.prow-pinbtn:hover { background: var(--hover); color: var(--ink); }
 .prow-pinbtn.on svg { fill: currentColor; }
-.prow:not(:hover) :is(.prow-when, .prow-pinbtn, .proj-fold) { display: none; }
-@media (hover: none) { .prow:not(:hover) .proj-fold { display: flex; } }
-.prow:has(:is(.prow-pinbtn, .proj-fold):active) { transform: none; }
+.prow:not(:hover) :is(.prow-when, .prow-pinbtn) { display: none; }
+.prow:has(:is(.prow-pinbtn, .row-mark.go):active) { transform: none; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
 /* Unread badge: finished work you haven't seen. Neutral ink, because yellow only means "needs you". */
 /* How much is new: a plain number, no disc behind it (owner's pick, 2026-12-28). */
@@ -227,36 +233,13 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .newline { display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 500; color: var(--ink3); margin: 4px 0 -2px; user-select: none; }
 .newline::before, .newline::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 /* What an empty list says. It starts where a section's name does. */
-.side-empty { margin: 0; padding: 8px 9px 0 6px; font-size: 13px; color: var(--ink3); }
+.side-empty { margin: 0; padding: 8px 9px 0 8px; font-size: 13px; color: var(--ink3); }
 /* The first thing that needs you further down the list, by name; a click goes there. It has its own strip under the list,
    so it never covers a row. */
 .needs-below { flex: none; align-self: center; margin: 4px 8px; max-width: calc(100% - 16px); height: var(--ctl-s); padding: 0 12px 0 8px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; animation: fade-in var(--d2) var(--e-out); }
 .needs-below > span:not(.need-mark) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .needs-below > svg { color: var(--ink3); }
 .needs-below:hover { background: var(--hover); }
-/* A project's tasks, one line each: its mark under the project's face, its title under the project's name. */
-.subs { display: flex; flex-direction: column; }
-.srow { position: relative; display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 9px 0 6px; border: 0; border-radius: 10px; background: transparent; text-align: left; width: 100%; font-size: 13px; color: var(--ink2); }
-.srow > .sicon { width: 28px; }
-.srow.act { color: var(--ink); } .srow.rests { color: var(--ink3); }
-.srow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
-/* The open task's row (owner's pick 2026-12-08, C1): a blue-tinted fill and a 3px rail, so you can tell at a glance you
-   are inside a task and not the project's chat (whose row lets go of its highlight while a task is open). */
-.srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); color: var(--ink); font-weight: 500; }
-.srow[aria-current='page']::before { content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
-.srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.srow:has(.nb) .srow-name { color: var(--ink); font-weight: 500; }
-.srow-at { display: none; flex: none; font-size: 12px; font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.srow:hover .srow-at { display: block; }
-/* What rests ("47 idle and resolved"), Show all and Resolve finished: quiet words under the titles. */
-.srow.more { padding-left: 44px; color: var(--ink3); }
-.srow.more:hover { color: var(--ink); }
-.srow.rest { gap: 4px; }
-.srow.rest .srow-name { flex: 0 1 auto; }
-.srow.rest:has(.nb) .srow-name { color: inherit; font-weight: inherit; }
-.srow.rest > .row-mark, .ssec-note { margin-left: auto; }
-.ssec-note { font-variant-numeric: tabular-nums; }
-.ssec-note + .row-mark { margin-left: 5px; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
 #ps-job { min-height: 6lh; }
 .iconbtn { width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
@@ -1532,10 +1515,10 @@ button.set-li:hover { background: var(--hover); }
 /* ───────────── Motion ───────────── */
 
 /* Hover fades in and out; a small press-down on click. */
-.prow, .srow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .bcard, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .card {
+.prow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .bcard, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .card {
   transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io), filter var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), transform var(--d1) var(--e-out);
 }
-.prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
+.prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
 .iconbtn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
@@ -1555,7 +1538,7 @@ button.set-li:hover { background: var(--hover); }
 .plist.glide > .glide-hl { border-radius: 12px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .set-nav.glide > .glide-hl, .set-nav.glide > .glide-sel { border-radius: 10px; }
 .group.glide > .glide-hl { border-radius: 0; background: var(--hover); }
-.glide .prow:not([aria-current]):hover, .glide .srow:not([aria-current]):hover, .glide .poprow:hover,
+.glide .prow:not([aria-current]):hover, .glide .poprow:hover,
 .glide-cur [aria-current] { background: transparent !important; }
 
 /* The sidebar's rows (LatestList in latest-list.tsx): latest worked on top; rows slide when the order changes. */
@@ -1749,9 +1732,6 @@ button.set-li:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { .cat-eye { animation: none !important; } }
 /* Running (its lead or any of its tasks is working): a green dot on the bottom right, like an online dot. The ring is
    in the row's own colour, so the dot looks cut out of the face. Green, never yellow (yellow is Needs you only). */
-.avatar-run { position: absolute; right: -1px; bottom: -1px; width: 30%; height: 30%; min-width: 8px; min-height: 8px; max-width: 12px; max-height: 12px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 2px var(--avatar-cut, var(--bg)); pointer-events: none; animation: fade var(--d2) var(--e-out); }
-.prow:hover { --avatar-cut: color-mix(in srgb, var(--raised) 60%, var(--bg)); }
-.prow[aria-current='page'] { --avatar-cut: var(--raised); }
 .avatar.wob { animation: avatar-wob 600ms var(--e-out); transform-origin: 50% 50%; }
 @keyframes avatar-wob { 0% { transform: rotate(0); } 20% { transform: rotate(-7deg) scale(1.05, 0.95); } 45% { transform: rotate(6deg) scale(0.97, 1.03); } 70% { transform: rotate(-3deg); } 100% { transform: rotate(0); } }
 .avatar-grid { display: grid; gap: 4px; }
@@ -4142,10 +4122,10 @@ button.digest-row:hover { background: var(--raised); }
 .notes-tray-t { flex: 1; min-width: 0; font-weight: 500; }
 
 /* Bottom left is you: your face and name, which open Settings, or the account you are in, which opens the list of them. */
-.me-btn { flex: 1; min-width: 0; height: var(--ctl-m); display: inline-flex; align-items: center; gap: 12px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; }
-.me-t b { font-size: 14px; line-height: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-btn { flex: 1; min-width: 0; height: var(--ctl-m); display: inline-flex; align-items: center; gap: 12px; padding: 0 12px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); text-align: left; }
+.me-t b { font-size: 14px; line-height: 18px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me-btn { transition: background-color var(--d1) var(--e-out); }
-.me-btn:hover, .me-btn.open { background: var(--raised); }
+.me-btn:hover, .me-btn.open { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
 .me-face { position: relative; flex: none; display: inline-flex; }
 .me-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .me-t small { min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: var(--ink2); white-space: nowrap; }
