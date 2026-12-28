@@ -170,10 +170,15 @@ describe.skipIf(WIN)('the scripts', () => {
   it('never open, quit or point at the real app from make', () => {
     // A recipe line with $(MAKE) in it runs even under -n, so none of these may have one: this test would start the app.
     for (const t of ['app-open', 'app-stop', 'app-debug', 'start', 'demo', 'dev']) expect(make.split(`\n${t}:`)[1].split('\n\n')[0], t).not.toContain('$(MAKE)');
-    // A task's copy runs this too, where they are Surfers Task on a throwaway folder.
-    for (const t of ['app-open', 'app-stop', 'app-debug', 'start', 'demo', 'dev']) {
-      const out = execFileSync('make', ['-n', t], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
-      expect(out, t).not.toMatch(/\/Surfers\.app|Application Support\/Surfers["'/ ]|SURFERS_BUILD_CHANNEL= /);
+    // Both ways, wherever this runs: your checkout (Surfers Dev) and a task's copy (Surfers Task on a throwaway folder).
+    const real = /\/Surfers\.app|Application Support\/Surfers(?! Dev\b)|SURFERS_BUILD_CHANNEL= /;
+    for (const yours of ['open "x/Surfers.app"', '"/Users/me/Library/Application Support/Surfers"', '/Users/me/Library/Application Support/Surfers/state.json']) expect(yours).toMatch(real);
+    for (const [copy, name] of [['', 'Surfers Dev'], ['/.surfers/worktrees/', 'Surfers Task']]) {
+      for (const t of ['app-open', 'app-stop', 'app-debug', 'start', 'demo', 'dev']) {
+        const out = execFileSync('make', ['-n', t, `TASK_COPY=${copy}`], { cwd: ROOT, encoding: 'utf8', timeout: 10_000 });
+        expect(out, `${name}: ${t}`).not.toMatch(real);
+        if (t.startsWith('app-')) expect(out, t).toContain(`${name}.app`);
+      }
     }
     expect(make).toMatch(/^app-dev:.*\n(?:.*\n)*?\t\$\(MAKE\) --no-print-directory dev-app app-open/m);
   });
