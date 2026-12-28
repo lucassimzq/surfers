@@ -1,4 +1,5 @@
 import type { Message } from '../shared/types';
+import { drawReactions } from '../shared/reactions';
 
 /**
  * Every message sorted by where it shows, built once per snapshot. A long chat shows a hundred task cards and the
@@ -45,6 +46,8 @@ export function msgIndex(messages: Message[]): MsgIndex {
     if (m.threadId) add(ix.thread, m.threadId, m);
     if (m.role === 'artifact' && m.artifact?.app) ix.apps.push(m);
   }
+  // An agent's emoji shows on your message, not as a message of its own.
+  for (const map of [ix.task, ix.lead, ix.thread]) for (const [key, list] of map) map.set(key, drawReactions(list));
   if (last) {
     keepSame(ix.task, last.task);
     keepSame(ix.lead, last.lead);

@@ -19,11 +19,11 @@ export const takesSteps = (t: Pick<Task, 'busy' | 'status' | 'question'>): boole
  * works again, it is gone (the app drops the steps then, and works out new ones when the turn ends).
  * Progress notes don't count as replies: they fold away.
  */
-export function nextCardPlace(t: Task, msgs: Pick<Message, 'id' | 'role' | 'text' | 'at' | 'progress'>[]): NextCardPlace | null {
+export function nextCardPlace(t: Task, msgs: Pick<Message, 'id' | 'role' | 'text' | 'at' | 'progress' | 'react'>[]): NextCardPlace | null {
   if (!t.nextSteps?.length || !takesSteps(t)) return null;
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
-    if (m.role === 'assistant' && !m.progress && m.text.trim()) return { replyId: m.id };
+    if (m.role === 'assistant' && !m.progress && !m.react && m.text.trim()) return { replyId: m.id };
   }
   return { replyId: '' };
 }

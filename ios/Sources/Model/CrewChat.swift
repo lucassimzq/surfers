@@ -163,7 +163,7 @@ enum CrewChat {
                     // "said": in a plain chat, what the task's turn ended on. Its newest word offers the next steps too.
                     if news.kind == "done" || news.kind == "said" { r.latestDone[about.id] = m.id }
                     else if news.kind == "ask" { r.asking[about.id] = stillAsks(m, byId[about.id]) ? m.id : nil }
-                } else if !r.yours.isEmpty, m.progress != true, m.fromTask == nil, said(m.text) {
+                } else if !r.yours.isEmpty, !m.isProgressNote, m.fromTask == nil, said(m.text) {
                     r.replyTo[r.yours] = m.id
                 }
             case "card":
@@ -280,7 +280,7 @@ enum CrewChat {
             }
             // News folded into an updates card says nothing by itself: the card does, where it draws.
             if layout.newsFolded.contains(m.id), layout.updates[m.id] == nil { continue }
-            let says = (m.role == "assistant" && m.progress != true && said(m.text))
+            let says = (m.role == "assistant" && !m.isProgressNote && said(m.text))
                 || layout.runCards.contains(m.id) || layout.digest[m.id] != nil
             guard says else { continue }
             if open { heads.insert(m.id) }

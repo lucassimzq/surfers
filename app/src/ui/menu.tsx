@@ -1,3 +1,4 @@
+import { Emoji } from './reaction';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { backdropRef } from './backdrop';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
@@ -11,7 +12,7 @@ import { cmd, keys } from './platform';
  * Right-click menus, drawn by the app so they look the same in the Mac app and the browser.
  * One menu and one "are you sure" dialog at a time, shown by <MenuHost /> at the app's root.
  */
-export type MenuItem = { label: string; key?: string; danger?: boolean; disabled?: boolean; run?: () => void } | { head: string } | '-';
+export type MenuItem = { label: string; key?: string; danger?: boolean; disabled?: boolean; run?: () => void } | { head: string } | /** A row of emoji to put on a reply; on: the one already there, which takes it off. */ { react: string[]; on?: string; pick: (emoji: string) => void } | '-';
 
 type Open = { x: number; y: number; items: MenuItem[]; target: HTMLElement | null };
 export type Confirm = {
@@ -307,6 +308,14 @@ export function MenuHost() {
                 <span key={i} className="ctx-sep" role="separator" />
               ) : 'head' in it ? (
                 <span key={i} className="ctx-head">{it.head}</span>
+              ) : 'react' in it ? (
+                <span key={i} className="ctx-react" role="group" aria-label="React">
+                  {it.react.map((e) => (
+                    <button key={e} type="button" role="menuitemradio" aria-checked={e === it.on} aria-label={e === it.on ? `Take ${e} off` : `React with ${e}`} onClick={() => (closeMenu(), it.pick(e === it.on ? '' : e))}>
+                      <Emoji e={e} />
+                    </button>
+                  ))}
+                </span>
               ) : (
                 <button
                   key={i}

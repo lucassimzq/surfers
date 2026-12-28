@@ -27,6 +27,8 @@ struct ChatLook: Equatable, Sendable {
     var heads: Set<String> = []
     /// Rows that offer Reply in thread or Move to a thread (BotThreads.threadable). Only in a bot's own chat.
     var threadable: Set<String> = []
+    /// The emoji on your messages, by message id (Reactions).
+    var shows: [String: [Reactions.Shown]] = [:]
     /// Of the stored messages, for the screen around the list: the last one is a live run showing what it does.
     var runAtEnd = false
     /// Where a task's Next card goes (NextCard.place).
@@ -43,7 +45,7 @@ struct ChatLook: Equatable, Sendable {
     static func == (a: ChatLook, b: ChatLook) -> Bool {
         a.lastId == b.lastId && a.live == b.live && a.latest == b.latest && a.openCard == b.openCard && a.lastReply == b.lastReply
             && a.underReply == b.underReply && a.runAtEnd == b.runAtEnd && a.next == b.next && a.replied == b.replied
-            && a.crew == b.crew && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.notes == b.notes && a.jobs == b.jobs
+            && a.crew == b.crew && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.shows == b.shows && a.notes == b.notes && a.jobs == b.jobs
     }
 
     /// What the screen around the list reads (ChatEnds). Changes far less often than the rows.
@@ -106,6 +108,7 @@ struct ChatLook: Equatable, Sendable {
         look.next = NextCard.place(raw)
         look.replied = raw.contains { $0.role == "assistant" }
         look.lastId = raw.last?.id
+        look.shows = Reactions.shown(raw)
         return look
     }
 
@@ -176,6 +179,8 @@ struct ChatLook: Equatable, Sendable {
         if !stamped { look.stamps.remove(first.id) }
         look.heads.formUnion(end.heads)
         look.threadable.formUnion(end.threadable)
+        // An emoji can sit on a message from before the change, so these are read from the whole chat.
+        look.shows = Reactions.shown(raw)
         look.live = end.live
         look.latest = end.latest
         look.openCard = end.openCard

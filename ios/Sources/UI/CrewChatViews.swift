@@ -489,7 +489,7 @@ struct PlainSaid: View {
         let task = message.fromTask.flatMap { store.task($0.id) }
         let steps = latest && onNext != nil && task?.takesSteps == true && !store.tapWaits(TapKey.idea(message.id, "")) ? CrewChat.plainSteps(task?.nextSteps) : []
         VStack(alignment: .leading, spacing: 6) {
-            ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
+            ReplyText(text: message.text, at: message.at, message: message, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
             if !steps.isEmpty, let onNext {
                 FlowRow(spacing: 8) {
                     ForEach(steps, id: \.label) { s in

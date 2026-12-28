@@ -1696,6 +1696,20 @@ final class AppStore {
         return ok
     }
 
+    /// Emoji you have just tapped, by message id ("" takes one off), until the Mac's own word is in.
+    private(set) var reacting: [String: String] = [:]
+
+    /// Puts your emoji on an agent's reply, or takes it off (""). The agent hears of it with your next message.
+    func react(to id: String, with emoji: String) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        reacting[id] = emoji
+        Task {
+            await run { let _: Message = try await $0.call("POST", "/api/messages/\(id)/react", body: ["emoji": emoji]) }
+            await load()
+            if reacting[id] == emoji { reacting[id] = nil }
+        }
+    }
+
     /// Reply in thread / Move to a thread in a bot's chat: the task working on that message of yours, new or already
     /// there. Returns its id, to open it.
     func threadFrom(messageId: String) async -> String? {

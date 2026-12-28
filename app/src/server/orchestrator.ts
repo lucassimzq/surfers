@@ -42,6 +42,9 @@ import { cloneKeptInstall, cloneMatchingDirs, cloneNodeModules, copyInto, guessS
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
+import { maybeReaction, oneEmoji } from '../shared/reactions.js';
+import { REACT_NEWS, REACT_RULE } from './react-words.js';
+import { Reactions, TurnReaction, type ReactChat } from './reactions.js';
 import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { membersOf, threadTitle } from '../shared/groups.js';
@@ -216,6 +219,8 @@ export class Orchestrator {
   private lookBefore = new Map<string, string>();
   /** Crews whose last turn ended without a word and was sent back once (silent-turn.ts). */
   private silentOnce = new Set<string>();
+  /** Tasks that waited on your pick or answer when you wrote: an emoji alone won't do there. */
+  private waitedOnYou = new Set<string>();
   /** Tasks or leads you stopped, deleted, or interjected mid-turn, so their turn ends cleanly. */
   private halted = new Map<string, 'stopped' | 'deleted' | 'interjected'>();
   /** Per project, the lead turn running now for a request a task passed on, and what the lead did about it so far. */
@@ -561,6 +566,8 @@ export class Orchestrator {
       // A permission card has nobody waiting for its answer any more: the turn that asked is gone.
       const lostAsk = t.question?.kind === 'permission';
       if (t.status !== 'working' && !lostAsk) continue;
+      // Nothing ran: it only waits to answer you (a pull request's checks, a scheduled prompt), and that goes on.
+      if (!lostAsk && !cut.tasks.includes(t.id) && this.reactions.waitsIn(t.id) && this.reactions.waitsIn(t.id)!.what !== 'job') continue;
       // Its background jobs ended with the app, whatever they were doing: their results are gone.
       const lost = (this.store.lostJobs || []).filter((j) => j.taskId === t.id);
       for (const j of lost) (t.notices ||= []).push(`The app was closed while "${j.label}" (\`${j.command.slice(0, 300)}\`) ran, so it was cut off with no result. Run it again if you still need it.`);
@@ -618,6 +625,16 @@ export class Orchestrator {
   readonly jobs = new BackgroundJobs();
   /** What you write to agents while they work (live-chats.ts). */
   private midTurn: LiveChats = new LiveChats(() => this.store.changed());
+  /** Emoji instead of a reply, and the replies promised with one (reactions.ts). */
+  readonly reactions = new Reactions({
+    data: () => this.data,
+    changed: () => this.store.changed(),
+    addMessage: (m) => this.addMessage(m),
+    readMidTurn: (key) => this.midTurn.owed(key).map((o) => o.msg).filter((m) => m.midTurn === 'read' && m.role === 'user'),
+    answered: (key) => this.midTurn.answered(key),
+    busy: (c) => this.reactBusy(c),
+    wake: (c, prompt) => this.reactWake(c, prompt),
+  });
   /** The code each running job of a task started on, per copy. */
   private jobCode = new Map<string, { path: string; code: Promise<CodeState> }[]>();
   /** When a task's agent last did something that can change files. */
@@ -650,6 +667,7 @@ export class Orchestrator {
         this.checkScheduled();
         this.resolveQuiet();
         this.checkIdle();
+        this.reactions.check();
         this.checkJobs();
       }, 5_000);
       this.scheduleTimer.unref?.();
@@ -1369,7 +1387,7 @@ export class Orchestrator {
     p.leadStep = '';
     this.store.changed();
     const updates = p.pending.splice(0);
-    const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
+    const base = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
     const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
@@ -1379,6 +1397,9 @@ export class Orchestrator {
     // turn's reply can land in the same millisecond as this one starts, and would be taken for part of it.
     const before = this.turnBaseline(p);
     const run = this.startRun({ projectId: p.id });
+    const mineNow = delivered.filter((m) => m.role === 'user').at(-1);
+    const react = new TurnReaction(this.reactions, { projectId: p.id }, mineNow, this.lastAsked(p, mineNow), text, !!handoff, this.stampOf(p.agent || 'claude', p.model, p.effort));
+    const heard = mineNow ? this.reactions.yours({ projectId: p.id }) : '';
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
@@ -1413,14 +1434,14 @@ export class Orchestrator {
       ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: switched ? this.recap(p.id, undefined, agent) + prompt : prompt,
+      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heard + base,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
       cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects) + REACT_RULE,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
@@ -1439,10 +1460,13 @@ export class Orchestrator {
             },
           }
         : {}),
-      onText: (t) => {
+      onText: (said) => {
+        const t = react.text(said);
+        if (!t) return;
         this.midTurn.answered('lead:' + p.id);
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
+        react.said(answer);
         notes.text(answer);
         // The sidebar line waits for the answer: until a step or the turn's end, this may still be a progress note.
         if (canBeNote(t)) p.lastActivity = Date.now();
@@ -1477,6 +1501,8 @@ export class Orchestrator {
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
+    const emoji = react.end(!halted && !res.error);
+    if (emoji.reacted) this.hushRun(run, before.messages);
     this.aborts.delete('lead:' + p.id);
     if (halted || res.error) this.owedLater('lead:' + p.id, p.pending);
     else {
@@ -1486,6 +1512,7 @@ export class Orchestrator {
     if (res.sessionId) {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
+      p.reactSession = res.sessionId;
     }
     this.halted.delete('lead:' + p.id);
     // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
@@ -1533,6 +1560,10 @@ export class Orchestrator {
       } else {
         this.addMessage({ projectId: p.id, role: 'system', text: res.error });
       }
+    } else if (emoji.bounce) {
+      // An emoji where words were needed: sent back once, and your message is answered by that turn.
+      this.queueLead(p, () => this.leadTurn(p, emoji.bounce!, [], undefined, delivered));
+      this.drainLeadQueue(p);
     } else if (!halted && !handoff && !this.saidSince(p, before)) {
       // Turn ended without a word to you (an AI that stops after its tools were turned away, say). Never left
       // hanging: it is sent back once with what was refused; if it is silent again, the chat says so and offers Continue.
@@ -1555,6 +1586,76 @@ export class Orchestrator {
     p.leadBusy = this.leadTurnQueued(p);
     p.leadStep = '';
     this.store.changed();
+  }
+
+  // ---------- reactions (reactions.ts) ----------
+
+  /** Your message a task's turn answers. In a group it is the one in the thread, unless another crew member asks. */
+  private reactTarget(t: Task, prompt: string, delivered: Message[]): Message | undefined {
+    const mine = delivered.filter((m) => m.role === 'user').at(-1);
+    if (!t.threadId) return mine;
+    const first = !t.sessionId && !/^\n?.+ asks you: /m.test(prompt);
+    return mine || first ? this.data.messages.filter((m) => m.threadId === t.threadId && m.role === 'user').at(-1) : undefined;
+  }
+
+  /** Whether the crew's last words before yours were options to pick from. */
+  private lastAsked(p: Project, mine?: Message): boolean {
+    const all = this.data.messages;
+    for (let i = mine ? all.indexOf(mine) - 1 : -1; i >= 0; i--) {
+      const m = all[i];
+      if (m.projectId === p.id && !m.taskId && m.role === 'assistant' && !m.progress && !m.react) return chooseQuestion(m.text) !== null;
+    }
+    return false;
+  }
+
+  /** A turn that only reacted leaves no "Worked for …" row, unless it really did some work. */
+  private hushRun(run: RunTracker, before: Set<string>) {
+    if (run.run.phases.reduce((n, p) => n + p.steps.length, 0) > 3) return;
+    for (const m of this.data.messages) if (m.run === run.run && !before.has(m.id)) m.quiet = true;
+  }
+
+  private reactBusy(c: ReactChat): boolean {
+    const waiting = (this.data.queued || []).some((q) => q.kind === 'next' && !q.paused && q.projectId === c.projectId && (q.taskId || '') === (c.taskId || ''));
+    if (c.taskId) return waiting || this.running(this.store.task(c.taskId)) || this.turnsLeft.has(c.taskId) || this.reporting.has(c.taskId);
+    return waiting || this.leadRunning(this.store.project(c.projectId));
+  }
+
+  /** Has an agent write the reply it promised. */
+  private reactWake(c: ReactChat, prompt: string): boolean {
+    if (this.isDraining?.()) return false;
+    const p = this.store.project(c.projectId);
+    if (!c.taskId) {
+      if (this.usage?.limited(p.agent || 'claude')) return false;
+      this.queueLead(p, () => this.leadTurn(p, prompt));
+      return true;
+    }
+    const t = this.store.task(c.taskId);
+    if (this.usage?.limited(t.agent || 'claude')) return false;
+    // It waits on your answer to something else: the reply comes after that. A card that only says it was cut off goes.
+    if (t.question && (t.question.kind !== 'error' || t.question.signIn)) return false;
+    if (t.status === 'ready') this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, ...(t.settled ? { settled: t.settled, reopenedAt: t.reopenedAt } : {}) });
+    t.question = undefined;
+    if (t.status !== 'needs') t.status = 'working';
+    // Merged or finished: its copy comes back for the reply and goes again after, as when you ask it something.
+    const settled = !!t.settled;
+    delete t.settled;
+    this.store.changed();
+    this.queueTurn(t, async () => this.taskTurn(t, (settled ? await this.reopen(t, true) : '') + prompt));
+    return true;
+  }
+
+  /** You put an emoji on an agent's message, or took it off (''). It hears of it with your next message; no turn starts. */
+  reactToMessage(id: string, emoji: string): Message {
+    const m = this.data.messages.find((x) => x.id === id);
+    if (!m || m.role !== 'assistant' || m.react) throw new HttpError(404, 'No such reply');
+    const e = emoji ? oneEmoji(emoji) : '';
+    if (e === undefined) throw new HttpError(400, 'Pick one emoji');
+    if ((m.yours || '') === e) return m;
+    delete m.yoursTold;
+    if (e) m.yours = e;
+    else delete m.yours;
+    this.store.changed();
+    return m;
   }
 
   /** Whether a lead turn left anything for you since `before`: words, a page, a form, a picture, a question or new work. */
@@ -2257,7 +2358,12 @@ export class Orchestrator {
     // Ego mode, every turn: some AIs only read the rules when their session starts, and Space names are how the owner
     // tells crew apart in Ego Lite.
     if (computer?.egoTools) prompt = `[Ego Lite] Start the name of every new Task Space you open with "${spacePrefix(p.name)}", like "${spacePrefix(p.name)}Apply to Xero".\n\n` + prompt;
+    const chat: ReactChat = { projectId: t.projectId, taskId: t.id, ...(t.threadId ? { threadId: t.threadId } : {}) };
+    const react = new TurnReaction(this.reactions, chat, this.reactTarget(t, prompt, delivered), this.waitedOnYou.delete(t.id), prompt, false, this.stampOf(t.agent || 'claude', t.model, t.effort));
+    if (delivered.some((m) => m.role === 'user')) prompt = this.reactions.yours(chat) + prompt;
+    if (t.sessionId && t.reactSession !== t.sessionId) prompt = REACT_NEWS + prompt;
     const notes = new TurnNotes();
+    const before = new Set(this.data.messages.filter((m) => m.taskId === t.id).map((m) => m.id));
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     // The job reports this turn is about show in its activity row.
     for (const m of delivered) if (m.app?.job) m.app.job.runId = this.runMessages.get(run);
@@ -2280,7 +2386,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + REACT_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -2322,9 +2428,12 @@ export class Orchestrator {
         return aside ? { decision: 'deny', message: aside } : this.taskRule(t, name, input);
       },
       ...this.liveHooks('task:' + t.id, { projectId: t.projectId, taskId: t.id }, t.dir),
-      onText: (s) => {
+      onText: (said) => {
+        const s = react.text(said);
+        if (!s) return;
         this.midTurn.answered('task:' + t.id);
         last = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'assistant', text: s, by });
+        react.said(last);
         notes.text(last);
         if (chooseQuestion(s) !== null) {
           card = last;
@@ -2380,6 +2489,7 @@ export class Orchestrator {
     if (res.sessionId) {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
+      t.reactSession = res.sessionId;
       // The handover went; the old AI's context size says nothing about the new session.
       if (switched) {
         delete t.handover;
@@ -2397,6 +2507,9 @@ export class Orchestrator {
       const owed = this.midTurn.end('task:' + t.id);
       if (owed.length) this.queueTurn(t, () => this.taskTurn(t, owedPrompt(owed.map((o) => o.text)), owed.flatMap((o) => o.files), owed.map((o) => o.msg)));
     }
+    const emoji = react.end(!halted && !res.error);
+    if (emoji.reacted) this.hushRun(run, before);
+    if (emoji.bounce) this.queueTurn(t, () => this.taskTurn(t, emoji.bounce!, [], delivered));
     if (!t.notices?.length) delete t.notices;
     // Drain any non-paused 'next' queued follow-ups before deciding whether the task is idle or ready.
     const drained = !halted && !res.error ? this.drainTaskQueue(t) : false;
@@ -2427,7 +2540,12 @@ export class Orchestrator {
     // In a thread, the reply goes up first, before the task's status settles (Ready, Done) and before that sends a
     // notification: the owner sees the reply, then the bot stop, then the ping. Settling can take seconds (git looks).
     // A reply the app sends back for its options stays out of the thread; the one with the options goes there.
-    if (t.threadId && !halted) this.threadReply(t, res.error || (lost && nothing) ? undefined : last);
+    if (t.threadId && !halted) {
+      const shown = this.data.messages.length;
+      this.threadReply(t, res.error || (lost && nothing) ? undefined : last);
+      const copy = this.data.messages[shown];
+      if (last && copy?.threadId === t.threadId) this.reactions.shownAs(last.id, copy.id);
+    }
     // A plain crew chat has no task to open: what the turn ended on goes in the chat in full, the same way.
     else if (!t.threadId) this.plainReply(t, halted || res.error ? undefined : last, !!halted || (lost && nothing));
     if (halted === 'stopped') {
@@ -2479,6 +2597,10 @@ export class Orchestrator {
         checking = true;
         const labels = this.checkIns.labels(t.id);
         t.line = `Checking back on ${labels.length === 1 ? labels[0] : 'its background work'} in 5 minutes…`;
+        t.updatedAt = Date.now();
+      } else if (this.reactions.waitsIn(t.id) && !this.lookBefore.has(t.id)) {
+        // It promised you a reply (reactions.ts): calmly Working until what it waits for is over.
+        t.line = this.reactions.waitsIn(t.id)!.line + '.';
         t.updatedAt = Date.now();
       } else {
         const summary = plainSummary(last?.text || '');
@@ -3932,6 +4054,7 @@ export class Orchestrator {
       });
       return;
     }
+    if (!by.app && (t.status === 'needs' || t.question?.kind === 'form')) this.waitedOnYou.add(t.id);
     // An error, or a question nobody waits for any more (the app was closed after it was asked), is over once you write.
     if (t.question?.kind === 'error' || (t.question && t.question.kind !== 'form' && !w)) t.question = undefined;
     if (t.status === 'ready') this.askedAfterReady.set(t.id, { status: 'ready', line: t.line });
@@ -4741,7 +4864,7 @@ export class Orchestrator {
   checkIdle(now = Date.now()) {
     for (const t of this.data.tasks) {
       const idle =
-        t.status === 'working' && !t.question && !t.appStep && !t.waitingFor && !this.starting.has(t.id) && !(t.setup || []).some((s) => s.running) && !this.running(t) && !this.turnsLeft.has(t.id) && !this.jobs.runningFor(t.id).length && !this.checkIns.active(t.id);
+        t.status === 'working' && !t.question && !t.appStep && !t.waitingFor && !this.starting.has(t.id) && !(t.setup || []).some((s) => s.running) && !this.running(t) && !this.turnsLeft.has(t.id) && !this.jobs.runningFor(t.id).length && !this.checkIns.active(t.id) && !this.reactions.waitsIn(t.id);
       if (!idle) {
         this.idleSince.delete(t.id);
         continue;
@@ -6222,19 +6345,29 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         // member answering another (ask_crew) has no key, so its private words never show in a chat.
         const liveKey = this.liveKeyOf.get(cur.signal);
         const live = liveKey ? this.live.turn(liveKey) : NO_LIVE;
+        // Words that may turn out to be only an emoji (a reaction) wait, so it never flashes as a reply.
+        let start: string | undefined = '';
         try {
           res = await this.runRecorded(where, {
             ...cur,
             onTextDelta: (chunk) => {
               toolOpen = false;
               beat();
-              live.delta(chunk);
+              if (start === undefined) live.delta(chunk);
+              else {
+                start += chunk;
+                if (!maybeReaction(start)) {
+                  live.delta(start);
+                  start = undefined;
+                }
+              }
               cur.onTextDelta?.(chunk);
             },
             onText: (s) => {
               toolOpen = false;
               beat();
               const n = this.data.messages.length;
+              start = '';
               cur.onText(s);
               const m = this.data.messages[this.data.messages.length - 1];
               if (this.data.messages.length > n && m?.role === 'assistant' && m.text === s) live.saved(m.id, s);
@@ -6243,6 +6376,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
             onStep: (s, tool) => {
               toolOpen = !!tool;
               beat();
+              start = '';
               live.clear();
               cur.onStep(s, tool);
             },

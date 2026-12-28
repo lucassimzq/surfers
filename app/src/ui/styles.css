@@ -1286,6 +1286,19 @@ input.rename { font: inherit; font-weight: 600; color: var(--ink); background: v
 .mact button[data-menu]:not(:focus-visible) { outline: 0; }
 .mact button.ok { color: var(--add); }
 @container (max-width: 731px) { .mact button.mact-wide { display: none; } }
+/* An emoji on a bubble's corner (reaction.tsx; owner's pick 2026-12-28): 22px, over the edge and clear of the words and
+   the buttons beside it. The ring is the chat's own ground, so the badge reads as cut out of the bubble. */
+.rx { position: absolute; left: -9px; top: -13px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--crew); box-shadow: 0 0 0 2px var(--bg); font-size: 13px; user-select: none; -webkit-user-select: none; }
+.reply > .ab > .rx { left: auto; right: -9px; }
+.emo { display: block; font: normal 1em/1 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; transform: translate(.2px, -.7px); }
+.rx.fresh { animation: rx-pop .35s var(--e-spring); }
+@keyframes rx-pop { from { opacity: 0; transform: scale(.5); } }
+.ctx-react { display: flex; justify-content: space-between; padding: 2px 2px 4px; }
+.ctx-menu .ctx-react button { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 18px; }
+.ctx-menu .ctx-react button[aria-checked="true"] { background: var(--hover); }
+.ctx-react .emo { transform: none; }
+.sched-go { border: 0; background: none; padding: 0 2px 0 0; font: inherit; font-size: 12px; line-height: 16px; }
+.sched-go:hover { color: var(--ink); }
 /* Mac app: the app lays the real tab over this spot. */
 
 /* sandbox computers */

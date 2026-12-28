@@ -88,7 +88,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const last = new Map<string, Message>();
   for (const m of data.messages) {
     // Progress notes and quiet replies never notify: only the answer counts as the agent's last word.
-    if (steers(m) || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
+    if (steers(m) || (m.role === 'assistant' && !m.progress && !m.quiet && !m.react)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') {
       forms.set(m.id, m);
       if (!m.taskId && m.form?.status === 'open') {
@@ -99,6 +99,8 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     }
     if (!m.taskId && m.blocked?.why === 'signin' && !leadSignIn.has(m.projectId)) leadSignIn.set(m.projectId, m);
   }
+  // Replies promised with an emoji (reactions.ts) that came: news, also in a task that was Ready all along.
+  const promised = new Set(data.messages.flatMap((m) => (m.react?.later?.came ? [m.react.later.came] : [])));
   const lateJobsByTask = new Map<string, NonNullable<Snapshot['jobs']>>();
   for (const j of data.jobs || []) {
     if (j.status === 'running' && j.lateToldAt) {
@@ -141,6 +143,10 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const shipped = t.status === 'ready' && t.settled && t.settled.kind !== 'finished' ? t.settled : undefined;
     if (shipped && (t.seenAt ?? 0) < shipped.at && !quietRoutine) out.push({ ...task, key: `merged:${t.id}:${shipped.at}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.line || 'Merged.')) });
     else if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
+    else {
+      const m = last.get('t:' + t.id);
+      if (m && promised.has(m.id) && t.status !== 'needs' && t.status !== 'done' && t.seenAt !== undefined && m.at > t.seenAt) out.push({ ...task, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: shorten(firstLine(m.text)) });
+    }
     const done = doneAt.get(t.id);
     if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine && !t.autoResolved) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
   }

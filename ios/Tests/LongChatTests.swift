@@ -38,6 +38,7 @@ final class LongChatTests: XCTestCase {
         case 7: return message("card", ["text": "Task", "cardTaskId": "t\(rng.upTo(4))"])
         case 8: return message("system", ["text": "The app was closed."])
         case 9: return message("assistant", ["text": "Pick one.\n\n> [!CHOOSE] Which?\n> - **A**: first\n> - **B**: second"])
+        case 10: return message("assistant", ["text": "👍", "react": ["to": "x\(max(1, made - 1 - rng.upTo(8)))", "later": ["what": "job", "line": "Replies when it ends"]]])
         default: return message("assistant")
         }
     }

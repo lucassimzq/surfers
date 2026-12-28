@@ -607,6 +607,13 @@ export class FakeEngine implements Engine {
     if (fakeTooOld.agents.has(agent)) return { sessionId: req.sessionId, error: 'It looks like your version of Claude Code (2.1.353) needs an update. A newer version (2.1.354 or higher) is required to continue.' };
     if (fakeSignIn.expired.has(agent)) return { sessionId: req.sessionId, error: signInLine(AGENTS[agent].label), signIn: true };
     if (/\blong check\b/i.test(req.prompt) && this.takesMidTurn()) return fakeLongCheck(req, sessionId);
+    // "just react" and "react, then reply": an emoji instead of a reply, and one that promises a reply in 3 seconds.
+    if (/\bjust react\b/i.test(req.prompt)) return req.onText('👍'), { sessionId };
+    if (/\breact, then reply\b/i.test(req.prompt)) {
+      const out = String(await tool('schedule_prompt').run({ text: 'Look at the made-up checks and say how they went.', in_minutes: 0.05 }));
+      req.onText('👀 later: ' + (out.match(/\((\w+)\)/)?.[1] || ''));
+      return { sessionId };
+    }
     // "long answer": a long Markdown reply written slowly, word by word, after a thought, for the live bubble's tests
     // (M06). Stopped partway, nothing is saved, as with Claude.
     if (/\blong answer\b/i.test(req.prompt) && !req.tools.some((t) => t.name === 'make_plan' || t.name === 'propose_memory_files')) {
