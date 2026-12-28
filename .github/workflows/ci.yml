@@ -1,7 +1,11 @@
-# Checks every pull request and every push to main. The one check to require on main is "CI ok": it passes only when
-# every job below passed or was skipped, so the jobs that only run for some folders never block a merge.
+# Checks every pull request and every push to main. The one check to require on main is "CI ok".
+# On a pull request, the tests run on Linux and Windows, split over several machines, and "What changed"
+# (scripts/ci-plan.mjs) adds the slower jobs for the changes that need them: tests on a Mac, the Mac and Windows apps, and
+# the sandbox image. On main everything runs, every time, and a release only goes out from a commit where all of it passed.
+# "CI ok" passes when every job that had to run passed; a job left out that the plan asked for is a fail.
 # The iPhone app is tested on a Mac of ours instead (`make ios-check`), and "CI ok" asks for that result when ios/ changed.
 # The other checks run on your Mac with `make check` (app and relay) and `make app`.
+# What happens after a run (a job that never got a machine, main failing) is in ci-after.yml.
 name: CI
 
 on:
@@ -21,54 +25,121 @@ concurrency:
 env:
   NODE_VERSION: '22'
 
-# Mac jobs run on GitHub's Intel Macs: its Apple-chip Macs often had no free machine (jobs dropped after 15 minutes
-# with "capacity constraints"). The repository variable MAC_RUNNER (like macos-latest) switches them back.
-
 jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    # paths-filter reads a pull request's file list through the API.
-    permissions:
-      contents: read
-      pull-requests: read
+    timeout-minutes: 5
     outputs:
-      shell: ${{ steps.f.outputs.shell }}
-      words: ${{ steps.f.outputs.words }}
-      ios: ${{ steps.f.outputs.ios }}
-      image: ${{ steps.f.outputs.image }}
+      ios: ${{ steps.plan.outputs.ios }}
+      shells: ${{ steps.plan.outputs.shells }}
+      image: ${{ steps.plan.outputs.image }}
+      mac: ${{ steps.plan.outputs.mac }}
+      mac_tests: ${{ steps.plan.outputs.mac_tests }}
+    steps:
+      # Two commits: a pull request is checked out merged into main, and the plan compares that with main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      - id: plan
+        run: node scripts/ci-plan.mjs plan
+
+  # Every unit test, on Linux: GitHub has machines for it at once, where a Mac can take 5 to 15 minutes to come. The few
+  # that need a Mac skip here and run in app-mac.
+  app:
+    name: App tests (${{ matrix.part }} of 2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
-        id: f
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          filters: |
-            shell:
-              - 'app/src-tauri/**'
-              - 'scripts/fetch-node.sh'
-              - 'scripts/windows-smoke.mjs'
-              - 'Makefile'
-              - '.github/workflows/ci.yml'
-            # What the window says: the Windows job walks the installed app and fails on Mac-only words
-            # (scripts/windows-smoke.mjs), so it also runs when the app's own text can have changed.
-            words:
-              - 'app/src/ui/**'
-              - 'app/src/shared/**'
-              - 'app/src/server/**'
-            ios:
-              - 'ios/**'
-            image:
-              - 'scripts/Dockerfile.node'
-              - 'scripts/install-node.sh'
-              - 'app/src/node/**'
-              - 'app/src/server/**'
-              - 'app/src/shared/**'
-              - 'app/package-lock.json'
-              - '.github/workflows/ci.yml'
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # Tests make throwaway repos and commits.
+      - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
+      - id: tests
+        run: npx vitest run --shard="$PART/2" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tests.json"
+        working-directory: app
+        env:
+          PART: ${{ matrix.part }}
+      # Which files failed and how many tests in each, on the run's summary page.
+      - name: Failed tests
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: app
 
-  # macOS, because some tests use the Keychain, Mac privacy rules and notifications.
-  app:
-    name: App (typecheck, tests, build)
+  app-build:
+    name: App (typecheck, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+
+  # The same tests on Windows. Tests that only make sense on a Mac (shell scripts standing in for programs, Mac paths)
+  # skip there, each with its reason at the top of its file. The first part also builds the app.
+  app-windows:
+    name: App on Windows (${{ matrix.part }} of 3)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # Tests make throwaway repos and commits.
+      - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.part == 1
+        run: npm run build
+      - id: tests
+        run: npx vitest run --shard="$PART/3" --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tests.json"
+        env:
+          PART: ${{ matrix.part }}
+      # Which files failed and how many tests in each, on the run's summary page.
+      - name: Failed tests
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: app
+
+  # On a Mac: every test on main; on a pull request only the files with something a Mac has to check (MAC_TESTS in
+  # scripts/ci-plan.mjs), when it changes the code they are about.
+  # GitHub's Intel Macs: its Apple-chip Macs often had no free machine (jobs dropped after 15 minutes with "capacity
+  # constraints"). The repository variable MAC_RUNNER (like macos-latest) switches them back.
+  app-mac:
+    name: App tests on a Mac
+    needs: changes
+    if: needs.changes.outputs.mac != 'none'
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
@@ -82,40 +153,18 @@ jobs:
       - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
       - run: npm ci --no-audit --no-fund
         working-directory: app
-      - run: npm run typecheck
-        working-directory: app
-      - run: npm test
-        working-directory: app
-      - run: npm run build
-        working-directory: app
-
-  # The same app on Windows: typecheck, build and the tests. Tests that only make sense on a Mac (the Keychain, shell
-  # scripts standing in for programs, Mac paths) skip there, each with its reason at the top of its file.
-  app-windows:
-    name: App on Windows (typecheck, tests, build)
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-        working-directory: app
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
-      - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm run build
+      # No list means every test.
       - id: tests
-        run: npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/win-tests.json"
+        run: npx vitest run $TESTS --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/tests.json"
+        working-directory: app
+        env:
+          TESTS: ${{ needs.changes.outputs.mac_tests }}
       # Which files failed and how many tests in each, on the run's summary page.
       - name: Failed tests
         if: failure() && steps.tests.outcome == 'failure'
-        run: node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/win-tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        run: node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: app
 
   relay:
     name: Relay (typecheck, tests, bundle)
@@ -140,7 +189,7 @@ jobs:
   shell:
     name: Mac shell (clippy, app bundle)
     needs: changes
-    if: needs.changes.outputs.shell == 'true'
+    if: needs.changes.outputs.shells == 'true'
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 40
     steps:
@@ -156,6 +205,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Only main saves: a copy for every pull request pushed the useful ones out of GitHub's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --release --locked
         working-directory: app/src-tauri
       # The everyday ad-hoc signed build, with make's own checks (Node in the helper app, Claude Code left out).
@@ -167,7 +218,7 @@ jobs:
   shell-windows:
     name: Windows shell (clippy, installer)
     needs: changes
-    if: needs.changes.outputs.shell == 'true' || needs.changes.outputs.words == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.shells == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -183,6 +234,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Only main saves: a copy for every pull request pushed the useful ones out of GitHub's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # cargo needs the files the app ships with (the server and Node) in place before it compiles.
       - run: node app/src-tauri/scripts/build-windows.mjs stage
       - run: cargo clippy --release --locked
@@ -222,13 +275,13 @@ jobs:
           file: scripts/Dockerfile.node
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
 
   # Pull requests that change ios/ also need a pass from `make ios-check` on their newest commit (scripts/ios-gate.mjs).
   # A result that comes in after this job ended makes it run again (ios-result.yml).
   ok:
     name: CI ok
-    needs: [changes, app, app-windows, relay, shell, shell-windows, image]
+    needs: [changes, app, app-build, app-windows, app-mac, relay, shell, shell-windows, image]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -236,13 +289,11 @@ jobs:
       contents: read
       statuses: read
     steps:
-      - name: Every job passed or was skipped
-        run: |
-          echo '${{ toJSON(needs) }}' | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          # What may pass is listed, not what may not: a job that never got a machine is "abandoned", for one.
-          echo '${{ toJSON(needs) }}' | jq -e 'map(.result) | all(. == "success" or . == "skipped")' >/dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'
+      - name: Every job that had to run passed
+        run: node scripts/ci-plan.mjs ok
+        env:
+          NEEDS: ${{ toJSON(needs) }}
       - name: The iPhone tests passed on a Mac
         if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'
         run: node scripts/ios-gate.mjs wait "$SHA"

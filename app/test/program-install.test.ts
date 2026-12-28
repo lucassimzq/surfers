@@ -107,7 +107,7 @@ describe('Antigravity CLI, downloaded by the app', () => {
   it.skipIf(WIN)('reads Google’s manifest for this chip, checks the sha512 and keeps the binary as agy', async () => {
     const data = path.join(tmp, 'agy-ok');
     const seen: string[] = [];
-    const ins = new ProgramInstalls(data, { fx: agyServer(agyTarball(), { seen }), arch: 'arm64' });
+    const ins = new ProgramInstalls(data, { fx: agyServer(agyTarball(), { seen }), arch: 'arm64', os: 'darwin' });
     expect(ins.ownAgy()).toBeUndefined();
     expect(await done(ins, 'antigravity')).toBeUndefined();
     expect(seen[0]).toBe(AGY_MANIFEST + 'darwin_arm64.json');
@@ -116,7 +116,7 @@ describe('Antigravity CLI, downloaded by the app', () => {
     expect(execFileSync(bin, ['acp']).toString().trim()).toBe('agy acp');
     expect(fs.readdirSync(path.join(data, 'antigravity-cli')).sort()).toEqual(['agy', 'version']);
     const intel: string[] = [];
-    await new ProgramInstalls(path.join(tmp, 'agy-x64'), { fx: agyServer(agyTarball(), { seen: intel }), arch: 'x64' }).install('antigravity');
+    await new ProgramInstalls(path.join(tmp, 'agy-x64'), { fx: agyServer(agyTarball(), { seen: intel }), arch: 'x64', os: 'darwin' }).install('antigravity');
     expect(intel[0]).toBe(AGY_MANIFEST + 'darwin_amd64.json');
   });
 
@@ -147,10 +147,10 @@ describe('Antigravity CLI, downloaded by the app', () => {
 
   it('throws away a download that doesn’t match, and won’t download from anywhere but Google’s storage', async () => {
     const data = path.join(tmp, 'agy-bad');
-    expect(await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { badSum: true }), arch: 'arm64' }), 'antigravity')).toEqual({ state: 'failed', error: 'The download didn’t match Google’s checksum, so it was thrown away.' });
-    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { url: 'https://evil.example/agy.tgz' }), arch: 'arm64' }), 'antigravity'))?.error).toMatch(/pointed somewhere unexpected/);
-    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(false)), arch: 'arm64' }), 'antigravity'))?.error).toMatch(/^Antigravity CLI wasn’t in the download/);
-    expect((await done(new ProgramInstalls(data, { fx: (async () => Promise.reject(new TypeError('fetch failed'))) as any, arch: 'arm64' }), 'antigravity'))?.error).toBe('Couldn’t reach Google. Check your internet connection.');
+    expect(await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { badSum: true }), arch: 'arm64', os: 'darwin' }), 'antigravity')).toEqual({ state: 'failed', error: 'The download didn’t match Google’s checksum, so it was thrown away.' });
+    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { url: 'https://evil.example/agy.tgz' }), arch: 'arm64', os: 'darwin' }), 'antigravity'))?.error).toMatch(/pointed somewhere unexpected/);
+    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(false)), arch: 'arm64', os: 'darwin' }), 'antigravity'))?.error).toMatch(/^Antigravity CLI wasn’t in the download/);
+    expect((await done(new ProgramInstalls(data, { fx: (async () => Promise.reject(new TypeError('fetch failed'))) as any, arch: 'arm64', os: 'darwin' }), 'antigravity'))?.error).toBe('Couldn’t reach Google. Check your internet connection.');
     expect(new ProgramInstalls(data).ownAgy()).toBeUndefined();
   });
 });

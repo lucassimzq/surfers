@@ -158,7 +158,8 @@ describe('Claude Code’s own sign-out', () => {
 
 describe('over the API', { timeout: 20_000 }, () => {
   it('shows the account, changes organization, cancels without signing out, and signs out', async () => {
-    process.env.SURFERS_FAKE_SIGNIN_MS = '150';
+    // The browser takes its time while the test cancels, however slow the machine is, and is quick once it should finish.
+    process.env.SURFERS_FAKE_SIGNIN_MS = '60000';
     const data = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-account-api-'));
     const app = await startApp({ dataDir: data, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(data), token: 'tok', noMcpCheck: true });
     const api = async (method: string, p: string, body?: unknown): Promise<any> => {
@@ -182,7 +183,7 @@ describe('over the API', { timeout: 20_000 }, () => {
       expect(of(await api('POST', '/api/agents/claude/sign-in-again'))).toMatchObject({ waiting: 'sign-in', ready: true });
       expect(of(await api('DELETE', '/api/agents/claude/sign-in'))).toMatchObject({ ready: true, account: first.account });
       expect(of(await api('DELETE', '/api/agents/claude/sign-in'))).toMatchObject({ ready: true, account: first.account });
-      await new Promise((r) => setTimeout(r, 250));
+      process.env.SURFERS_FAKE_SIGNIN_MS = '150';
       await api('POST', '/api/agents/claude/sign-in-again');
       expect((await settled()).account.org).toBe('Northwind');
       expect(of(await api('POST', '/api/agents/claude/sign-out'))).toMatchObject({ ready: false, plan: false, line: 'Not connected · sign in to Claude Code' });

@@ -2,19 +2,36 @@
 
 ## On every pull request
 
-`.github/workflows/ci.yml` runs on every pull request and every push to main:
+`.github/workflows/ci.yml` runs on every pull request and every push to main. On a pull request it runs what the change can
+affect; on main it runs everything, every time. Which is which is decided by `scripts/ci-plan.mjs` from the changed files:
 
-| Job | Runs on | When | What |
+| Job | Runs on | On a pull request | What |
 | --- | --- | --- | --- |
-| App | macOS | always | `npm ci`, typecheck, tests, build in `app/` |
-| App on Windows | Windows | always | `npm ci`, typecheck, build and tests in `app/`. Tests that only make sense on a Mac skip there |
+| App tests (2 parts) | Linux | always | every unit test in `app/` that doesn't need a Mac |
+| App | Linux | always | typecheck and build of `app/` |
+| App on Windows (3 parts) | Windows | always | the build, and every unit test. Tests that only make sense on a Mac skip there |
 | Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
-| Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
-| Windows shell | Windows | `app/src-tauri/**`, `Makefile`, `app/src/ui/**`, `app/src/shared/**`, `app/src/server/**` (the app's own text can have changed), or a manual run (`gh workflow run ci.yml --ref <branch>`) | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`), then installs and starts it and fails on Mac-only words in the window (`scripts/windows-smoke.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
-| Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
-| **CI ok** | Linux | always | passes when every job above passed or was skipped and, when `ios/**` changed, the newest commit has a pass from `make ios-check` (below) |
+| App tests on a Mac | macOS | code only a Mac can check: the Keychain, Codex's sandbox, the privacy rules, Mac programs, the shell's scripts, and any server line that names the Mac | the test files in `MAC_TESTS`. On main, every test |
+| Mac shell | macOS | `app/src-tauri/**`, and the `Makefile` unless only browser tests changed in it | `cargo clippy`, then `make app` with its bundle checks |
+| Windows shell | Windows | the same, or a manual run (`gh workflow run ci.yml --ref <branch>`) | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`), then installs and starts it and fails on Mac-only words in the window (`scripts/windows-smoke.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
+| Sandbox image | Linux | Dockerfile, server and shared code | `docker build` of `scripts/Dockerfile.node`, no push |
+| **CI ok** | Linux | always | passes when every job the plan asked for passed and, when `ios/**` changed, the newest commit has a pass from `make ios-check` (below) |
 
-Require only **CI ok** on main (see setup below), so the folder-only jobs never block a merge when they're skipped.
+Changed packages, test settings, `ci.yml`, the plan itself, or a file the plan has no rule for run everything. The run's
+page says why each extra job ran. A test that only runs on a Mac goes in `MAC_TESTS`; a unit test fails if it isn't there.
+
+Require only **CI ok** on main (see setup below). A job that was skipped passes only when the plan left it out, so a
+mistake in a condition turns it red instead of green. On main nothing may be skipped, and a release needs that to pass.
+
+What a pull request can miss until it is on main: a break only a Mac shows in code the plan doesn't count as Mac code, and
+a problem in the packed Windows app (its installer, or Mac-only words in its window) from a change outside `app/src-tauri/`.
+
+**After CI** (`ci-after.yml`, `scripts/ci-after.mjs`) looks at each run that ended:
+
+- A job GitHub never found a machine for starts again by itself, up to four tries in all.
+- When main fails, the pull request that brought the fail in gets a comment, and one issue, **Main is failing**, opens for
+  the owner. The next merges are only blamed for something new. The issue closes by itself when main passes.
+
 On your Mac the same checks are `make check` and `make app`. `make check` also runs the browser tests for the screens you changed; every browser test runs each night on GitHub (`browser-tests.yml`), not on pull requests.
 
 ## The iPhone app is tested on a Mac of ours
@@ -48,7 +65,7 @@ nothing about the code.
 A result only counts from someone who can write to this repo, so an outside pull request can't pass itself. You run it,
 and that runs their code on your Mac with your account, so read all of it first: `ios/` (also `Makefile`,
 `project.yml` and `scripts/`, which run while building), `scripts/`, the root `Makefile`, `app/test/known-bad.mjs` and
-`.github/`. A change to `.github/workflows` or `scripts/ios-gate.mjs` can switch the gate off for that pull request, so don't
+`.github/`. A change to `.github/workflows`, `scripts/ios-gate.mjs` or `scripts/ci-plan.mjs` can switch the gate off for that pull request, so don't
 merge one you don't understand. Then:
 
 ```sh

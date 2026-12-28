@@ -359,10 +359,13 @@ describe('Claude Code updates', () => {
 });
 
 describe('ENOEXEC resilience after Claude Code update', () => {
+  // Linux runs a file the system can't start as a shell script instead of refusing it, so there is no ENOEXEC to see.
+  const refuses = it.skipIf(process.platform === 'linux');
+  const macRefuses = it.skipIf(process.platform !== 'darwin');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-enoexec-'));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it.skipIf(WIN)('does not throw on a broken/empty binary (ENOEXEC) and returns a clear broken status', async () => {
+  macRefuses('does not throw on a broken/empty binary (ENOEXEC) and returns a clear broken status', async () => {
     const broken = path.join(dir, 'claude-empty');
     fs.writeFileSync(broken, '', { mode: 0o755 });
     const st = await claudeCodeStatus(async () => broken, { retryDelayMs: 0 });
@@ -385,7 +388,7 @@ describe('ENOEXEC resilience after Claude Code update', () => {
     expect(st).toEqual({ path: shim, version: '2.9.0', signedIn: true });
   });
 
-  it('retries with a fresh path when a transient ENOEXEC happens mid-update', async () => {
+  refuses('retries with a fresh path when a transient ENOEXEC happens mid-update', async () => {
     const broken = path.join(dir, 'claude-mid-update');
     fs.writeFileSync(broken, Buffer.from([0x00, 0x01, 0x02, 0x03]), { mode: 0o755 });
     let calls = 0;
@@ -430,7 +433,7 @@ if [ "$1" = "--version" ]; then echo "2.2.0 (Claude Code)"; fi
     expect(res).toEqual({ version: '2.2.0' });
   });
 
-  it.skipIf(WIN)('returns a clear error instead of raw ENOEXEC from CliEngine and claudeControl without leaking turn tools', async () => {
+  macRefuses('returns a clear error instead of raw ENOEXEC from CliEngine and claudeControl without leaking turn tools', async () => {
     const broken = path.join(dir, 'claude-corrupt');
     fs.writeFileSync(broken, Buffer.from([0x00, 0xde, 0xad, 0xbe, 0xef]), { mode: 0o755 });
     const tt = new TurnToolServer();
