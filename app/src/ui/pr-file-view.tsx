@@ -174,15 +174,9 @@ export function Files({ files, spot, comments, onAsk, jump, empty, hostName, onH
           <span className="prw-fdir" title={dir}>{shortDir(dir, 44)}</span>
           {files.error ? (
             <span className="prw-fsay bad">Couldn’t check for changes <button type="button" className="linkbtn" onClick={() => void files.refresh()}>Try again</button></span>
-          ) : now.old && now.lines ? (
-            <span className="prw-fsay prw-late" role="status">Updating…</span>
-          ) : file.status === 'A' ? (
-            <span className="prw-fsay">New file</span>
-          ) : file.status === 'D' ? (
-            <span className="prw-fsay">Deleted</span>
-          ) : file.from ? (
-            <span className="prw-fsay" title={file.from}>Renamed from {file.from.split('/').pop()}</span>
-          ) : null}
+          ) : (
+            <Say key={path} file={file} old={now.old && !!now.lines} />
+          )}
           <Stat added={file.added} removed={file.removed} />
         </div>
         {now.diff?.binary ? (
@@ -216,4 +210,20 @@ export function Files({ files, spot, comments, onAsk, jump, empty, hostName, onH
       </div>
     </div>
   );
+}
+
+/**
+ * What a file's heading says about it. "Updating…" takes its place only once a look for changes has taken a moment, so
+ * a quick one doesn't make the words blink.
+ */
+function Say({ file, old }: { file: ChangeFile; old: boolean }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!old) return;
+    const t = setTimeout(() => setLate(true), 250);
+    return () => (clearTimeout(t), setLate(false));
+  }, [old]);
+  if (old && late) return <span className="prw-fsay" role="status">Updating…</span>;
+  if (file.from) return <span className="prw-fsay" title={file.from}>Renamed from {file.from.split('/').pop()}</span>;
+  return file.status === 'A' || file.status === 'D' ? <span className="prw-fsay">{file.status === 'A' ? 'New file' : 'Deleted'}</span> : null;
 }

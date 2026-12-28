@@ -214,7 +214,8 @@ try {
     // A new file is plain code with an edge, no signs.
     await file('a.ts').click();
     await ws.locator('.df-code.new').waitFor();
-    assert.equal(await ws.locator('.prw-fsay').innerText(), 'New file');
+    // ("Updating…" may stand there while a busy Mac looks for changes.)
+    await ws.locator('.prw-fsay', { hasText: 'New file' }).waitFor();
     // Your place in a file is kept.
     await file('long.ts').click();
     const sc = ws.locator('[data-diff-scroll]');
@@ -235,10 +236,21 @@ try {
     assert.equal(await ws.locator('.prw-file.on').evaluate((el) => el === document.querySelector('.prw-file')), true, 'Home is the first');
     // The crew changes a file: once anything looks, its new diff is here, and the old one never passes for it.
     await file('b.ts').click();
+    // And its heading never blinks meanwhile: it says New file, or Updating… once that has taken a moment.
+    await page.evaluate(() => {
+      const w = (window.__says = { blinks: 0, on: true });
+      const look = () => {
+        const e = document.querySelector('.prw-fsay');
+        if (!e?.textContent || Number(getComputedStyle(e).opacity) < 1) w.blinks++;
+        if (w.on) requestAnimationFrame(look);
+      };
+      look();
+    });
     fs.writeFileSync(path.join(copy, 'src', 'b.ts'), `export const b = 'newer ${scheme}';\n`);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await ws.locator('.df-line.add', { hasText: 'newer ' + scheme }).waitFor();
     assert.equal(await ws.locator('.prw-diff.old').count(), 0);
+    assert.equal(await page.evaluate(() => ((window.__says.on = false), window.__says.blinks)), 0, 'the heading blinked');
     await file('diff.ts').click();
     await page.mouse.move(5, 5);
     await page.waitForTimeout(300);

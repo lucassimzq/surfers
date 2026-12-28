@@ -605,6 +605,8 @@ struct FileDiffView: View {
     @State private var top: Int?
     /// The file that is already at its place, so its first line coming back into view doesn't move you.
     @State private var placed: String?
+    /// A look for changes has taken a moment: only then "Updating…" takes the place of the heading's words.
+    @State private var late = false
 
     init(files: PRFiles, path: String, comments: [PrComment], fresh: FilesFresh? = nil, ask: ((PrComment) -> Void)? = nil) {
         self.files = files
@@ -650,6 +652,11 @@ struct FileDiffView: View {
             }
         }
         .modifier(fresh ?? FilesFresh(files: nil, taskId: "", sig: ""))
+        .task(id: old) {
+            late = false
+            guard old, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            late = true
+        }
         .onChange(of: path, initial: true) {
             files.showing = path
             files.open(path)
@@ -680,7 +687,7 @@ struct FileDiffView: View {
             Text(PRView.shortDir(f.folder)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
             if files.error != nil {
                 Button("Couldn’t check. Try again") { files.refresh() }.foregroundStyle(Theme.del).buttonStyle(.plain)
-            } else if old {
+            } else if old, late {
                 Text("Updating…")
             } else if f.status == "A" || f.status == "D" {
                 Text(f.status == "A" ? "New file" : "Deleted")
