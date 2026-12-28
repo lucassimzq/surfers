@@ -16,9 +16,8 @@ export const IDLE_AFTER_MS = 14 * 864e5;
 export type Section = 'needs' | 'ready' | 'working' | 'idle' | 'resolved';
 export const SECTIONS: Section[] = ['needs', 'ready', 'working', 'idle', 'resolved'];
 export const SECTION_LABEL: Record<Section, string> = { needs: 'Needs you', ready: 'Ready', working: 'Working', idle: 'Idle', resolved: 'Resolved' };
-/** Folded until you open them. */
-export const FOLDED_AT_FIRST: Section[] = ['idle', 'resolved'];
-/** How many rows a section shows before "Show all". What needs you is never cut. */
+/** How many rows a section shows before "Show all". What needs you is never cut. In the sidebar idle and resolved rest
+ * behind one line until you open it (task-list.tsx). */
 export const SECTION_SHOWN: Record<Section, number> = { needs: Infinity, ready: 6, working: Infinity, idle: 6, resolved: 20 };
 
 /** What counts as a task saying something to you (Task.repliedAt). */

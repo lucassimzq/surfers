@@ -142,7 +142,6 @@ try {
   const box = async (sel) => (await calm(page), page.locator(sel).first()).evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
 
   // ---- Projects: the chat, a job, its artifact, the side panel. ----
-  await page.locator('.rail-btn[data-space="projects"]').click();
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.fill('build an artifact in a task'); await msg.press('Enter');
@@ -184,7 +183,6 @@ try {
   await look('Memory');
   await page.locator('.main .task-back').click(); await wait(300);
   // ---- Crews: a chat, a group, its thread and details. ----
-  await page.locator('.rail-btn[data-space="crews"]').click();
   await page.locator('.prow', { hasText: 'Movie' }).first().click();
   await look('crew chat');
   await page.locator('[data-group="Launch"]').first().click();
@@ -203,13 +201,13 @@ try {
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
   await page.locator('.g-panel').getByRole('button', { name: 'Close thread' }).click(); await wait(300);
   // ---- Dialogs. ----
-  await page.locator('.side-bar').getByRole('button', { name: 'New', exact: true }).click(); await page.locator('.ctx-menu').waitFor();
+  await page.locator('.side-foot').getByRole('button', { name: 'New', exact: true }).click(); await page.locator('.ctx-menu').waitFor();
   await look('New menu');
   await page.getByRole('menuitem', { name: /New crew member/ }).click();
   await look('New crew member'); await esc(2);
   await page.keyboard.press('Shift+' + MOD + '+n'); await look('New group'); await esc(2);
   await page.keyboard.press(MOD + '+k'); await page.locator('.pal').waitFor(); await look('search'); await esc();
-  await page.locator('.side-gear').click(); await page.locator('.set-nav').waitFor();
+  await page.locator('.side-foot [data-open-settings]').click(); await page.locator('.set-nav').waitFor();
   const names = await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button').allInnerTexts();
   for (const n of names) {
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: n.trim(), exact: true }).click();
@@ -222,14 +220,15 @@ try {
     assert.deepEqual(wrong, [], 'every corner button is even, and nothing pressed is square');
 
     // ---- The sidebar closes completely. ----
-    await page.locator('.rail-btn[data-space="projects"]').click(); await page.mouse.move(700, 500); await wait(300);
+    await page.mouse.move(700, 500); await wait(300);
     const toggle = page.locator('.side-toggle');
-    // The top row: the traffic lights end at 80, then everything 8px apart to 8px from the edge.
-    const row = [await box('.side-toggle'), await box('.rail-tabs'), await box('.side-bar [aria-label="Search"]'), await box('.side-bar [aria-label="New"]')];
-    near(row[0].l, 88, 'the button starts 8px after the traffic lights');
-    for (const b of row) { near(b.cy, 26, 'on the top line'); near(b.h, 36, '36px tall'); }
-    for (let i = 1; i < row.length; i++) near(row[i].l - row[i - 1].r, 8, 'the top row runs in steps of 8px');
-    near((await box('.side')).r - row[3].r, 8, 'New ends 8px from the edge');
+    // The top row holds one button: the traffic lights end at 80, and it starts 8px after them. Search and New are at the foot.
+    const tb = await box('.side-toggle');
+    near(tb.l, 88, 'the button starts 8px after the traffic lights'); near(tb.cy, 26, 'on the top line'); near(tb.h, 36, '36px tall');
+    assert.equal(await page.locator('.side-bar button').count(), 0, 'and nothing else is in the row');
+    const sb = await box('.side-foot [aria-label="Search"]'), nb = await box('.side-foot [aria-label="New"]');
+    near(nb.l - sb.r, 8, 'Search and New sit 8px apart'); near((await box('.side')).r - nb.r, 8, 'New ends 8px from the edge');
+    near((await box('.app')).b - nb.b, 8, 'and 8px from the bottom');
     assert.match(await toggle.getAttribute('aria-label'), /^Close sidebar/);
     const gone = async (what) => {
       assert.equal(await page.locator('.side').evaluate((el) => getComputedStyle(el).display), 'none', `${what}: the sidebar is gone`);
@@ -275,14 +274,14 @@ try {
     await page.keyboard.press(MOD + '+\\'); await wait(300);
     near((await box('.side')).w, 302, 'open again, at its width');
     await page.mouse.move(302, 400); await page.mouse.down(); await page.mouse.move(250, 400, { steps: 4 });
-    near((await box('.side')).w, 302, 'it never gets narrower than its top row');
+    near((await box('.side')).w, 302, 'it never gets narrower than its smallest width');
     await page.mouse.move(120, 400, { steps: 6 }); await wait(100); await gone('dragged in');
     await page.mouse.move(340, 400, { steps: 6 }); await wait(100); near((await box('.side')).w, 340, 'and back out in the same drag');
     await page.mouse.move(100, 400, { steps: 6 }); await page.mouse.up(); await wait(200); await gone('let go');
     await toggle.click(); await wait(300); near((await box('.side')).w, 302, 'and the button brings it back');
     assert.deepEqual(wrong, [], 'corners with the sidebar closed');
     // With another app in front, animations stop. A job opened then still ends up in its place, not at the slide's start.
-    await page.locator('.rail-btn[data-space="projects"]').click(); await page.locator('.proj-head', { hasText: 'Surfers' }).click(); await wait(300);
+    await page.locator('.proj-head', { hasText: 'Surfers' }).click(); await wait(300);
     await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('anim-paused')), true, 'animations stop in the background');
     await page.locator('.crew-chat .wrow').first().evaluate((e) => e.click()); await page.locator('.task-panel').waitFor(); await wait(500);

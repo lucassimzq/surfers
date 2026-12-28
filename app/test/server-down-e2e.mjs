@@ -42,7 +42,7 @@ try {
   // it once first, as anyone who had used it would have.
   const settings = page.getByRole('dialog', { name: 'Settings' });
   const openUsage = async () => {
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.locator('.side-foot [data-open-settings]').click();
     await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI', exact: true }).click();
   };
   await openUsage();

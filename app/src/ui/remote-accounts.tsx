@@ -13,7 +13,7 @@ import { backdropRef } from './backdrop';
 import { useEscape } from './escape';
 import { confirmFirst, toast, toastError } from './menu';
 import { usePresence } from './motion';
-import { MAC, isMac } from './platform';
+import { MAC, isMac, keys as shortcut } from './platform';
 import { WaitSteps } from './sign-in';
 import { Icon, NeedMark, useOutside, when } from './ui';
 
@@ -113,6 +113,7 @@ export function AccountSwitcher({
   localWorking,
   onPick,
   onPickHost,
+  onSettings,
 }: {
   accounts: RemoteAccountView[];
   activeId: string | null;
@@ -123,6 +124,7 @@ export function AccountSwitcher({
   onPick: (id: string | null) => void;
   /** Another of the account's computers to run on, when it has several. */
   onPickHost: (id: string, hostId: string) => void;
+  onSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [shown, leaving] = usePresence(open);
@@ -305,14 +307,28 @@ export function AccountSwitcher({
             type="button"
             role="menuitem"
             className="ra-pop-row ra-pop-add"
+            data-open-settings
+            onClick={() => {
+              setOpen(false);
+              onSettings();
+            }}
+          >
+            <span className="ra-pop-ic"><Icon name="settings" /></span>
+            <span className="ra-pop-m">Settings</span>
+            <kbd>{shortcut('⌘,')}</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="ra-pop-row ra-pop-add"
             data-add-remote-account
             onClick={() => {
               setOpen(false);
               openAddRemoteAccount();
             }}
           >
-            <span className="ra-pop-ic"><Icon name="plus" size={15} /></span>
-            <span>Add remote account…</span>
+            <span className="ra-pop-ic"><Icon name="plus" /></span>
+            <span className="ra-pop-m">Add remote account…</span>
           </button>
         </div>
       )}

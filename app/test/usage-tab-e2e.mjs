@@ -49,7 +49,7 @@ const near = (a, b, what, tol = 0.5) => assert.ok(Math.abs(a - b) <= tol, `${wha
 /** Settings from the gear, then its Usage tab, once the plan numbers are in (the message box's ring shows them). */
 async function openUsage(page) {
   await page.locator('[data-model-usage-ring]').first().waitFor({ timeout: 30000 });
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('.side-foot [data-open-settings]').click();
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Usage' }).click();
 }
 
