@@ -8,6 +8,7 @@
 // why    what goes wrong, in one line. No links to private things: this repo is public.
 export const KNOWN_BAD = [
   { suite: 'browser', test: 'chat-send', kind: 'flaky', since: '2026-12-22', until: '2027-01-22', why: '"Send button, tall message box" says the chat moved up 16px in some runs, on main too' },
+  { suite: 'browser', test: 'box-grow', kind: 'flaky', since: '2026-12-28', until: '2027-01-25', why: 'in a group chat, one frame after deleting text shows the chat off its end by as much as the box shrank, in some runs, on main too' },
   { suite: 'iphone', test: 'ReviewFixTests.testThePagePictureWaitsForThePageToSettle', kind: 'flaky', since: '2026-12-10', until: '2027-01-22', why: 'takes the picture at "step 8" instead of "settled" when the Mac is busy' },
   { suite: 'iphone', test: 'ScreenInputTests.testPageReportsWhereTheScreenIs', kind: 'flaky', since: '2026-12-10', until: '2027-01-22', why: 'waits for a web page, which can be late when the Mac is busy' },
 ];
