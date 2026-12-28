@@ -1,4 +1,6 @@
-/* Asks the syntax worker to colour a whole file for the viewer. Never throws: on any trouble the file just shows plain. */
+import type { ParsedLine } from '../shared/pr-view';
+
+/* Asks the syntax worker to colour a file or a diff for the viewer. Never throws: on any trouble the file just shows plain. */
 
 export type Colours = (string | null)[] | null;
 
@@ -33,7 +35,14 @@ export function colourFile(path: string, text: string): Promise<Colours> {
   return ask(text ? { path, text } : null);
 }
 
-function ask(msg: { path: string; text: string } | null): Promise<Colours> {
+const LETTER: Record<ParsedLine['kind'], string> = { hunk: 'h', meta: 'm', add: 'a', del: 'd', ctx: 'c' };
+
+/** Colours a diff's lines, each hunk on its own (highlightDiff). Null means show it plain. */
+export function colourDiff(path: string, lines: ParsedLine[]): Promise<Colours> {
+  return ask(lines.length ? { path, kinds: lines.map((l) => LETTER[l.kind]).join(''), text: lines.map((l) => (l.kind === 'hunk' || l.kind === 'meta' ? '' : l.text)).join('\n') } : null);
+}
+
+function ask(msg: { path: string; text: string; kinds?: string } | null): Promise<Colours> {
   const w = start();
   if (!w || !msg) return Promise.resolve(null);
   const id = ++next;

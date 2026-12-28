@@ -112,9 +112,9 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   // Forms an agent asked: the draft is shared with the Mac, then sent.
   ['POST', /^\/api\/forms\/[\w-]+\/(draft|answer)$/],
   ['GET', /^\/api\/tasks\/[\w-]+\/review$/],
-  // The PR workspace: a task's or a pull request's changes and one file's diff, checks, reviews, a CI log, re-run, untrack.
-  ['GET', /^\/api\/tasks\/[\w-]+\/changes(\/file)?$/],
-  ['GET', /^\/api\/prs\/[\w-]+\/(changes|file|details)$/],
+  // The PR workspace: a task's or a pull request's changes, all their diffs or one file's, checks, reviews, a CI log, re-run, untrack.
+  ['GET', /^\/api\/tasks\/[\w-]+\/changes(\/(file|diffs))?$/],
+  ['GET', /^\/api\/prs\/[\w-]+\/(changes|file|diffs|details)$/],
   ['GET', /^\/api\/pr-card$/],
   ['GET', /^\/api\/prs\/[\w-]+\/checks\/[\w-]+\/log$/],
   ['POST', /^\/api\/prs\/[\w-]+\/(untrack|autofix|fix|checks\/[\w-]+\/rerun)$/],

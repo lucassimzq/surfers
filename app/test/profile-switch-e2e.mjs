@@ -43,7 +43,7 @@ async function start(name) {
   const dataDir = path.join(root, name);
   const child = spawn('node', ['dist/server/main.js'], {
     cwd: APP,
-    env: { ...env, HOME: root, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: dataDir, SURFERS_PORT: String(ports[name]), SURFERS_TOKEN: 'tok', SURFERS_FILE_SECRETS: '1', SURFERS_RELAY_URL: relay.url, SURFERS_APP_VERSION: '9.9.9' },
+    env: { ...env, HOME: root, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: dataDir, SURFERS_PORT: String(ports[name]), SURFERS_TOKEN: 'tok', SURFERS_FILE_SECRETS: '1', SURFERS_GH: 'off', SURFERS_RELAY_URL: relay.url, SURFERS_APP_VERSION: '9.9.9' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   children.add(child);
@@ -91,6 +91,8 @@ async function seed() {
       chat(projectId, id, 40);
     }
   });
+  // One pull request in both, under the same id. What it changed comes from page.route below.
+  s.prs = [{ id: 'pr_same', projectId: ids[3], taskId: 't_1_2', folderName: 'repo', host: 'github', number: 7, url: 'https://github.com/me/repo/pull/7', title: 'MARK pull request', state: 'open', checks: 'pass', headSha: 'abc', branch: 'feature/x', base: 'main', mergeable: 'clean', updatedAt: now }];
   s.projects.forEach((p, i) => ((p.seenAt = now + 864e5), (p.lastActivity = now - i * 1000)));
   s.settings = { ...s.settings, setupSeen: true, tipsSeen: ['first-task', 'first-ask'] };
   const text = JSON.stringify(s);
@@ -299,6 +301,51 @@ try {
   await side.getByText('Officeside crew 2').first().waitFor();
   await mixed('a crew deleted meanwhile');
   ok(true, 'what changed while you were away is there: a deleted crew is gone, a new message shows');
+
+  // 7b. The PR viewer, open on the same pull request in both: each shows its own files, also when you left while they
+  // were still being read, and coming back opens the file you had open.
+  let slow = 0;
+  await page.route('**/prs/pr_same/**', async (r) => {
+    const u = new URL(r.request().url());
+    const mark = u.pathname.includes('/api/r/') ? 'Homeside' : 'Officeside';
+    const what = u.pathname.split('/').pop();
+    const file = (n) => ({ path: `${mark}-${n}.md`, added: 1, removed: 0, status: 'M', v: '1' });
+    const text = (path) => ({ diff: `@@ -1 +1 @@\n+${mark} words of ${path}` });
+    if (slow) await new Promise((go) => setTimeout(go, slow));
+    const json = { changes: { source: 'copy', taskId: 't_1_2', folderName: 'repo', branch: 'feature/x', baseBranch: 'main', files: [1, 2, 3, 4, 5].map(file) }, diffs: { files: [1, 2, 3, 4, 5].map((n) => ({ path: `${mark}-${n}.md`, ...text(`${mark}-${n}.md`) })) }, file: text(u.searchParams.get('path')), details: { checks: [], reviews: [], comments: [], body: '', author: 'me', commits: 1, additions: 2, deletions: 0, behindBy: 0, at: Date.now() } }[what];
+    await r.fulfill({ json: json || {} }).catch(() => {});
+  });
+  const viewer = page.locator('.prw');
+  const code = (words) => viewer.locator('.df-code').filter({ hasText: words }).waitFor();
+  const openPr = async (mark) => {
+    await side.getByText(`${mark} project 2`).first().click();
+    await side.getByText(`${mark} task 2.3`).first().click();
+    await page.locator('.g-panel .pr-pill').click();
+    await code(`${mark} words of ${mark}-1.md`);
+  };
+  await openPr('Officeside');
+  await viewer.getByRole('option', { name: /Officeside-2/ }).click();
+  await code('Officeside words of Officeside-2.md');
+  await go('Personal');
+  await openPr('Homeside');
+  assert.ok(asked.some((u) => /pr_same\/diffs\?max=\d+$/.test(u)), 'less at once from the other computer');
+  for (let i = 0; i < 3; i++) {
+    await go('Work');
+    await code('Officeside words of Officeside-2.md');
+    await go('Personal');
+    await code('Homeside words of Homeside-1.md');
+  }
+  slow = 150;
+  for (const ms of [0, 60, 170, 20, 320]) (await go('Work')), await page.waitForTimeout(ms), await go('Personal'), await page.waitForTimeout(ms / 2);
+  await code('Homeside words of Homeside-1.md');
+  await go('Work');
+  await code('Officeside words of Officeside-2.md');
+  slow = 0;
+  await mixed('the PR viewer');
+  await shot('work-pr');
+  await viewer.getByRole('button', { name: 'Close' }).first().click();
+  await side.getByText('Officeside crew 2').first().click();
+  ok(true, 'the PR viewer shows each profile its own files, at the file you had open');
 
   // 8. Personal's computer goes offline while you are in it, and comes back: today's offline screen, then your place.
   await go('Personal');

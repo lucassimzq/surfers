@@ -34,7 +34,7 @@ import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubb
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
-import { ArtifactWindow, closeArtifact, openArtifact, useOpenArtifact } from './artifact-window';
+import { ArtifactWindow, closeArtifact, closeOnLeave, openArtifact, useOpenArtifact } from './artifact-window';
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
@@ -559,7 +559,7 @@ export function GroupMain({
     void api('POST', `/api/threads/${th.id}/seen`).catch(() => {});
   }, [threadNew, th]);
   // An artifact from one thread doesn't stay open over another.
-  useEffect(() => () => closeArtifact(), [th?.id]);
+  useEffect(() => closeOnLeave(closeArtifact), [th?.id]);
   const tick = useComputerExpiry(ctx.snap.tasks.filter((t) => t.threadId && threads.some((x) => x.id === t.threadId)));
   // Some crew member of the group on a computer for a thread that isn't done: the header's live chip opens it.
   const live = useMemo(() => {
@@ -1483,13 +1483,13 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           />
         );
       })}
-      {/* The thread's PRs pill: scoped to this thread by default, with a 1-click toggle to all open PRs in the group. */}
+      {/* The thread's PRs pill: this thread's own; + in the viewer adds the group's others. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'thread-prs:' + th.id}
         prs={prs}
         allPrs={groupOpenPrs(ctx.snap, group.members)}
-        scopeLabel="This thread"
+        group="this group"
         tasks={tasks}
         ask={(taskId, prId, what, text) => ({ ...offer(tapKey.pr(prId, what, lastMine), bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId))(text), label: what })}
       />

@@ -128,3 +128,41 @@ export function highlightFile(path: string, text: string): string[] | null {
   if (lines.length > MAX_ROWS || lines.some((l) => l.length > MAX_LINE)) return null;
   return toLines(hljs.highlight(text, { language: lang, ignoreIllegals: true }).value);
 }
+
+/** Languages whose block comments are written like this one, so a diff that starts inside one can be told. */
+const STAR_COMMENTS = new Set<string>(['typescript', 'javascript', 'css', 'scss', 'less', 'swift', 'rust', 'go', 'java', 'kotlin', 'c', 'cpp', 'csharp', 'dart', 'php', 'objectivec', 'sql']);
+
+/**
+ * A diff's lines, coloured. kinds has one letter per line of text: h a hunk's heading, m git's own note, a added,
+ * d removed, c unchanged. Each hunk is coloured on its own, and its old and new lines apart, since together they are no
+ * file: an apostrophe in one piece would turn the code after it into a string. A hunk that starts inside a comment is
+ * coloured as one. Null when the whole diff stays plain; a line that stays plain is null.
+ */
+export function highlightDiff(path: string, kinds: string, text: string): (string | null)[] | null {
+  const lang = languageFor(path);
+  if (!lang || !hljs.getLanguage(lang) || kinds.length > MAX_ROWS) return null;
+  const lines = text.split('\n');
+  const out: (string | null)[] = Array(kinds.length).fill(null);
+  const side = (at: number[]) => {
+    if (!at.length || at.some((i) => lines[i].length > MAX_LINE)) return;
+    const code = at.map((i) => lines[i]).join('\n');
+    const shut = code.indexOf('*/');
+    const start = code.indexOf('/*');
+    const inside = STAR_COMMENTS.has(lang) && ((shut >= 0 && (start < 0 || shut < start)) || /^\s+\* /.test(lines[at[0]]));
+    const html = toLines(hljs.highlight((inside ? '/*\n' : '') + code, { language: lang, ignoreIllegals: true }).value);
+    at.forEach((i, k) => (out[i] ??= html[k + (inside ? 1 : 0)]));
+  };
+  let now: number[] = [];
+  let old: number[] = [];
+  const flush = () => (side(now), old.some((i) => kinds[i] === 'd') && side(old), (now = []), (old = []));
+  for (let i = 0; i < kinds.length; i++) {
+    const k = kinds[i];
+    if (k === 'h') flush();
+    else if (k !== 'm') {
+      if (k !== 'd') now.push(i);
+      if (k !== 'a') old.push(i);
+    }
+  }
+  flush();
+  return out;
+}

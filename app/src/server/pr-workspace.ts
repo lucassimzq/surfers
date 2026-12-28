@@ -1,5 +1,8 @@
+import fs from 'node:fs';
 import type {
+  ChangeFile,
   DiffText,
+  DiffTexts,
   Folder,
   HostFile,
   Message,
@@ -15,12 +18,19 @@ import type {
 import { AUTOFIX_TRIES } from '../shared/types.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
 import { replyText } from '../shared/reply-text.js';
-import { behindBase, branchExists, copyChanges, fileDiff, forkPoint, git, pushedBranches, worktreeBranches } from './git.js';
+import { allDiffs, behindBase, branchExists, copyChanges, fileDiff, forkPoint, git, pushedBranches, worktreeBranches } from './git.js';
 import { rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { autofixPrompt, prIgnoreKeys } from './orchestrator-helpers.js';
 import { MAC } from './platform.js';
 import { RateLimited, type HostHints } from './pr-poll.js';
 import { HttpError, newId, type Store } from './store.js';
+
+/** Where a copy's changes are read: the folder, what they're compared with, and a branch for a copy that's gone or moved on. */
+interface Spot { cwd: string; base: string; head?: string; baseBranch: string }
+
+/** How long a list of changed files answers for its files' diffs, and how many are kept. */
+const LIST_MS = 10 * 60_000;
+const MAX_LISTS = 20;
 
 export interface PrWorkspaceHost {
   readonly store: Store;
@@ -51,6 +61,12 @@ export interface PrWorkspaceHost {
 export class PrWorkspace {
   private fetchedBase = new Map<string, number>();
   private prDetailCache = new Map<string, PrDetails>();
+  /**
+   * The newest list of changed files per pull request ("pr:id") or copy ("task:id:folder"), with where it was read.
+   * Its files' diffs are read from the same spot, so opening one doesn't work out the base again (five git calls,
+   * most of the wait), and what they are compared with always matches the list on screen.
+   */
+  private lists = new Map<string, Spot & { at: number; files: ChangeFile[] }>();
   private autoMerging = new Set<string>();
   private autofixLooking = new Set<string>();
 
@@ -60,8 +76,28 @@ export class PrWorkspace {
     this.prDetailCache.delete(prId);
   }
 
-  /** Where a copy's changes are read: the folder, what they're compared with, and a branch for a copy that's gone or moved on. */
-  private async changeSpot(t: Task, w: Worktree, prBase?: string, branch?: string): Promise<{ cwd: string; base: string; head?: string; baseBranch: string }> {
+  /** Reads the changed files at a spot and keeps the list for their diffs. */
+  private async listAt(key: string, spot: Spot): Promise<{ files: ChangeFile[]; uncommitted: number }> {
+    // A branch by its commit, so its diffs stay the ones listed even when it moves meanwhile.
+    const head = spot.head && ((await git(spot.cwd, ['rev-parse', '--verify', '--quiet', spot.head + '^{commit}']).catch(() => '')).trim() || spot.head);
+    const got = await copyChanges(spot.cwd, spot.base, head);
+    this.lists.delete(key);
+    this.lists.set(key, { ...spot, head, files: got.files, at: Date.now() });
+    if (this.lists.size > MAX_LISTS) this.lists.delete(this.lists.keys().next().value!);
+    return got;
+  }
+
+  /** The list a diff belongs to: the one last sent, or read now (an older phone asks for a file on its own). */
+  private async listOf(key: string, find: () => Promise<Spot | undefined>): Promise<(Spot & { files: ChangeFile[] }) | undefined> {
+    const had = this.lists.get(key);
+    if (had && Date.now() - had.at < LIST_MS && fs.existsSync(had.cwd)) return had;
+    const spot = await find();
+    if (!spot) return undefined;
+    await this.listAt(key, spot);
+    return this.lists.get(key);
+  }
+
+  private async changeSpot(t: Task, w: Worktree, prBase?: string, branch?: string): Promise<Spot> {
     if (w.inPlace) return { cwd: w.path, base: w.baseCommit, baseBranch: w.baseBranch };
     const baseBranch = prBase || w.baseBranch;
     if (w.removed) {
@@ -89,7 +125,7 @@ export class PrWorkspace {
     const head: RepoChanges = { taskId: t.id, folderName: w.folderName, ...(branch ? { branch } : {}), baseBranch: pr?.base || w.baseBranch, files: [], ...(w.inPlace ? { inPlace: true } : {}), ...(w.removed ? { removed: true } : {}) };
     if (w.merged) return { ...head, merged: true };
     const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
-    const { files, uncommitted } = await copyChanges(at.cwd, at.base, at.head);
+    const { files, uncommitted } = await this.listAt(`task:${t.id}:${w.folderName}`, at);
     const behind = !w.removed && !w.inPlace ? await behindBase(w.path, at.baseBranch).catch(() => ({ commits: 0, files: [] })) : { commits: 0, files: [] };
     const mine = new Set(files.map((f) => f.path));
     return {
@@ -110,17 +146,30 @@ export class PrWorkspace {
 
   /** GET /api/tasks/:id/changes/file: one file's diff in one of the task's copies. */
   async taskFileDiff(taskId: string, folder: string, file: string): Promise<DiffText> {
-    const t = this.h.store.task(taskId);
-    const w = t.worktrees.find((x) => x.folderName === folder);
-    if (!w || w.merged) throw new HttpError(404, 'No copy of ' + folder);
-    const branch = w.inPlace ? undefined : await this.h.branchOf(t, w);
-    const pr = this.trackedPr(t, w.folderName, branch);
-    const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
+    const at = await this.taskList(taskId, folder);
     return fileDiff(at.cwd, at.base, file, at.head);
   }
 
+  /** GET /api/tasks/:id/changes/diffs: every file's diff in one of the task's copies, in one go. */
+  async taskDiffs(taskId: string, folder: string, maxChars?: number): Promise<DiffTexts> {
+    const at = await this.taskList(taskId, folder);
+    return { files: await allDiffs(at.cwd, at.base, at.files, at.head, maxChars) };
+  }
+
+  private async taskList(taskId: string, folder: string): Promise<Spot & { files: ChangeFile[] }> {
+    const t = this.h.store.task(taskId);
+    const w = t.worktrees.find((x) => x.folderName === folder);
+    if (!w || w.merged) throw new HttpError(404, 'No copy of ' + folder);
+    const list = await this.listOf(`task:${t.id}:${w.folderName}`, async () => {
+      const branch = w.inPlace ? undefined : await this.h.branchOf(t, w);
+      const pr = this.trackedPr(t, w.folderName, branch);
+      return this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
+    });
+    return list!;
+  }
+
   /** The copy a pull request's branch can be read from on this Mac: its task's, on that branch or with it locally. */
-  private async prSpot(pr: PullRequest): Promise<{ t: Task; w: Worktree; cwd: string; base: string; head?: string; baseBranch: string } | undefined> {
+  private async prSpot(pr: PullRequest): Promise<(Spot & { t: Task; w: Worktree }) | undefined> {
     if (pr.state === 'merged' || pr.state === 'closed') return undefined;
     for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
       const t = this.h.data.tasks.find((x) => x.id === id);
@@ -142,7 +191,7 @@ export class PrWorkspace {
     const pr = this.prById(prId);
     const spot = await this.prSpot(pr);
     if (spot) {
-      const { files, uncommitted } = await copyChanges(spot.cwd, spot.base, spot.head);
+      const { files, uncommitted } = await this.listAt('pr:' + pr.id, spot);
       return { source: 'copy', taskId: spot.t.id, folderName: pr.folderName, branch: pr.branch, baseBranch: spot.baseBranch, files, ...(uncommitted ? { uncommitted } : {}) };
     }
     const { folder, api } = await this.prHost(pr);
@@ -152,9 +201,22 @@ export class PrWorkspace {
 
   /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
   async prFileDiff(prId: string, file: string): Promise<DiffText> {
-    const spot = await this.prSpot(this.prById(prId));
-    if (!spot) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
-    return fileDiff(spot.cwd, spot.base, file, spot.head);
+    const at = await this.prList(prId);
+    return fileDiff(at.cwd, at.base, file, at.head);
+  }
+
+  /** GET /api/prs/:id/diffs: every file's diff from the pull request's copy, in one go. */
+  async prDiffs(prId: string, maxChars?: number): Promise<DiffTexts> {
+    const at = await this.prList(prId);
+    return { files: await allDiffs(at.cwd, at.base, at.files, at.head, maxChars) };
+  }
+
+  private async prList(prId: string): Promise<Spot & { files: ChangeFile[] }> {
+    const pr = this.prById(prId);
+    // Merged since: its copy may be on something else by now, so nothing kept counts.
+    const list = pr.state === 'merged' || pr.state === 'closed' ? undefined : await this.listOf('pr:' + pr.id, () => this.prSpot(pr));
+    if (!list) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
+    return list;
   }
 
   private prById(id: string): PullRequest {

@@ -7,22 +7,13 @@ import { AUTOFIX_TRIES } from './types.js';
  * The iPhone mirrors them in Sources/Model/PRView.swift; keep the two in step.
  */
 
-export type PrNavMode = 'single' | 'pills' | 'switcher';
-
-/** Adaptive PR workspace navigation: 1 item = no tab chrome; 2–4 = rich 2-line title pills; 5+ = searchable grouped switcher. */
-export function navModeFor(count: number): PrNavMode {
-  if (count <= 1) return 'single';
-  if (count <= 4) return 'pills';
-  return 'switcher';
-}
-
 export interface PrNavGroup {
   key: 'attention' | 'running' | 'ready' | 'merged';
   label: string;
   prs: PullRequest[];
 }
 
-/** Filters pull requests by title, repo, #number or branch, and groups them by status for the switcher popover. */
+/** Filters pull requests by title, repo, #number or branch, and groups them by status, for the lists behind the tabs. */
 export function groupPrsForNav(prs: PullRequest[], query = ''): PrNavGroup[] {
   const q = query.trim().toLowerCase();
   const filtered = q
@@ -41,7 +32,7 @@ export function groupPrsForNav(prs: PullRequest[], query = ''): PrNavGroup[] {
   }
   const out: PrNavGroup[] = [
     { key: 'attention', label: 'Needs attention', prs: attention },
-    { key: 'running', label: 'Running & waiting', prs: running },
+    { key: 'running', label: 'Running and waiting', prs: running },
     { key: 'ready', label: 'Ready to merge', prs: ready },
     { key: 'merged', label: 'Merged', prs: merged },
   ];
@@ -136,12 +127,102 @@ export function reviewVerdict(reviews: PrReview[]): { tone: 'ready' | 'fail' | '
   return { tone: 'quiet', text: 'No reviews yet' };
 }
 
+/** Files a tool writes (lock files, minified bundles, snapshots): long, and rarely read, so they load when opened. */
+export function generatedFile(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  return /^(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|gemfile\.lock|podfile\.lock|poetry\.lock|uv\.lock|composer\.lock|packages\.lock\.json|package\.resolved|go\.sum|flake\.lock)$/.test(name) || /\.(min\.(js|mjs|cjs|css)|map|snap)$/.test(name);
+}
+
 /** Files grouped by their folder, folders in path order. */
-export function fileTree(files: ChangeFile[]): { dir: string; files: ChangeFile[] }[] {
-  const by = new Map<string, ChangeFile[]>();
+export function fileTree<T extends ChangeFile>(files: T[]): { dir: string; files: T[] }[] {
+  const by = new Map<string, T[]>();
   for (const f of files) {
     const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
     by.set(dir, [...(by.get(dir) || []), f]);
   }
   return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([dir, list]) => ({ dir, files: list }));
+}
+
+/** A folder's path cut in the middle when it's long: "app/…/third-party". Its first and last folders say the most. */
+export function shortDir(dir: string, max = 30): string {
+  const parts = dir.split('/');
+  return dir.length <= max || parts.length < 3 ? dir : `${parts[0]}/…/${parts[parts.length - 1]}`;
+}
+
+/** A file's name in two parts, so a long one is cut in the middle and keeps its ending ("….integration.test.ts"). */
+export function splitName(path: string): [string, string] {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return name.length > 20 ? [name.slice(0, -9), name.slice(-9)] : [name, ''];
+}
+
+/** How many unchanged lines each hunk's heading stands for (0 at a file's start), by its place in the lines. */
+export function hiddenBefore(lines: ParsedLine[]): Map<number, number> {
+  const out = new Map<number, number>();
+  let next = 1;
+  lines.forEach((l, i) => {
+    if (l.kind === 'hunk') {
+      const m = l.text.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (!m) return;
+      // A side with no lines is written as the line before it: "+0,0", "+12,0".
+      const at = Number(m[3]) + (m[4] === '0' ? 1 : 0);
+      out.set(i, Math.max(0, at - next));
+      next = at;
+    } else if (l.newNo) next = l.newNo + 1;
+  });
+  return out;
+}
+
+/** Lines drawn together: from, up to and not including to. */
+export interface Piece {
+  from: number;
+  to: number;
+}
+
+/** Lines first to last, in blocks, cut after every line that has something under it. */
+export function pieces(count: number, after: Set<number>, block = 80): Piece[] {
+  const out: Piece[] = [];
+  let from = 0;
+  for (let i = 0; i < count; i++) {
+    if (after.has(i) || i - from + 1 >= block || i === count - 1) (out.push({ from, to: i + 1 }), (from = i + 1));
+  }
+  return out;
+}
+
+/** The line a comment belongs under, by line; those whose line isn't in the diff any more are left over. */
+export function placeComments(lines: ParsedLine[], comments: PrComment[]): { at: Map<number, PrComment[]>; lost: PrComment[] } {
+  const at = new Map<number, PrComment[]>();
+  const placed = new Set<string>();
+  if (comments.length)
+    lines.forEach((l, i) => {
+      const here = commentsAt(l, comments).filter((c) => !placed.has(c.id));
+      if (here.length) at.set(i, here);
+      here.forEach((c) => placed.add(c.id));
+    });
+  return { at, lost: comments.filter((c) => !placed.has(c.id)) };
+}
+
+/** Where a line went after the file changed: the same line, else the nearest one with the same words, or -1 once it's gone. */
+export function sameLine(lines: ParsedLine[], was: ParsedLine): number {
+  const at = was.newNo ?? was.oldNo ?? 0;
+  let best = -1;
+  let far = Infinity;
+  lines.forEach((l, i) => {
+    if (l.text !== was.text || (l.kind === 'del') !== (was.kind === 'del') || l.kind === 'hunk' || l.kind === 'meta') return;
+    const d = Math.abs((l.newNo ?? l.oldNo ?? 0) - at);
+    if (d < far) (best = i), (far = d);
+  });
+  return best;
+}
+
+/** The line a place stands for: the same number, or the next one still there after the file changed. */
+export function lineAt(lines: ParsedLine[], place: { no: number; old?: boolean }): number {
+  let best = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const no = place.old ? (l.kind === 'del' ? l.oldNo : undefined) : l.newNo;
+    if (no === undefined) continue;
+    if (no === place.no) return i;
+    if (no > place.no && best < 0) best = i;
+  }
+  return best;
 }

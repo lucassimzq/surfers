@@ -303,6 +303,8 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     /// The branch it merges from and into.
     var branch: String?
     var base: String?
+    /// Its newest commit: a new one means its files may have changed.
+    var headSha: String? = nil
     /// GitHub's mergeable_state, from the Mac. Missing for Bitbucket and from older Macs.
     var mergeable: Mergeable?
     /// The Mac is asking the host about it right now: a spinner and "Checking…".

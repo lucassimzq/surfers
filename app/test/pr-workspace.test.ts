@@ -9,7 +9,7 @@ import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/eng
 import { FileSecrets } from '../src/server/secrets';
 import { copyChanges } from '../src/server/git';
 import { GitHub, githubChecks, githubReviews, githubStatuses, logTail } from '../src/server/hosts';
-import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../src/shared/pr-view';
+import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../src/shared/pr-view';
 import type { PrComment, PrDetails, PullRequest } from '../src/shared/types';
 import { PR_DESC } from './pr-desc';
 
@@ -35,7 +35,8 @@ describe('copyChanges reads a copy as it is, without committing', () => {
     fs.writeFileSync(path.join(dir, '.surfers', 'skip'), 'x');
 
     const { files, uncommitted } = await copyChanges(dir, base);
-    expect(files).toEqual([
+    const plain = files.map(({ v, ...f }) => (expect(v).toBeTruthy(), f));
+    expect(plain).toEqual([
       { path: 'a.ts', added: 1, removed: 0, status: 'M' },
       { path: 'b.ts', added: 2, removed: 0, status: 'A' },
       { path: 'gone.ts', added: 0, removed: 1, status: 'D' },
@@ -149,13 +150,7 @@ describe('the diff and its comments', () => {
     expect(checkCounts([])).toBe('No checks');
   });
 
-  it('picks adaptive navigation modes, groups/searches PRs, and formats auto-merge labels', () => {
-    expect(navModeFor(0)).toBe('single');
-    expect(navModeFor(1)).toBe('single');
-    expect(navModeFor(2)).toBe('pills');
-    expect(navModeFor(4)).toBe('pills');
-    expect(navModeFor(5)).toBe('switcher');
-
+  it('groups and finds pull requests, and says how auto-merge stands', () => {
     const mk = (id: string, title: string, number: number, extra: Partial<PullRequest> = {}): PullRequest => ({
       id, projectId: 'p1', taskId: 't1', folderName: 'surfers', host: 'github', number, url: '', title, state: 'open', checks: 'pass', mergeable: 'clean', updatedAt: 0, ...extra,
     });
@@ -302,6 +297,12 @@ describe('the PR workspace endpoints', () => {
     expect(d.diff).toContain('+not committed');
     const t = await api('GET', `/api/tasks/${task.id}/changes/file?folder=app&path=FAKE_CHANGE.md`);
     expect(t.diff).toContain('+# Fake change');
+    // Or all of them in one go.
+    for (const p of [`/api/prs/${pr.id}/diffs`, `/api/tasks/${task.id}/changes/diffs?folder=app`]) {
+      const all = await api('GET', p);
+      expect(all.files.map((f: any) => f.path)).toEqual(['FAKE_CHANGE.md', 'later.ts']);
+      expect(all.files[1].diff).toContain('+not committed');
+    }
     // Only files inside the copy.
     await expect(api('GET', `/api/tasks/${task.id}/changes/file?folder=app&path=${encodeURIComponent('../../etc/hosts')}`)).rejects.toThrow(/outside the copy/);
     // Looking never asks the host or commits.

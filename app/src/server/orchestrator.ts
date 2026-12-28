@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, AppSent, JobReport, CardSent, CrewNews, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, AppSent, JobReport, CardSent, CrewNews, DiffText, DiffTexts, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { RoutineManager } from './routines.js';
 import { QueueManager, sentAs, shownText, type SendOpts } from './queue-manager.js';
 import { JOB_TAIL_CHARS, JOB_TAIL_LINES, isSaid, jobLine, jobTime, saidBy, steers } from '../shared/app-sent.js';
@@ -4317,6 +4317,8 @@ export class Orchestrator {
 
   taskChanges(taskId: string): Promise<TaskChanges> { return this.prWork.taskChanges(taskId); }
   taskFileDiff(taskId: string, folder: string, file: string): Promise<DiffText> { return this.prWork.taskFileDiff(taskId, folder, file); }
+  taskDiffs(taskId: string, folder: string, maxChars?: number): Promise<DiffTexts> { return this.prWork.taskDiffs(taskId, folder, maxChars); }
+  prDiffs(prId: string, maxChars?: number): Promise<DiffTexts> { return this.prWork.prDiffs(prId, maxChars); }
   prChanges(prId: string): Promise<RepoChanges & { source: 'copy' | 'host'; files: HostFile[] }> { return this.prWork.prChanges(prId); }
   prFileDiff(prId: string, file: string): Promise<DiffText> { return this.prWork.prFileDiff(prId, file); }
   prDetails(prId: string, fresh = false): Promise<PrDetails> { return this.prWork.prDetails(prId, fresh); }

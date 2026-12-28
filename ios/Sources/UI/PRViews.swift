@@ -71,7 +71,8 @@ struct PRDetailView: View {
     /// The pull request as it was when opened; `pr` follows the Mac's state, so autofix's chip and buttons stay live.
     private let start: PullRequest
     @State private var details = Loader<PrDetails>()
-    @State private var changes = Loader<RepoChanges>()
+    /// Every file and its diff, read once and kept while this page is open (PRFiles.swift).
+    @State private var files: PRFiles?
     @State private var tab: Tab?
     @State private var untracking = false
     /// The request to the crew that is on its way ("merge", "update", or the words themselves for a comment's
@@ -113,7 +114,7 @@ struct PRDetailView: View {
         let checks = d?.checks ?? []
         let fails = checks.filter { $0.state == "fail" }
         let shown = tab ?? (fails.isEmpty && pr.checks != "fail" ? .files : .checks)
-        let base = pr.base ?? changes.data?.baseBranch ?? "main"
+        let base = pr.base ?? files?.list?.baseBranch ?? "main"
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -148,7 +149,9 @@ struct PRDetailView: View {
         } message: {
             Text("The crew member gets the request in its chat and closes the pull request without merging it.")
         }
-        .task(id: "\(pr.id):\(pr.checks ?? ""):\(pr.state)") { await load(fresh: false) }
+        .task(id: "\(pr.id):\(pr.checks ?? ""):\(pr.state):\(pr.headSha ?? "")") { await load(fresh: false) }
+        .onAppear { if files == nil { files = PRFiles(pr: pr.id, store: store) } }
+        .modifier(fresh)
         .task(id: checks.contains(where: \.isRunning)) {
             // While checks run, ask again every 20 seconds.
             guard checks.contains(where: \.isRunning) else { return }
@@ -161,14 +164,14 @@ struct PRDetailView: View {
 
     private func load(fresh: Bool) async {
         async let a: Void = pr.number == nil ? () : details.get(store, "/api/prs/\(pr.id)/details" + (fresh ? "?fresh=1" : ""))
-        async let b: Void = changes.get(store, "/api/prs/\(pr.id)/changes")
-        _ = await (a, b)
+        if fresh { await files?.refresh(suspect: true).value }
+        await a
     }
 
     private func label(_ t: Tab, _ d: PrDetails?) -> String {
         switch t {
         case .checks: return d.map { $0.checks.isEmpty ? "Checks" : "Checks \($0.checks.count)" } ?? "Checks"
-        case .files: return changes.data.map { "Files \($0.files.count)" } ?? "Files"
+        case .files: return files?.list.map { "Files \($0.files.count)" } ?? "Files"
         case .reviews: return d.map { $0.reviews.count + $0.comments.count > 0 ? "Reviews \($0.reviews.count + $0.comments.count)" : "Reviews" } ?? "Reviews"
         }
     }
@@ -183,21 +186,11 @@ struct PRDetailView: View {
             }
             .font(.footnote)
             if pr.state == "open", let af = pr.autofix { AutofixChip(autofix: af) }
-            let behind = d?.behindBy ?? changes.data?.behind
-            let verdict = PRView.verdict(d?.reviews ?? [])
-            VStack(alignment: .leading, spacing: 3) {
-                if let d, !d.checks.isEmpty { line(d.checks.contains { $0.state == "fail" } ? "xmark" : d.checks.contains(where: \.isRunning) ? "clock" : "checkmark", PRView.checkCounts(d.checks)) }
-                if d != nil { line("person", verdict.text) }
-                if pr.mergeable == .conflicts { line("exclamationmark.triangle", "Has conflicts with \(base)") } else if let behind, behind > 0 { line("arrow.down", "\(behind) behind \(base)") }
-                if let n = changes.data?.uncommitted, n > 0 { line("pencil", "\(n) not committed yet") }
+            // Only what the tabs under it don't say: they have the checks and the reviews.
+            if pr.isOpen, let behind = d?.behindBy ?? files?.list?.behind, behind > 0, pr.mergeable != .conflicts {
+                Text("\(behind) commit\(behind == 1 ? "" : "s") behind \(base)").font(.caption).foregroundStyle(Theme.ink2)
             }
-            .font(.caption)
-            .foregroundStyle(Theme.ink2)
         }
-    }
-
-    private func line(_ icon: String, _ text: String) -> some View {
-        Label(text, systemImage: icon).labelStyle(.titleAndIcon)
     }
 
     private func note(_ text: String) -> some View {
@@ -214,6 +207,7 @@ struct PRDetailView: View {
         } else {
             let order = ["fail", "running", "queued", "pass", "neutral", "skipped"]
             VStack(alignment: .leading, spacing: 2) {
+                Text(PRView.checkCounts(checks)).font(.caption).foregroundStyle(Theme.ink3)
                 ForEach(checks.sorted { (order.firstIndex(of: $0.state) ?? 9, $0.name) < (order.firstIndex(of: $1.state) ?? 9, $1.name) }) { c in
                     CheckRowView(pr: pr, check: c, onRerun: { Task { await details.get(store, "/api/prs/\(pr.id)/details?fresh=1") } })
                 }
@@ -224,18 +218,14 @@ struct PRDetailView: View {
     // MARK: Files
 
     @ViewBuilder private func filesList(base: String) -> some View {
-        if let c = changes.data {
-            FilesListView(files: c.files, comments: details.data?.comments ?? [], empty: pr.state == "merged" ? "Merged. The host has no files to show." : "No file changes yet.") { f in
-                if c.source == "host" { return DiffText(diff: f.patch ?? "", binary: f.patch == nil && f.added + f.removed == 0) }
-                guard let api = store.api else { throw URLError(.notConnectedToInternet) }
-                return try await api.get("/api/prs/\(pr.id)/file?" + MacAPI.query(["path": f.path]))
-            } ask: { c in Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line)) } }
-        } else if let e = changes.error {
-            note(e)
-        } else {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+        if let files {
+            FilesListView(files: files, comments: details.data?.comments ?? [], empty: pr.state == "merged" ? "Merged. The host has no files to show." : "No file changes yet.", fresh: fresh) { c in
+                Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line)) }
+            }
         }
     }
+
+    private var fresh: FilesFresh { FilesFresh(files: files, taskId: pr.taskId, sig: "\(pr.headSha ?? ""):\(pr.state)") }
 
     // MARK: Reviews
 
@@ -244,11 +234,12 @@ struct PRDetailView: View {
             ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
         } else if let d, !(d.reviews.isEmpty && d.comments.isEmpty) {
             VStack(alignment: .leading, spacing: 14) {
+                if !d.reviews.isEmpty { Text(PRView.verdict(d.reviews).text).font(.caption).foregroundStyle(Theme.ink3) }
                 ForEach(d.reviews) { r in
                     VStack(alignment: .leading, spacing: 5) {
                         (Text(r.user).bold() + Text(" ") + Text(Self.reviewWord(r.state)).foregroundColor(r.state == "approved" ? Theme.add : r.state == "changes" ? Theme.del : Theme.ink3).bold()).font(.footnote)
                         if let b = r.body { bubble(b) }
-                        if r.state == "changes" { askButton("Ask crew: answer") { PRView.Ask.answer(pr, user: r.user, body: r.body) } }
+                        if r.state == "changes" { askButton("Ask crew to answer") { PRView.Ask.answer(pr, user: r.user, body: r.body) } }
                     }
                 }
                 ForEach(d.comments) { c in
@@ -259,7 +250,7 @@ struct PRDetailView: View {
                         }
                         .font(.footnote)
                         bubble(c.body)
-                        askButton("Ask crew: answer") { PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line) }
+                        askButton("Ask crew to answer") { PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line) }
                     }
                 }
             }
@@ -318,11 +309,11 @@ struct PRDetailView: View {
             } else if stage == "fail" {
                 barButton("fix", "Fix checks", symbol: "arrow.clockwise", send: { [self] _ in await fixChecks(fails); return true }) { PRView.Ask.fix(pr, nil, failing: fails) }
             } else if stage == "conflicts" {
-                barButton("conflicts", "Ask crew: fix conflicts") { PRView.Ask.conflicts(pr, base: base) }
-            } else if let behind = details.data?.behindBy ?? changes.data?.behind, behind > 0 {
-                barButton("update", "Ask crew: update") { PRView.Ask.update(pr, base: base) }
+                barButton("conflicts", "Ask crew to fix conflicts") { PRView.Ask.conflicts(pr, base: base) }
+            } else if let behind = details.data?.behindBy ?? files?.list?.behind, behind > 0 {
+                barButton("update", "Ask crew to update") { PRView.Ask.update(pr, base: base) }
             } else if pr.state == "untracked" {
-                barButton("open", "Ask crew: open it") { "Open the pull request for \(pr.branch ?? pr.label)." }
+                barButton("open", "Ask crew to open it") { "Open the pull request for \(pr.branch ?? pr.label)." }
             }
         }
         // One request to the crew at a time: a second tap used to send it again.
@@ -420,7 +411,7 @@ struct CheckRowView: View {
     @State private var open = false
     @State private var log: String?
     @State private var busy = false
-    /// Ask crew: fix it is on its way.
+    /// Ask crew to fix it is on its way.
     @State private var asking = false
 
     var body: some View {
@@ -445,7 +436,7 @@ struct CheckRowView: View {
                 HStack(spacing: 12) {
                     if let u = check.url, let url = URL(string: u), url.scheme == "https" { Button("Full log") { openURL(url) }.font(.caption.weight(.semibold)).buttonStyle(.plain) }
                     if pr.state == "open" {
-                        Button(asking ? "Sending…" : "Ask crew: fix it") {
+                        Button(asking ? "Sending…" : "Ask crew to fix it") {
                             guard !asking else { return }
                             asking = true
                             Task { @MainActor in
@@ -488,27 +479,64 @@ struct CheckRowView: View {
     }
 }
 
-/// Changed files grouped by folder; a tap opens that file's diff.
+/// Keeps a pull request's files up to date while it, or one of its files, is on screen: when it changes, every ten
+/// seconds while its crew member works on it, and when you come back to the app.
+struct FilesFresh: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var phase
+    let files: PRFiles?
+    let taskId: String
+    let sig: String
+
+    func body(content: Content) -> some View {
+        let busy = store.task(taskId)?.busy == true
+        content
+            .task(id: "\(sig)|\(files == nil)") { files?.sync(sig) }
+            .task(id: busy) {
+                guard busy else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(10))
+                    if !Task.isCancelled { files?.refresh() }
+                }
+            }
+            // Its last edits, once it stops.
+            .onChange(of: busy) { _, now in if !now { files?.refresh(suspect: true) } }
+            .onChange(of: phase) { _, now in if now == .active { files?.refresh(suspect: true) } }
+    }
+}
+
+/// Changed files grouped by folder; a tap opens that file's diff, from which the others are one tap away.
 struct FilesListView: View {
-    let files: [ChangeFile]
+    let files: PRFiles
     let comments: [PrComment]
     let empty: String
-    let diff: (ChangeFile) async throws -> DiffText
+    var fresh: FilesFresh?
     var ask: ((PrComment) -> Void)? = nil
 
     var body: some View {
-        if files.isEmpty {
+        if files.list == nil {
+            if let e = files.error {
+                VStack(spacing: 12) {
+                    Text(e).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+                    Button("Try again") { files.refresh() }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity).padding(.top, 20)
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+            }
+        } else if files.ordered.isEmpty {
             Text(empty).font(.footnote).foregroundStyle(Theme.ink3)
         } else {
-            let groups = Dictionary(grouping: files, by: \.folder).sorted { $0.key < $1.key }
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(groups, id: \.key) { g in
-                    if !g.key.isEmpty { Text(g.key).font(.caption).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.head).padding(.top, 8) }
-                    ForEach(g.value) { f in
+            let notes = Dictionary(grouping: comments.filter { $0.path != nil }, by: { $0.path! }).mapValues(\.count)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                if let n = files.list?.uncommitted, n > 0 { Text("\(n) not committed yet").font(.caption).foregroundStyle(Theme.ink3) }
+                ForEach(files.groups, id: \.folder) { g in
+                    if !g.folder.isEmpty { Text(PRView.shortDir(g.folder)).font(.caption).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle).padding(.top, 8) }
+                    ForEach(g.files) { f in
                         NavigationLink {
-                            FileDiffView(file: f, comments: comments.filter { $0.path == f.path }, load: diff, ask: ask)
+                            FileDiffView(files: files, path: f.path, comments: comments, fresh: fresh, ask: ask)
                         } label: {
-                            FileRow(file: f, notes: comments.filter { $0.path == f.path }.count)
+                            FileRow(file: f, notes: notes[f.path] ?? 0)
                         }
                         .buttonStyle(.plain)
                     }
@@ -535,8 +563,8 @@ struct FileRow: View {
             CentredLetter(letter: letter).fill(Self.tint(file.status))
                 .frame(width: Self.letterColumn, height: Self.letterColumn)
                 .accessibilityLabel(Self.words[letter] ?? letter)
-            Text(file.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if notes > 0 { Label("\(notes)", systemImage: "bubble.left").font(.caption2).foregroundStyle(Theme.waitInk) }
+            Text(file.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            if notes > 0 { Label("\(notes)", systemImage: "bubble.left").font(.caption2).foregroundStyle(Theme.ink2) }
             if file.added > 0 { Text("+\(file.added)").font(.caption.monospacedDigit()).foregroundStyle(Theme.add) }
             if file.removed > 0 { Text("−\(file.removed)").font(.caption.monospacedDigit()).foregroundStyle(Theme.del) }
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.ink3)
@@ -565,78 +593,221 @@ struct CentredLetter: Shape {
     }
 }
 
-/// One file's diff, comments under their lines. Long lines scroll sideways inside the diff.
+/// One file's diff, comments under their lines, long lines wrapped. ⌃ and ⌄ at the top go to the file before and after,
+/// as in Mail; each keeps your place while the pull request is open.
 struct FileDiffView: View {
-    let file: ChangeFile
+    let files: PRFiles
     let comments: [PrComment]
-    let load: (ChangeFile) async throws -> DiffText
-    var ask: ((PrComment) -> Void)? = nil
-    @State private var text: DiffText?
-    @State private var error: String?
+    var fresh: FilesFresh?
+    var ask: ((PrComment) -> Void)?
+    @State private var path: String
+    /// The line at the top, once you scrolled.
+    @State private var top: Int?
+    /// The file that is already at its place, so its first line coming back into view doesn't move you.
+    @State private var placed: String?
+    /// A look for changes has taken a moment: only then "Updating…" takes the place of the heading's words.
+    @State private var late = false
+
+    init(files: PRFiles, path: String, comments: [PrComment], fresh: FilesFresh? = nil, ask: ((PrComment) -> Void)? = nil) {
+        self.files = files
+        self.comments = comments
+        self.fresh = fresh
+        self.ask = ask
+        _path = State(initialValue: path)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(Theme.ink2).padding(16)
-                } else if let text {
-                    if text.binary == true {
-                        Text("A binary file. Open it on the \(Desktop.word) to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
-                    } else {
-                        let lines = PRView.parse(text.diff)
-                        ScrollView(.horizontal) {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(lines) { l in
-                                    row(l)
-                                    ForEach(PRView.comments(at: l, comments)) { c in note(c) }
-                                }
-                            }
-                            .padding(.vertical, 6)
-                        }
-                        if text.truncated == true { Text("Cut at 160 KB.").font(.caption).foregroundStyle(Theme.ink3).padding(16) }
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+        let at = files.ordered.firstIndex { $0.path == path }
+        let old = files.isOld(path)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let at { head(files.ordered[at], old: old).id(-1) }
+                    content(old: old) { line in proxy.scrollTo(line, anchor: .top) }
+                }
+                .scrollTargetLayout()
+                .padding(.bottom, 24)
+            }
+            .scrollPosition(id: $top, anchor: .top)
+            .id(path)
+        }
+        .screenBackground()
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    if let at, files.ordered.count > 1 { Text("\(at + 1) of \(files.ordered.count)").font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if files.ordered.count > 1 {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { step(-1) } label: { CentredSymbol("chevron.up", size: 16, weight: .medium) }
+                        .accessibilityLabel("Previous file").disabled((at ?? 0) == 0)
+                    Button { step(1) } label: { CentredSymbol("chevron.down", size: 16, weight: .medium) }
+                        .accessibilityLabel("Next file").disabled((at ?? 0) >= files.ordered.count - 1)
                 }
             }
         }
-        .screenBackground()
-        .navigationTitle(file.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: file.path) {
-            do { text = try await load(file) } catch { self.error = MacAPI.why(error) }
+        .modifier(fresh ?? FilesFresh(files: nil, taskId: "", sig: ""))
+        .task(id: old) {
+            late = false
+            guard old, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            late = true
+        }
+        .onChange(of: path, initial: true) {
+            files.showing = path
+            files.open(path)
+        }
+        .onDisappear {
+            leave()
+            files.showing = nil
         }
     }
 
-    /// Rows are at least 18pt; unchanged lines get a faint zebra band on every other line so the eye keeps its line,
-    /// while added and removed lines keep their tint (owner's pick 2026-12-06, same as the Mac's .df-line.z).
-    private func row(_ l: DiffLine) -> some View {
-        let sign = l.kind == .add ? "+" : l.kind == .del ? "−" : " "
-        let bg: Color = l.kind == .add ? Theme.add.opacity(0.13) : l.kind == .del ? Theme.del.opacity(0.12) : l.kind == .hunk ? Theme.raised : PRView.zebra(l) ? Theme.ink.opacity(0.035) : .clear
-        return HStack(spacing: 6) {
-            // Number and sign never give way to a long line (they used to squeeze to nothing, shifting the code left).
-            Text(l.kind == .hunk || l.kind == .meta ? "" : "\(l.kind == .del ? l.oldNo ?? 0 : l.newNo ?? 0)").fixedSize().frame(width: 34, alignment: .trailing).foregroundStyle(Theme.ink3)
-            Text(sign).fixedSize().foregroundStyle(l.kind == .add ? Theme.add : l.kind == .del ? Theme.del : Theme.ink3)
-            Text(l.text.isEmpty ? " " : l.text).foregroundStyle(l.kind == .hunk ? Theme.ink3 : Theme.ink).fixedSize()
+    private var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+
+    /// The file n before or after this one. This one's place is kept for coming back.
+    private func step(_ n: Int) {
+        let all = files.ordered
+        guard let at = all.firstIndex(where: { $0.path == path }), all.indices.contains(at + n) else { return }
+        leave()
+        path = all[at + n].path
+    }
+
+    private func leave() {
+        if let top { files.places[path] = top }
+        top = nil
+    }
+
+    private func head(_ f: ChangeFile, old: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(PRView.shortDir(f.folder)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            if files.error != nil {
+                Button("Couldn’t check. Try again") { files.refresh() }.foregroundStyle(Theme.del).buttonStyle(.plain)
+            } else if old, late {
+                Text("Updating…")
+            } else if f.status == "A" || f.status == "D" {
+                Text(f.status == "A" ? "New file" : "Deleted")
+            }
+            if f.added > 0 { Text("+\(f.added)").monospacedDigit().foregroundStyle(Theme.add) }
+            if f.removed > 0 { Text("−\(f.removed)").monospacedDigit().foregroundStyle(Theme.del) }
         }
-        .font(.caption2.monospaced())
-        .padding(.trailing, 12)
-        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-        .background(bg)
+        .font(.caption)
+        .foregroundStyle(Theme.ink3)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 32)
+    }
+
+    /// To where you left this file. Called as its first line is laid out: any sooner and there is nothing to scroll to.
+    private func place(_ go: @escaping @MainActor (Int) -> Void) {
+        guard placed != path else { return }
+        placed = path
+        if let line = files.places[path] { Task { @MainActor in go(line) } }
+    }
+
+    @ViewBuilder private func content(old: Bool, go: @escaping @MainActor (Int) -> Void) -> some View {
+        if let d = files.diffs[path] {
+            if d.binary {
+                said("A binary file. Open it on the \(Desktop.word) to look at it.")
+            } else if d.rows.isEmpty {
+                let f = files.file(path)
+                said(files.list?.source == "host" && f?.patch == nil && (f?.added ?? 0) + (f?.removed ?? 0) > 0 ? "The host doesn’t send changes this long. Open the pull request in the browser to see them." : "No line changes in this file.")
+            } else {
+                let whole = DiffRow.whole(d.rows)
+                let mine = comments.filter { $0.path == path }
+                ForEach(d.rows) { r in
+                    VStack(alignment: .leading, spacing: 0) {
+                        DiffRowView(row: r, whole: whole)
+                        if !mine.isEmpty { ForEach(PRView.comments(at: r.line, mine)) { c in note(c) } }
+                    }
+                    // It may not be the file's changes any more: it steps back until the new ones are here.
+                    .opacity(old ? 0.45 : 1)
+                    .animation(.easeOut(duration: 0.14).delay(old ? 0.25 : 0), value: old)
+                    .onAppear { if r.id == d.rows.first?.id { place(go) } }
+                }
+                if d.truncated { said("This file is long, so only its first part is here. Open it on the \(Desktop.word) to see all of it.") }
+            }
+        } else if let e = files.failed[path] ?? (files.list == nil ? files.error : nil) {
+            VStack(spacing: 12) {
+                Text(e).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+                Button("Try again") { files.open(path) }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity).padding(24)
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+        }
+    }
+
+    private func said(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(24)
     }
 
     private func note(_ c: PrComment) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(c.user).font(.caption.bold())
             Text(c.body).font(.footnote).fixedSize(horizontal: false, vertical: true)
-            if let ask { Button("Ask crew: answer") { ask(c) }.font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain) }
+            if let ask { Button("Ask crew to answer") { ask(c) }.font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain).padding(.top, 2) }
         }
-        .padding(9)
-        .frame(width: 300, alignment: .leading)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(alignment: .leading) { Theme.wait.frame(width: 3) }
-        .padding(.leading, 44)
-        .padding(.vertical, 4)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+        .padding(.leading, DiffRowView.gutter)
+        .padding(.trailing, 16)
+        .padding(.vertical, 6)
+    }
+}
+
+/// A row of a diff, as on the Mac: one line number (the new one, or the old one on a removed line), the sign, and the
+/// code, wrapped. Unchanged lines get a faint zebra band on every other line (owner's pick 2026-12-06, same as the Mac's
+/// .df-line.z). A file that is all new, or gone, is plain code with a thin edge instead of a wall of one colour.
+struct DiffRowView: View {
+    let row: DiffRow
+    let whole: DiffLine.Kind?
+    static let gutter: CGFloat = 54
+    /// One line longer than this (a minified file) is cut, with how much more there is.
+    private static let long = 2000
+
+    var body: some View {
+        let l = row.line
+        if row.kind == .gap {
+            Text(row.text).font(.caption2).foregroundStyle(Theme.ink3).lineLimit(1)
+                .padding(.leading, Self.gutter).padding(.trailing, 16)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text("\(l.newNo ?? l.oldNo ?? 0)").fixedSize().frame(width: 36, alignment: .trailing).foregroundStyle(Theme.ink4)
+                Text(whole != nil ? "" : l.kind == .add ? "+" : l.kind == .del ? "−" : "").fixedSize().frame(width: Self.gutter - 36).foregroundStyle(l.kind == .add ? Theme.add : Theme.del)
+                    .accessibilityLabel(l.kind == .add ? "added" : l.kind == .del ? "removed" : "")
+                Text(words).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.caption2.monospaced())
+            // A wrapped line's rows are as far apart as two lines are.
+            .lineSpacing(4)
+            .padding(.vertical, 2)
+            .padding(.trailing, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ground)
+            .overlay(alignment: .leading) { if let whole { (whole == .add ? Theme.add : Theme.del).opacity(0.55).frame(width: 3) } }
+        }
+    }
+
+    private var words: String {
+        let t = row.text
+        if t.isEmpty { return " " }
+        guard t.utf8.count > Self.long else { return t }
+        return t.prefix(Self.long) + "… \((t.count - Self.long).formatted()) more characters"
+    }
+
+    private var ground: Color {
+        if whole != nil { return .clear }
+        switch row.line.kind {
+        case .add: return Theme.add.opacity(0.12)
+        case .del: return Theme.del.opacity(0.12)
+        default: return PRView.zebra(row.line) ? Theme.ink.opacity(0.035) : .clear
+        }
     }
 }
 
@@ -645,6 +816,9 @@ struct LocalChangesView: View {
     @Environment(AppStore.self) private var store
     let taskId: String
     let repo: RepoChanges
+    @State private var files: PRFiles?
+
+    private var fresh: FilesFresh { FilesFresh(files: files, taskId: taskId, sig: repo.branch ?? "") }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -652,18 +826,15 @@ struct LocalChangesView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(repo.folderName): not in a pull request yet").font(.headline)
-                        Text([repo.branch.map { "\($0) → \(repo.baseBranch)" }, repo.uncommitted.map { "\($0) not committed" }, repo.behind.map { "\($0) behind \(repo.baseBranch)" }].compactMap { $0 }.joined(separator: " · "))
+                        Text([repo.branch.map { "\($0) → \(repo.baseBranch)" }, repo.behind.map { "\($0) behind \(repo.baseBranch)" }].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(Theme.ink3)
                     }
-                    FilesListView(files: repo.files, comments: [], empty: "No file changes yet.") { f in
-                        guard let api = store.api else { throw URLError(.notConnectedToInternet) }
-                        return try await api.get("/api/tasks/\(taskId)/changes/file?" + MacAPI.query(["folder": repo.folderName, "path": f.path]))
-                    }
+                    if let files { FilesListView(files: files, comments: [], empty: "No file changes yet.", fresh: fresh) }
                 }
                 .padding(16)
             }
             if repo.inPlace != true {
-                Button { Task { await store.askCrew(taskId: taskId, PRView.Ask.openPr(folder: repo.folderName)) } } label: { Text("Ask crew: open a PR").frame(maxWidth: .infinity) }
+                Button { Task { await store.askCrew(taskId: taskId, PRView.Ask.openPr(folder: repo.folderName)) } } label: { Text("Ask crew to open a PR").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).tint(Theme.work).controlSize(.large)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .overlay(alignment: .top) { Theme.line.frame(height: 1) }
@@ -672,6 +843,8 @@ struct LocalChangesView: View {
         .screenBackground()
         .navigationTitle(repo.folderName)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if files == nil { files = PRFiles(task: taskId, repo: repo, store: store) } }
+        .modifier(fresh)
     }
 }
 

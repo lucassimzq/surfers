@@ -1642,6 +1642,9 @@ export async function startApp(opts: AppOptions = {}) {
     // The PR workspace (pr-workspace.tsx, docs/phone-api.md): changes straight from the task's copy, PR details from the host.
     ['GET', /^\/api\/tasks\/([\w-]+)\/changes$/, async (m) => orch.taskChanges(m[1])],
     ['GET', /^\/api\/tasks\/([\w-]+)\/changes\/file$/, async (m, _b, url) => orch.taskFileDiff(m[1], url.searchParams.get('folder') || '', url.searchParams.get('path') || '')],
+    // Every file's diff in one go; max: the most text to send, for a phone away from home.
+    ['GET', /^\/api\/tasks\/([\w-]+)\/changes\/diffs$/, async (m, _b, url) => orch.taskDiffs(m[1], url.searchParams.get('folder') || '', Number(url.searchParams.get('max')) || undefined)],
+    ['GET', /^\/api\/prs\/([\w-]+)\/diffs$/, async (m, _b, url) => orch.prDiffs(m[1], Number(url.searchParams.get('max')) || undefined)],
     ['GET', /^\/api\/prs\/([\w-]+)\/changes$/, async (m) => orch.prChanges(m[1])],
     ['GET', /^\/api\/prs\/([\w-]+)\/file$/, async (m, _b, url) => orch.prFileDiff(m[1], url.searchParams.get('path') || '')],
     // What a pull request link in a chat shows when you point at it.

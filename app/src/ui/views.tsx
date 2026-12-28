@@ -28,7 +28,7 @@ import { FormCard } from './forms';
 import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
-import { ArtifactWindow, closeArtifactFor } from './artifact-window';
+import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
 import { OverlapLine } from './copy-ui';
 import { PrsListPill, PrsPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
 import { PrWorkspaceHost } from './pr-workspace';
@@ -391,13 +391,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       {plain && madeBy(lead).filter((id) => id !== ctx.taskId).map((id) => (
         <ArtifactWindow key={id} chat={'task:' + id} msgs={taskMessages(ctx.snap.messages, id).filter((m) => m.role === 'artifact' || m.role === 'assistant')} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
       ))}
-      {/* The bot chat's PRs pill: direct open pull requests of the bot, with an optional "All open" toggle if group threads have others. */}
+      {/* The bot chat's PRs pill: direct open pull requests of the bot; + in the viewer adds the project's others. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'lead:' + project.id}
         prs={projectDirectPrs(ctx.snap, project.id)}
         allPrs={projectOpenPrs(ctx.snap, project.id)}
-        scopeLabel="This chat"
         tasks={[]}
         ask={(taskId, prId, what, text) => prTap({ id: taskId }, prId, what, text, 'Sent to the crew')}
       />
@@ -1917,7 +1916,6 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
           chat={'task:' + t.id}
           prs={prs}
           allPrs={projectOpenPrs(ctx.snap, t.projectId)}
-          scopeLabel="This task"
           tasks={[t]}
           ask={(taskId, prId, what, text) => prTap({ id: taskId }, prId, what, text, taskId === t.id ? undefined : 'Sent to the crew')}
         />
@@ -1951,7 +1949,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     closeArtifactFor('task:' + taskId);
     onComputerRef.current?.(true);
   }, [taskId]);
-  useEffect(() => () => closeArtifactFor('task:' + taskId), [taskId]);
+  useEffect(() => closeOnLeave(() => closeArtifactFor('task:' + taskId)), [taskId]);
   useEscape(showComputer, () => {
     onComputer?.(false);
     return true;
