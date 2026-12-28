@@ -234,6 +234,21 @@ describe('the profiles a window keeps', () => {
     expect(dropped).toEqual(['ra_1']);
   });
 
+  it('catches up soon with a computer that comes back online', async () => {
+    const host = (online: boolean) => [account('ra_1', { host: { id: 'dev_ra_1', name: 'Home', online } } as Partial<RemoteAccountView>)];
+    keeper.setAccounts(host(true));
+    keeper.refresh();
+    feed(null).answer(snap('Work'));
+    await wait(LOAD_AFTER_MS);
+    keeper.setAccounts(host(false));
+    feed('ra_1').fail();
+    await wait(60_000);
+    expect(feed('ra_1').asked).toBe(1);
+    keeper.setAccounts(host(true));
+    await wait(LOAD_AFTER_MS);
+    expect(feed('ra_1').asked).toBe(2);
+  });
+
   it('asks nothing of a computer that is offline or too old', async () => {
     const off = [account('ra_1', { host: { id: 'd', name: 'x', online: false } } as Partial<RemoteAccountView>), account('ra_2', { host: { id: 'e', name: 'y', online: true, tooOld: true } } as Partial<RemoteAccountView>)];
     keeper.setAccounts(off);

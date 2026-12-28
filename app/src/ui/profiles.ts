@@ -156,6 +156,7 @@ export class ProfileKeeper<P> {
 
   /** The accounts as they are now. One that was removed, signed out or refused loses everything kept of it at once. */
   setAccounts(list: RemoteAccountView[]): void {
+    const could = new Set(this.accounts.filter(ready).map((a) => a.id));
     this.accounts = list;
     for (const k of [...this.kept.values()]) {
       if (!k.id) continue;
@@ -165,6 +166,8 @@ export class ProfileKeeper<P> {
         continue;
       }
       if (!a.host?.online) continue;
+      // Back after it was offline: caught up soon, not after the long wait that not answering gave it.
+      if (ready(a) && !could.has(a.id)) k.next = Math.min(k.next, this.now() + LOAD_AFTER_MS);
       if (!k.host) k.host = a.host.id;
       else if (k.host !== a.host.id) {
         this.restart(k.id);
