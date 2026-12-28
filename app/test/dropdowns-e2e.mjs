@@ -59,7 +59,7 @@ try {
   const tried = new Map();
   const press = async (b) => { await page.mouse.move(b.x, b.y); await page.mouse.down(); await wait(70); await page.mouse.up(); await wait(280); };
   /** Presses every opener in `scope` whose float isn't checked yet. `only` picks them. */
-  const all = async (screen, only = '[aria-haspopup="menu"], [aria-haspopup="dialog"], [aria-haspopup="listbox"], .pill[aria-expanded], .me-btn, .su-strip', atLeast = 1) => {
+  const all = async (screen, only = '[aria-haspopup="menu"], [aria-haspopup="dialog"], [aria-haspopup="listbox"], .pill[aria-expanded], .me-btn[aria-expanded], .su-strip', atLeast = 1) => {
     const els = await page.locator(only).elementHandles();
     let n = 0;
     for (const el of els) {
@@ -89,7 +89,6 @@ try {
   };
 
   // ---- A project's chat, its job, its pull requests, its settings. ----
-  await page.locator('.rail-btn[data-space="projects"]').click();
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.fill('build an artifact in a task'); await msg.press('Enter');
@@ -107,8 +106,7 @@ try {
   await page.locator('.task-panel .artifact-card').first().click(); await page.locator('.aw.aw-full').waitFor(); await wait(400);
   await all('artifact', '.aw [aria-haspopup]', 1);
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
-  // ---- Crews: a group and its thread. ----
-  await page.locator('.rail-btn[data-space="crews"]').click();
+  // ---- A group and its thread. ----
   await page.locator('[data-group="Launch"]').first().click();
   const gbox = page.getByRole('textbox', { name: /Message Launch/ });
   await gbox.fill('@Gus make an artifact'); await gbox.press('Enter');
@@ -118,21 +116,20 @@ try {
   // The model of a crew member you tag, over the message box.
   await page.locator('.g-panel').getByRole('button', { name: 'Close thread' }).click(); await wait(300);
   // ---- Settings: each AI's More. ----
-  await page.locator('.side-gear').click(); await page.locator('.set-nav').waitFor(); await wait(400);
+  await page.locator('.side-foot [data-open-settings]').click(); await page.locator('.set-nav').waitFor(); await wait(400);
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI', exact: true }).click(); await wait(500);
   await all('Settings, AI', '.setwin [aria-haspopup="menu"]', 1);
   await page.keyboard.press('Escape'); await wait(300);
 
   // Another button's menu still opens in one press while a menu is up, and a right-click moves a row's menu.
-  await page.locator('.rail-btn[data-space="crews"]').click();
   const row = page.locator('.side-scroll .prow').first();
   await row.click({ button: 'right' }); await page.locator('.ctx-menu').waitFor();
   const first = await page.locator('.ctx-menu').boundingBox();
   const rb = await row.boundingBox();
-  await page.mouse.click(rb.x + 30, rb.y + 30, { button: 'right' }); await wait(300);
+  await page.mouse.click(rb.x + 60, rb.y + 30, { button: 'right' }); await wait(300);
   const second = await page.locator('.ctx-menu').boundingBox();
   assert.ok(second && Math.abs(second.x - first.x) > 5, 'a second right-click on a row opens its menu at the pointer again');
-  const plus = await page.locator('.side-bar [aria-label="New"]').boundingBox();
+  const plus = await page.locator('.side-foot [aria-label="New"]').boundingBox();
   await press({ x: plus.x + 18, y: plus.y + 18 });
   assert.equal(await page.getByRole('menuitem', { name: /New crew member/ }).count(), 1, 'pressing another menu button opens that one');
   await page.keyboard.press('Escape');

@@ -8,33 +8,8 @@ import {
 import type { Ctx } from "./App";
 import { api } from "./api";
 import { toast } from "./menu";
-import { Icon } from "./ui";
 import { PickRow, SetRow } from "./set-row";
-import { isMac, isWindows, keys } from "./platform";
-
-/**
- * The gear at the bottom of the sidebar. It opens Settings. An update waiting for you is in Settings, About,
- * not a dot on this button.
- */
-export function SettingsGear({
-  ctx,
-  onSettings,
-}: {
-  ctx: Ctx;
-  onSettings: () => void;
-}) {
-  useUpdatedNote(ctx.snap.appUpdate);
-  return (
-    <button
-      className="iconbtn side-gear"
-      aria-label="Settings"
-      data-tip={`Settings  ${keys("⌘,")}`}
-      onClick={onSettings}
-    >
-      <Icon name="settings" />
-    </button>
-  );
-}
+import { isMac, isWindows } from "./platform";
 
 /** A new build of this app is ready to restart. Shown in Settings, About, not on the sidebar. */
 export function DaemonUpdateNotice({ ctx }: { ctx: Ctx }) {
@@ -68,7 +43,7 @@ export function DaemonUpdateNotice({ ctx }: { ctx: Ctx }) {
 }
 
 /** After an update: "Surfers updated to 0.2.0" once. */
-function useUpdatedNote(u: AppUpdateState | undefined) {
+export function useUpdatedNote(u: AppUpdateState | undefined) {
   const up = u?.updated;
   useEffect(() => {
     if (!up || up.seen) return;

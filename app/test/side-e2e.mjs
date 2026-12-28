@@ -1,16 +1,15 @@
-// Crews and Projects (owner's pick 2026-12-20), on the fake engine:
-//   - a mini capsule on the sidebar's left edge picks Crews (who you talk to: crew with no repo, and groups) or
-//     Projects (crew with a repo): two dots that grow into two round buttons when pointed at (owner's pick
-//     2026-12-21), and it marks what waits in the other space;
-//   - Projects lists each project as a heading you can fold, with its jobs under it: one line each, status and title,
-//     in sections (Needs you, Ready, Working, Idle, Resolved), with when each task last replied;
-//   - there is no row of job tabs any more, in the project's chat or in an open job;
-//   - each space remembers what you had open, and the rail follows whatever opens (⌘K, a card in a chat);
-//   - ⌘\ closes the sidebar and opens it again at its width (the rest of that is in corners-e2e);
-//   - every measure is taken from the page: faces, status marks, names and titles line up to the pixel, and each
-//     icon is centred in its button from its drawn pixels.
+// The sidebar's one list (owner's pick 2026-12-28, "Quiet top"), on the fake engine:
+//   - at the top left only the button that closes it, on the traffic lights' line; you, Search and New at the foot;
+//   - Pinned, Crews, Projects and Apps; all but Pinned fold, and a folded one still shows the chat you are in and says
+//     what waits inside;
+//   - a row is one line: a face, a name, and the yellow mark or a count, never both; its time and pin show on hover;
+//   - a project shows its tasks under it: all of them in the one you are in, only what needs you in the others; what
+//     rests waits behind one line;
+//   - what needs you further down is named by a small pill that goes there;
+//   - every measure is taken from the page: faces, marks, names and titles line up to the pixel, and each icon is
+//     centred in its button from its drawn pixels.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
-// Run: npm run build && node test/spaces-e2e.mjs   (or make spaces-e2e)
+// Run: npm run build && node test/side-e2e.mjs   (or make side-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
@@ -21,7 +20,7 @@ import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-spaces-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-side-'));
 const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots, { recursive: true });
 const repo = (name) => {
   const dir = path.join(root, name); fs.mkdirSync(dir);
@@ -99,63 +98,77 @@ try {
     await page.emulateMedia({ colorScheme: 'light' });
     await wait(150);
   };
-  const rail = (s) => page.locator(`.rail-btn[data-space="${s}"]`);
   const away = async () => { await page.mouse.move(700, 500); await wait(450); };
-  const go = async (s) => { await rail(s).click(); await away(); };
-  const bg = (sel) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  const token = (name) => page.evaluate((n) => { const p = document.createElement('i'); p.style.background = `var(${n})`; document.querySelector('.side').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; }, name);
+  const crew = (name) => page.locator('.side .prow', { has: page.locator('.prow-name', { hasText: new RegExp('^' + name + '$') }) }).first();
+  const sect = (x) => page.locator(`.side-scroll > section[data-section="${x}"]`);
   const box = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
   const boxes = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; }));
   // The fold shows while the pointer is on its heading.
   const foldOf = async (name) => { await page.locator(`.pgroup.proj[data-project="${name}"] .proj-head`).hover(); await page.locator(`.pgroup.proj[data-project="${name}"] .proj-fold`).click(); };
   const names = (sel) => page.locator(sel).allInnerTexts().then((l) => l.map((x) => x.trim()));
-  const title = () => page.locator('nav.side').getAttribute('aria-label');
+  const textLeft = (l) => l.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
   const noSideways = async (what) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.side, .side-col, .side-scroll')].some((e) => e.scrollWidth > e.clientWidth + 1)), false, `nothing runs off sideways (${what})`);
 
-  // ---- Crews: who you talk to. No project, no job rows. ----
-  await rail('crews').waitFor();
-  await go('crews');
-  await page.locator('.side .prow', { hasText: 'Movie' }).first().click();
-  assert.equal(await title(), 'Crews');
-  assert.equal(await rail('crews').getAttribute('aria-pressed'), 'true');
-  assert.equal(await rail('projects').getAttribute('aria-pressed'), 'false');
-  assert.deepEqual((await names('.side-scroll .prow-name')).sort(), ['Family trip', 'Movie', 'Spending Tracker']);
-  assert.equal(await page.locator('.side .srow').count(), 0, 'no job rows in Crews');
-  assert.equal(await page.locator('.job-strip, .job-tab').count(), 0, 'no job tabs');
+  // ---- One list, in sections. ----
+  await crew('Movie').waitFor();
+  await crew('Movie').click();
+  await away();
+  assert.deepEqual(await names('.side-h-fold'), ['Crews', 'Projects'], 'no heading for what is empty');
+  assert.deepEqual((await names('[data-section="crews"] .prow-name')).sort(), ['Family trip', 'Movie', 'Spending Tracker']);
+  assert.deepEqual((await names('[data-section="projects"] .prow-name')).sort(), ['Harbour', 'Lantern', 'Surfers']);
+  assert.equal(await page.locator('.side .srow').count(), 0, 'no tasks before there are any');
 
-  // One top line, 26px down across the whole window: the traffic lights (x 20-80, drawn by the Mac), the button that
-  // closes the sidebar (88-124), the switch, Search and New, and the chat's own pill.
-  const track = await box('.rail-tabs');
-  near(track.l, 132, 'the switch starts 8px after the sidebar\'s button'); near(track.h, 36, 'the switch is 36px tall'); near(track.cy, 26, 'the switch is on the top line');
-  assert.equal(await page.locator('.rail-tabs').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '999px', 'a capsule');
-  const btns = await boxes('.rail-btn');
-  assert.equal(btns.length, 2);
-  for (const b of btns) (near(b.w, 32, 'switch button width'), near(b.h, 28, 'switch button height'), near(b.cy, 26, 'switch button on the top line'));
-  near(btns[0].l - track.l, 4, 'first button 4px in'); near(track.r - btns[1].r, 4, 'last button 4px in'); near(btns[1].l - btns[0].r, 2, 'buttons 2px apart');
-  assert.equal(await bg('.rail-drop'), await token('--sel'), 'the list you are in is filled');
-  const plus = await box('.side-bar .iconbtn[aria-label="New"]');
-  const search = await box('.side-bar .iconbtn[aria-label="Search"]');
-  near(plus.cy, 26, 'New is on the top line'); near(search.cy, 26, 'Search is on the top line');
-  near(plus.cx, 276, 'New is centred on the badges\' line'); near(search.cx, 232, 'Search is 8px before New');
+  // The top left: beside the traffic lights (x 20-80, drawn by the Mac) one button and nothing else, 26px down on the
+  // line of the chat's own pill.
+  const toggle = await box('.side-toggle');
+  near(toggle.l, 88, 'the sidebar\'s button starts 8px after the lights'); near(toggle.w, 36, 'its size'); near(toggle.cy, 26, 'on the top line');
   near((await box('.head-pill')).cy, 26, 'the chat\'s pill is on the top line');
-  // The rows: 8px in on both sides, and New ends 4px inside them.
-  const face = await box('.side-scroll .prow .prow-av');
-  const row0 = await box('.side-scroll .prow');
-  near(row0.l, 8, 'rows start 8px in'); near(row0.r, 294, 'rows end 8px before the edge'); near(face.l, 16, 'faces start 8px into the row');
-  near(row0.t, 56, 'the first row starts 4px under the top band');
-  // You, at the bottom left, on the same lines: your face under the faces, Settings under New. No plan usage there.
-  const me0 = await box('.side .me .avatar, .side .me-btn .ra-tile');
-  const gear0 = await box('.side .side-gear');
-  near(me0.cx, 28, 'your face is on the marks\' line'); near(gear0.cx, 276, 'Settings is under New'); near(me0.cy, gear0.cy, 'your face and Settings are level');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.side button, .side-toggle')].filter((b) => b.getBoundingClientRect().top < 52).length), 1, 'one button in the top row');
+  // The foot: you on the faces' line, Search and New at the right, 8px from the edges and from each other.
+  const me0 = await box('.side .me-btn .avatar'), search = await box('.side-foot [aria-label="Search"]'), plus = await box('.side-foot [aria-label="New"]');
+  near(me0.cx, 28, 'your face is on the faces\' line'); near(plus.cx, 276, 'New is on the marks\' line'); near(plus.l - search.r, 8, 'Search is 8px before New');
+  near(plus.w, 36, 'New is 36px'); near(search.w, 36, 'Search is 36px'); near(820 - plus.b, 8, 'New sits as far from the bottom as from the side');
+  near(me0.cy, plus.cy, 'your face and New are level'); near(search.cy, plus.cy, 'Search and New are level');
   assert.equal(await page.locator('.side-foot [data-usage-dock], .side-foot .ring').count(), 0, 'no plan usage at the bottom left');
-  await shoot('crews');
-  await noSideways('Crews');
+  // The rows.
+  const row0 = await box('[data-section="crews"] .prow'), face = await box('[data-section="crews"] .prow-av'), head0 = await box('[data-section="crews"] .side-h');
+  near(row0.l, 8, 'rows start 8px in'); near(row0.r, 294, 'rows end 8px before the edge'); near(row0.h, 40, 'a row is 40px'); near(head0.t, 56, 'the first heading starts 4px under the top band');
+  near(face.w, 28, 'a face is 28px');
+  for (const f of await boxes('.side-scroll .prow-av')) near(f.cx, 28, 'every face centres 28px in');
+  for (const n of await page.locator('.side-scroll .prow-name').all()) near(await textLeft(n), 52, 'every name starts at 52px');
+  near(await textLeft(page.locator('.side .me-t b')), 52, 'and so does yours');
+  for (const h of await page.locator('.side-h-fold > span').all()) near(await textLeft(h), 14, 'headings start where the faces do');
+  // Pointing at a row: when it last said something and the pin, at its end, and its last words beside it.
+  assert.equal(await crew('Movie').locator('.prow-when').isVisible(), false, 'no time at rest');
+  await crew('Movie').hover();
+  assert.ok(await crew('Movie').locator('.prow-when').isVisible() && await crew('Movie').locator('.prow-pinbtn').isVisible(), 'the time and the pin show');
+  near((await crew('Movie').boundingBox()).height, 40, 'the row keeps its height');
+  await page.locator('.tip-bubble.on').waitFor();
+  assert.ok((await page.locator('.tip-bubble').boundingBox()).x >= 294, 'the tip is beside the row, not over the next one');
+  // + on a heading adds to that section, on the marks' line.
+  await page.locator('[data-section="crews"] .side-h').hover();
+  near((await box('[data-section="crews"] .side-h-add')).cx, 276, 'the heading\'s + is on the marks\' line');
+  await page.locator('[data-section="crews"] .side-h-add').click();
+  assert.deepEqual((await names('.ctx-menu [role=menuitem] > span:first-child, .ctx-menu [role=menuitem]')).map((x) => x.split('\n')[0]).filter((x, i, l) => l.indexOf(x) === i).slice(0, 2), ['New crew member', 'New group']);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-section="projects"] .side-h').hover();
+  await page.locator('[data-section="projects"] .side-h-add').click();
+  await page.locator('.dialog h1', { hasText: 'New project' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.dialog').waitFor({ state: 'detached' });
+  // New at the foot has all three, and opens upwards.
+  await page.locator('.side-foot [aria-label="New"]').click();
+  await page.locator('.ctx-menu').waitFor();
+  const menuText = await page.locator('.ctx-menu').innerText();
+  for (const w of ['New crew member', 'New group', 'New project']) assert.ok(menuText.includes(w), w);
+  await wait(300);
+  assert.ok((await box('.ctx-menu')).b <= plus.t, 'the menu is above its button');
+  await page.keyboard.press('Escape');
+  await away();
+  await shoot('list');
+  await noSideways('the list');
 
   // ---- Projects: a job starts in a project's chat; the fake engine runs it to Ready. ----
-  await go('projects');
-  assert.equal(await title(), 'Projects');
-  assert.equal(await rail('projects').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual((await names('.side-scroll .proj-head .prow-name')).sort(), ['Harbour', 'Lantern', 'Surfers']);
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.waitFor();
@@ -176,54 +189,56 @@ try {
   await page.mouse.move(900, 600);
   await wait(600);
 
-  // Under Surfers, in sections: needs you, ready, working, idle and resolved, the latest reply on top. The last two start folded.
+  // Under Surfers: what needs you, ready, working, the latest reply on top, then one line for what rests.
   const surfersBlock = page.locator('.pgroup.proj[data-project="Surfers"]');
-  const heads = () => surfersBlock.locator('.ssec-h').evaluateAll((els) => els.map((e) => `${e.children[0].textContent} ${e.children[1].textContent} ${e.getAttribute('aria-expanded')}`));
-  assert.deepEqual(await heads(), ['Needs you 2 true', 'Ready 2 true', 'Working 2 true', 'Idle 2 false', 'Resolved 24 false']);
   const order = await surfersBlock.locator('.srow.job[data-job]').evaluateAll((els) => els.map((e) => e.dataset.job));
   assert.deepEqual(order, ['x-need', 'x-stop', real.id, 'x-ready', 'x-work1', 'x-work2']);
-  assert.equal(await page.locator('.pgroup.proj:not([data-project="Surfers"]) .srow').count(), 0, 'only the project you are in lists its tasks');
+  const rest = surfersBlock.locator('.srow.rest');
+  assert.equal((await rest.locator('.srow-name').innerText()).trim(), '26 idle and resolved');
+  assert.equal(await rest.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('.pgroup.proj[data-project="Harbour"] .srow').count(), 0, 'another project lists only what needs you');
+  assert.deepEqual(await page.locator('.pgroup.proj[data-project="Lantern"] .srow').evaluateAll((els) => els.map((e) => e.dataset.job)), ['k-need']);
+  assert.equal(await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head .need-mark').count(), 0, 'the task says it, so its project does not');
   // A mark per state, never two alike.
   const markOf = (id) => job(id).locator('.sicon').getAttribute('class');
   assert.match(await markOf('x-need'), /mk-needs/); assert.match(await markOf('x-stop'), /mk-failed/); assert.match(await markOf('x-ready'), /mk-ready/); assert.match(await markOf('x-work1'), /mk-working/);
-  // One line, 32px, or two when it is yours to act on; every row says when it last replied.
+  // One line each. When it last replied and what it says show when you point at it.
   const rows = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job]');
-  const two = await surfersBlock.locator('.srow.job[data-job]').evaluateAll((els) => els.map((e) => e.classList.contains('two')));
-  rows.forEach((r, i) => near(r.h, two[i] ? 50 : 32, 'row height'));
-  assert.equal(await job('x-stop').locator('.srow-says').innerText(), 'The signing profile has expired.');
-  assert.equal(await surfersBlock.locator('[data-section="working"] .srow-says').count(), 0, 'no second line on a working task');
-  assert.equal(await surfersBlock.locator('.srow.job[data-job] .srow-at').count(), rows.length);
+  for (const r of rows) near(r.h, 32, 'row height');
+  assert.equal(await job('x-stop').locator('.srow-at').isVisible(), false);
+  await job('x-stop').hover();
   assert.equal(await job('x-stop').locator('.srow-at').innerText(), '3h');
-  for (const t of await boxes('.pgroup.proj[data-project="Surfers"] .srow-at')) near(t.r, 285, 'times end on one line');
+  await page.locator('.tip-bubble.on').waitFor();
+  assert.equal(await page.locator('.tip-bubble').innerText(), 'The signing profile has expired.');
+  await page.mouse.move(900, 600);
   // The mark sits under the project's face, the title under its name, and both on one line with the time.
-  const headFace = await box('.pgroup.proj[data-project="Surfers"] .proj-head .avatar');
+  const headFace = await box('.pgroup.proj[data-project="Surfers"] .proj-head .prow-av');
   const headName = await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head .prow-name').evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
   const marks = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] > .sicon');
-  const tops = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] .srow-top');
   const titles = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] .srow-name');
-  near(headFace.w, 24, 'a project\'s face is 24px');
-  for (const m of marks) (near(m.cx, headFace.cx, 'status mark under the project\'s face'), near(m.w, 24, 'status box'));
-  marks.forEach((m, i) => near(m.cy, tops[i].cy, 'mark, title and time on one line'));
+  near(headFace.w, 28, 'a project\'s face is 28px');
+  for (const m of marks) (near(m.cx, headFace.cx, 'status mark under the project\'s face'), near(m.w, 28, 'status box'));
+  marks.forEach((m, i) => near(m.cy, titles[i].cy, 'mark and title on one line'));
   for (const t of titles) near(t.l, headName, 'task title under the project\'s name');
-  // A section's words start where the marks' circles do.
-  const firstWord = await box('.pgroup.proj[data-project="Surfers"] .ssec-h > span');
-  near(firstWord.l, 20, 'section names start 20px in');
-  // A long title is cut before the time.
-  const long = await job('x-work2').evaluate((el) => { const n = el.querySelector('.srow-name'); return { cut: n.scrollWidth > n.clientWidth, r: n.getBoundingClientRect().right, at: el.querySelector('.srow-at').getBoundingClientRect().left }; });
-  assert.ok(long.cut && long.r <= long.at - 5.5, 'a long title is cut before the time');
-  near(marks[0].cx, 28, 'faces and status marks centre 28px from the edge'); near(headName, 48, 'names and titles start at 48px');
-  // The heading: face and name on one line, 36px tall; the fold shows at its end while you point at it, a 28px round target.
+  near(await textLeft(rest.locator('.srow-name')), headName, 'and so does the line for what rests');
+  // A long title is cut before the row's end.
+  const long = await job('x-work2').evaluate((el) => { const n = el.querySelector('.srow-name'); return { cut: n.scrollWidth > n.clientWidth, r: n.getBoundingClientRect().right }; });
+  assert.ok(long.cut && long.r <= 285.5, 'a long title is cut before the edge');
+  near(marks[0].cx, 28, 'faces and status marks centre 28px from the edge'); near(headName, 52, 'names and titles start at 52px');
+  // The project's row; the fold shows at its end while you point at it, a 28px round target, with the pin before it.
   await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head').hover();
   const head = await box('.pgroup.proj[data-project="Surfers"] .proj-head');
   const fold = await box('.pgroup.proj[data-project="Surfers"] .proj-fold');
-  near(head.h, 36, 'a project heading is 36px');
+  near(head.h, 40, 'a project\'s row is 40px');
   near(fold.w, 28, 'fold width'); near(fold.h, 28, 'fold height'); near(fold.cx, 276, 'the fold is on the badges\' line');
   near(fold.cy, head.cy, 'fold on the heading\'s middle'); near(headFace.cy, head.cy, 'face on the heading\'s middle');
-  near((await box('.pgroup.proj[data-project="Surfers"] .ssec-h')).t, head.b + 4, 'the first section sits 4px under its project');
+  const pin = await box('.pgroup.proj[data-project="Surfers"] .prow-pinbtn');
+  near(pin.w, 28, 'pin width'); near(fold.l - pin.r, 4, 'the pin sits 4px before the fold'); near(pin.cy, head.cy, 'pin on the row\'s middle');
+  near((await box('.pgroup.proj[data-project="Surfers"] .srow')).t, head.b, 'the first task sits right under its project');
   await page.mouse.move(900, 600);
   // How much is new in a job, at the end of its row: two replies since you last looked. Its title turns bold.
   assert.equal((await job('x-work1').locator('.nb').innerText()).trim(), '2');
-  near((await box('.srow.job[data-job="x-work1"] .nb')).r, 241, 'counts sit just before the time');
+  near((await box('.srow.job[data-job="x-work1"] .nb')).cx, 276, 'counts are on the marks\' line');
   assert.equal(await job('x-work1').locator('.srow-name').evaluate((el) => getComputedStyle(el).fontWeight), '600');
   assert.equal(await job('x-work2').locator('.nb').count(), 0, 'nothing new, no count');
   // Another reply: only the digit rolls. The badge stays where it is at the size it had, and at rest it is plain text.
@@ -303,35 +318,29 @@ try {
   await noSideways('Projects');
   await shoot('projects');
 
-  // Idle holds what is over and what nobody touched in two weeks, and says how many of those still wait for you.
-  const section = (s) => surfersBlock.locator(`[data-section="${s}"]`);
-  assert.equal(await section('idle').locator('.ssec-note').innerText(), '1 still waiting');
-  await section('idle').locator('.ssec-h').click();
+  // What rests: over, or nobody touched it in two weeks. The line says how many of those still wait for you.
+  assert.equal(await rest.locator('.ssec-note').innerText(), '1 still waiting');
+  await rest.click();
+  await away();
   assert.match(await markOf('x-merged'), /mk-idle/); assert.match(await markOf('x-old'), /mk-waiting/);
-  await shoot('projects-idle');
+  assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 20, 'the latest 20 resolved');
+  const all = surfersBlock.locator('.more', { hasText: 'Show all 24 resolved' });
+  near(await textLeft(all.locator('.srow-name')), headName, '"Show all" starts under the titles');
+  await shoot('rest-open');
+  await all.click();
+  assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 24);
   // Resolving the finished ones asks first, and leaves the one that waits alone.
   const resolved = [];
   await page.route('**/api/tasks/*/done', (r) => { resolved.push(r.request().url().split('/').at(-2)); return r.fulfill({ json: {} }); });
-  await section('idle').locator('.more', { hasText: 'Resolve 1 finished' }).click();
+  await surfersBlock.locator('.more', { hasText: 'Resolve 1 finished' }).click();
   assert.deepEqual(resolved, [], 'it asks first');
   await page.locator('.dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
   for (let i = 0; i < 50 && !resolved.length; i++) await wait(50);
   assert.deepEqual(resolved, ['x-merged']);
   await page.unroute('**/api/tasks/*/done');
   await page.locator('.dialog').waitFor({ state: 'detached' });
-  await section('idle').locator('.ssec-h').click();
-  assert.equal(await section('idle').locator('.srow.job').count(), 0, 'folded again');
-  // Resolved shows the latest 20 and offers the rest.
-  await section('resolved').locator('.ssec-h').click();
-  assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 20);
-  const all = section('resolved').locator('.more', { hasText: 'Show all 24' });
-  const allText = await all.locator('.srow-name').evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
-  near(allText, headName, '"Show all" starts under the titles');
-  await all.click();
-  assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 24);
-  await shoot('projects-resolved');
-  await section('resolved').locator('.ssec-h').click();
-  assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 0);
+  await rest.click();
+  assert.equal(await surfersBlock.locator('.srow.job[data-job]').count(), 6, 'folded again');
 
   // ---- An open job: it takes the chat's place, its row is the current one, and there are no tabs over it. ----
   await job(real.id).click();
@@ -341,62 +350,68 @@ try {
   assert.equal(await page.locator('.job-strip, .job-tab, .job-more').count(), 0, 'no job tabs over an open job');
   await shoot('job-open');
 
-  // ---- Each space remembers where you were; the rail brings you back. ----
-  await go('crews');
-  assert.equal(await title(), 'Crews');
-  assert.equal((await page.locator('.side .prow[aria-current="page"] .prow-name').innerText()).trim(), 'Movie');
-  assert.equal(await page.locator('.task-panel').count(), 0);
-  // Something is new in Projects (two replies in a job) and two jobs there need you: the switch counts what is new, and
-  // its name says both.
-  assert.equal((await rail('projects').locator('.rail-nb').innerText()).trim(), '2', 'the switch counts what is new in Projects');
-  assert.match(await rail('projects').getAttribute('aria-label'), /2 new · 2 need you/);
-  const nb = await box('.rail-btn[data-space="projects"] .rail-nb');
-  const pb = await box('.rail-btn[data-space="projects"]');
-  near(nb.r - pb.r, 12, 'the count hangs off the button\'s corner'); near(pb.t - nb.t, 10, 'and above it');
-  const branch = await box('.rail-btn[data-space="projects"] > svg');
-  assert.ok(nb.l >= branch.r + 2, 'clear of the icon');
-  await shoot('crews-with-mark');
-  await go('projects');
-  await page.locator('.task-panel').waitFor();
-  assert.equal(await job(real.id).getAttribute('aria-current'), 'page', 'back in the job you left');
-  assert.equal(await rail('projects').locator('.rail-need, .rail-nb').count(), 0, 'no mark on the space you are in');
-
-  // ---- Another project shows only its heading, which speaks for its tasks; its fold opens them beside yours. ----
+  // ---- Another project shows only what needs you; its fold opens the rest beside yours. ----
   const tasksIn = (name) => page.locator(`.pgroup.proj[data-project="${name}"] .srow.job[data-job]`);
-  assert.equal(await tasksIn('Harbour').count(), 0);
-  assert.equal(await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head .need-mark').count(), 1, 'a folded project shows that a task of its needs you');
-  assert.equal(await page.locator('.pgroup.proj[data-project="Harbour"] .proj-head .need-mark').count(), 0);
-  await shoot('projects-folded');
   await foldOf('Harbour');
   assert.equal(await tasksIn('Harbour').count(), 2);
   assert.equal(await page.locator('.task-panel').count(), 1, 'opening its list does not open the project');
   await page.reload();
   await tasksIn('Harbour').first().waitFor();
-  assert.equal(await title(), 'Projects', 'kept across a restart, and the list is the open task\'s');
   await foldOf('Harbour');
-  assert.equal(await tasksIn('Harbour').count(), 0);
-  // The one you are in folds too.
+  assert.equal(await tasksIn('Harbour').count(), 0, 'nothing there needs you');
+  // The one you are in folds too, and then its row speaks for its tasks: what needs you comes before the count.
   await foldOf('Surfers');
+  await away();
   assert.equal(await tasksIn('Surfers').count(), 0);
+  const surfersMark = await page.locator('.pgroup.proj[data-project="Surfers"] .row-mark').evaluateAll((els) => els.map((e) => e.firstElementChild.className));
+  assert.deepEqual(surfersMark, ['need-mark'], 'one mark, the yellow one');
+  near((await box('.pgroup.proj[data-project="Surfers"] .need-mark')).cx, 276, 'on the marks\' line');
   await foldOf('Surfers');
 
-  // ---- The rail follows whatever opens: ⌘K to a crew lands in Crews. ----
+  // ---- A folded section: the chat you are in stays, and the heading says what waits inside. ----
+  const fold1 = (x) => sect(x).locator('.side-h-fold').click();
+  await fold1('projects'); await away();
+  assert.deepEqual(await names('[data-section="projects"] .prow-name'), ['Surfers'], 'the chat you are in stays');
+  assert.equal(await sect('projects').locator('.side-h .need-mark').count(), 1, 'something folded away needs you');
+  near((await box('[data-section="projects"] .side-h .need-mark')).cx, 276, 'the heading\'s mark is on the marks\' line');
+  await fold1('crews'); await away();
+  assert.equal(await sect('crews').locator('.prow').count(), 0);
+  assert.equal(await sect('crews').locator('.row-mark').count(), 0, 'nothing waits in Crews');
+  await shoot('folded');
+  await page.reload();
+  await sect('crews').waitFor();
+  assert.equal(await sect('crews').locator('.prow').count(), 0, 'kept across a restart');
+  await fold1('crews'); await fold1('projects');
+  assert.equal(await sect('projects').locator('.prow').count(), 3);
+
+  // ---- What needs you further down is named by a pill that goes there, in its own strip so it covers no row. ----
+  await page.setViewportSize({ width: 1360, height: 520 });
+  await away();
+  await page.locator('.needs-below').waitFor();
+  const pill = await box('.needs-below'), listBox = await box('.side-scroll');
+  assert.ok(pill.t >= listBox.b, 'the pill is under the list, not over it');
+  near(pill.cx, 151, 'and in the middle of the sidebar'); near(pill.h, 28, 'the pill is 28px');
+  await shoot('needs-below');
+  for (let i = 0; i < 4 && (await page.locator('.needs-below').count()); i++) { await page.locator('.needs-below').click(); await wait(600); }
+  assert.equal(await page.locator('.needs-below').count(), 0, 'it goes once nothing below needs you');
+  const lantern0 = await box('.srow.job[data-job="k-need"]'), list1 = await box('.side-scroll');
+  assert.ok(lantern0.t >= list1.t && lantern0.b <= list1.b, 'what needs you came into view');
+  await page.setViewportSize({ width: 1360, height: 820 });
+  await page.locator('.side-scroll').evaluate((el) => (el.scrollTop = 0));
+
+  // ---- ⌘K to a crew, and its row is the open one. ----
   await page.keyboard.press(`${MOD}+k`);
   await page.keyboard.type('Spending');
   await page.keyboard.press('Enter');
   await page.getByRole('textbox', { name: 'Message Spending Tracker' }).waitFor();
-  assert.equal(await title(), 'Crews');
-  assert.equal(await rail('crews').getAttribute('aria-pressed'), 'true');
+  assert.equal(await crew('Spending Tracker').getAttribute('aria-current'), 'page');
 
-  // ---- Hiding the open project keeps you in Projects, on the next project (not thrown into Crews). ----
-  await go('projects');
+  // ---- Hiding the open project lands on the next project (not thrown into Crews). ----
   await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head').click();
   await page.getByRole('textbox', { name: 'Message Lantern' }).waitFor();
   await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Hide from sidebar' }).click();
   await page.locator('.pgroup.proj[data-project="Lantern"]').waitFor({ state: 'detached' });
-  assert.equal(await title(), 'Projects', 'still in Projects after hiding the open project');
-  assert.equal(await rail('projects').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.side .proj-head[aria-current="page"], .side .srow.job[aria-current="page"]').count(), 1, 'another project is open');
 
   // ---- Every icon in the sidebar is centred in its button, from its pixels. ----
@@ -416,97 +431,27 @@ try {
   }
   await page.emulateMedia({ colorScheme: 'light' });
 
-  // ---- The drop of glass behind the picked half: it slides over on any change, turns back midway, and rests exactly
-  //      behind the icon. The list changes at once. ----
-  await page.addInitScript(() => {
-    window.__slides = 0;
-    const play = Element.prototype.animate;
-    Element.prototype.animate = function (...a) { if (this.classList.contains('rail-drop')) window.__slides++; return play.apply(this, a); };
-  });
-  const slides = () => page.evaluate(() => window.__slides);
-  const moving = () => page.locator('.rail-drop').evaluate((el) => el.getAnimations().length);
-  const rests = async (s) => {
-    await page.waitForFunction(() => !document.querySelector('.rail-drop').getAnimations().length);
-    const d = await box('.rail-drop'); const b = await box(`.rail-btn[data-space="${s}"]`); const i = await box(`.rail-btn[data-space="${s}"] > svg`);
-    for (const k of ['l', 'r', 't', 'b']) near(d[k], b[k], `the drop fills the ${s} half (${k})`, 0.01);
-    near(d.cx, i.cx, `the drop is centred behind the ${s} icon`, 0.01); near(d.cy, i.cy, `the drop is centred behind the ${s} icon`, 0.01);
-  };
-  for (const s of ['crews', 'projects']) {
-    await go(s);
-    await rests(s);
-    await page.reload();
-    await page.locator('.side .prow').first().waitFor();
-    await wait(400);
-    assert.equal(await title(), s === 'crews' ? 'Crews' : 'Projects');
-    assert.equal(await slides(), 0, `nothing slides on launch (${s})`);
-    await rests(s);
-  }
-  // Clicked: the list is the other one in the same frame, with the drop still on its way. Clicked again halfway, it
-  // carries on from where it is.
-  const turn = await page.evaluate(async () => {
-    const btn = (s) => document.querySelector(`.rail-btn[data-space="${s}"]`);
-    const drop = document.querySelector('.rail-drop');
-    const now = () => { const m = new DOMMatrix(getComputedStyle(drop).transform); return { x: m.e, w: m.a, h: m.d }; };
-    btn('crews').click();
-    await new Promise((r) => requestAnimationFrame(r));
-    const title = document.querySelector('nav.side').getAttribute('aria-label');
-    const a = drop.getAnimations()[0];
-    a.pause(); a.currentTime = 110;
-    const before = now();
-    btn('projects').click();
-    await new Promise((r) => queueMicrotask(r));
-    const b = drop.getAnimations()[0];
-    b.pause(); b.currentTime = 0;
-    const after = now();
-    b.play();
-    return { title, before, after, fresh: a !== b };
-  });
-  assert.equal(turn.title, 'Crews', 'the list changes at once');
-  assert.ok(turn.fresh, 'the second click plays a new slide');
-  assert.ok(turn.before.x > 4 && turn.before.x < 30 && turn.before.w > 1.1 && turn.before.h < 1, `halfway it is stretched: ${JSON.stringify(turn.before)}`);
-  for (const k of ['x', 'w', 'h']) near(turn.after[k], turn.before[k], `it turns back from where it is (${k})`, 0.05);
-  await rests('projects');
-  // From elsewhere: a crew opened with ⌘K.
-  const n = await slides();
-  await page.keyboard.press(`${MOD}+k`);
-  await page.keyboard.type('Spending');
-  await page.keyboard.press('Enter');
-  await page.getByRole('textbox', { name: 'Message Spending Tracker' }).waitFor();
-  assert.equal(await slides(), n + 1, 'it slides when something else changes the list');
-  await rests('crews');
-  // Pressing gives the icon a push, never the mark on the corner.
-  const mark0 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
-  await rail('projects').hover(); await page.mouse.down(); await wait(200);
-  const mark1 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
-  near(mark1.cx, mark0.cx, 'the mark stays still while pressed', 0.01); near(mark1.w, mark0.w, 'the mark keeps its size while pressed', 0.01);
-  await page.mouse.up(); await away();
-  await rests('projects');
-  // Reduce motion: straight there. Reduce transparency: a flat fill.
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const m = await slides();
-  await rail('crews').click();
-  assert.equal(await moving(), 0, 'no slide with Reduce motion');
-  assert.equal(await slides(), m);
-  await rests('crews');
-  // As the page started. null would take over this computer's own setting, and GitHub's Macs have Reduce motion on.
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.evaluate(() => document.documentElement.classList.add('less-glass'));
-  assert.deepEqual(await page.locator('.rail-drop').evaluate((el) => { const c = getComputedStyle(el); return [c.backgroundImage, c.boxShadow, getComputedStyle(el.firstElementChild).display]; }), ['none', 'none', 'none'], 'flat with Reduce transparency');
-  await page.evaluate(() => document.documentElement.classList.remove('less-glass'));
-  await go('projects');
+  // ---- You, at the bottom left, open Settings. ----
+  await page.locator('.side-foot [data-open-settings]').click();
+  await page.locator('.set-nav').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.set-nav').waitFor({ state: 'detached' });
 
   // ---- ⌘\ closes the sidebar and opens it again as it was. ----
   await page.keyboard.press(`${MOD}+\\`);
   await wait(300);
   assert.equal(await page.locator('.side').evaluate((el) => getComputedStyle(el).display), 'none', 'closed, the sidebar is gone');
+  // What the list would say is on the button's corner, clear of its icon.
+  const corner = await box('.side-toggle .side-need, .side-toggle .side-nb'), glyph = await box('.side-toggle > svg');
+  assert.ok(Math.hypot(corner.cx - glyph.r, corner.cy - glyph.t) >= corner.w / 2 + 1.5, 'the mark is clear of the icon');
+  assert.ok(corner.t >= 0, 'and inside the window');
   await shoot('closed');
   await page.keyboard.press(`${MOD}+\\`);
   await wait(300);
-  assert.equal(await title(), 'Projects');
   near((await box('.side')).w, 302, 'open again, the list is back at its width');
 
   assert.deepEqual(errors, [], 'no page errors');
-  console.log('spaces e2e ok. Screenshots in ' + shots);
+  console.log('side e2e ok. Screenshots in ' + shots);
 } catch (e) {
   // What the window showed when it went wrong.
   for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {});

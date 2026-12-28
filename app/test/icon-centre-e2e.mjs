@@ -125,8 +125,6 @@ try {
     }],
     ['group', async () => {
       await closeArtifact();
-      // Groups live in Crews; the crews above all have a repo, so the window is in Projects until the rail is pressed.
-      await page.locator('.rail-btn[data-space="crews"]').click();
       await page.getByRole('button', { name: /^Launch\b/ }).first().click();
       const gbox = page.getByRole('textbox', { name: /Message Launch/ });
       await gbox.fill('@Gus how is the login fix going?'); await gbox.press('Enter');
@@ -141,7 +139,7 @@ try {
     ['New menu', async () => {
       await esc();
       await closeArtifact();
-      await page.locator('.side-bar').getByRole('button', { name: 'New', exact: true }).click();
+      await page.locator('.side-foot').getByRole('button', { name: 'New', exact: true }).click();
       await page.waitForTimeout(400);
     }],
     ['New crew member', async () => {
@@ -153,7 +151,7 @@ try {
     ...['General', 'Account', 'AI', 'Usage', 'Git', 'Apps', 'Computers', 'Routines', 'Storage'].map((s) => [`Settings, ${s}`, async () => {
       if (!(await page.locator('.setwin').count())) {
         await esc();
-        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        await page.locator('.side-foot [data-open-settings]').click();
       }
       await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: s, exact: true }).click();
       await page.waitForTimeout(500);

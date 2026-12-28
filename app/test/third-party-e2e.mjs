@@ -45,7 +45,7 @@ try {
   const r = await fetch(`http://127.0.0.1:${port}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: JSON.stringify({ name: 'KL', folders: [dir] }) });
   assert.ok(r.ok, await r.text());
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('.side-foot [data-open-settings]').click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI', exact: true }).click();
   await page.locator('[data-add-ai]').click();

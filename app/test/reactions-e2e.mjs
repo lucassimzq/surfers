@@ -26,7 +26,7 @@ try {
   const errors = []; page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));
   const p = await call('POST', '/api/projects', { name: 'Dev' });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
-  await page.locator('.rail-btn[data-space="crews"]').click(); await page.getByRole('button', { name: /^Dev\b/ }).first().click();
+  await page.getByRole('button', { name: /^Dev\b/ }).first().click();
   const send = (text) => call('POST', `/api/projects/${p.id}/messages`, { text });
   const shot = async (n) => { if (!process.env.SHOTS) return; for (const c of ['light', 'dark']) { await page.emulateMedia({ colorScheme: c }); await calm(page); await page.screenshot({ path: path.join(process.env.SHOTS, `react-${n}-${c}.png`) }); } await page.emulateMedia({ colorScheme: 'light' }); };
   const bubble = (text) => page.locator('.user-msg', { hasText: text }).last();

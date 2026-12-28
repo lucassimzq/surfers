@@ -9,11 +9,14 @@ import { showInSidebar } from '../shared/active-chats';
 import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Badge, Icon, NeedMark, RowPin, when } from './ui';
-import { TaskSections } from './task-list';
+import { Icon, NeedMark } from './ui';
+import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip } from './side-list';
+import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
+import { appOwner, type BotApp } from '../shared/apps';
+import { TaskRows } from './task-list';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
-import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { MenuHost, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
@@ -24,12 +27,11 @@ import { FindBar } from './find';
 import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
 import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
-import { closeArtifact, useOpenArtifact } from './artifact-window';
-import { useLiquid } from './liquid';
+import { closeArtifact, openArtifact, useOpenArtifact } from './artifact-window';
 import { D, EASE, reduced, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
-import { SPACES, SPACE_LABEL, spaceOf, type Space } from '../shared/spaces';
+import { spaceOf } from '../shared/spaces';
 import { needsNow } from '../shared/task-sections';
 import { recall, remember } from './storage';
 import { Foam, PaddleOut } from './surf';
@@ -41,7 +43,8 @@ import { chatSeesTasks, leadUnread, rowTasksUnread, taskNew } from '../shared/un
 import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
-import { leadMessages, taskMessages } from './msg-index';
+import { appMessages, leadMessages, taskMessages } from './msg-index';
+import { AppIcon } from './artifact';
 import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
@@ -132,21 +135,18 @@ const EMPTY_SNAP: Snapshot = {
 const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
-// The sidebar is one column (owner's pick, 2026-12-22): its top row holds the traffic lights, the button that closes it,
-// the Crews and Projects switch, Search and New, 8px apart and 8px from the edge, which is exactly SIDE_MIN_W. Closed, it
-// is gone and only that button stays, beside the lights (owner, 2026-12-22: the folded rail was an almost empty strip).
+// The sidebar is one list with a quiet top (owner's pick, 2026-12-28): beside the traffic lights only the button that
+// closes it. Closed, it is gone and that button stays where it was (owner, 2026-12-22: the folded rail was an almost
+// empty strip).
 const SIDE_MIN_W = 302;
 const SIDE_DEFAULT_W = SIDE_MIN_W;
 const SIDE_MAX_W = 404;
 // Dragging the sidebar narrower than this closes it.
 const SIDE_SNAP_CLOSE = 190;
-const SPACE_KEY = 'surfers-space';
-const SPACE_LAST_KEY = 'surfers-space-last';
+const SECTIONS_KEY = 'surfers-side-folded';
 const FOLDED_KEY = 'surfers-projects-folded';
 const UNFOLDED_KEY = 'surfers-projects-unfolded';
 
-/** What was open last in Crews and in Projects, so the rail brings you back to it. */
-type SpaceLast = Partial<Record<Space, { gid?: string; pid?: string; open?: string | null }>>;
 function readJson<T>(key: string, empty: T): T {
   try {
     const v = JSON.parse(recall(key) || 'null');
@@ -193,9 +193,11 @@ export function App() {
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
   // The sidebar: drag its edge to resize it (302–404px); drag it under 190px, press its button or ⌘\ to close it.
   const appRef = useRef<HTMLDivElement>(null);
-  // The sidebar list's scroll bar width, as --sbw on the list's column: its two blocks (Pinned and the list) give that room
-  // up from the column's right padding (styles.css), so their rows line up whether or not either one scrolls.
-  const sideSbw = useCallback((el: HTMLDivElement | null) => {
+  // The sidebar list's scroll bar width, as --sbw on the list's column: the list gives that room up from its right padding
+  // (styles.css), so its rows end on the same line whether or not it scrolls.
+  const sideScroll = useRef<HTMLDivElement | null>(null);
+  const sideList = useCallback((el: HTMLDivElement | null) => {
+    sideScroll.current = el;
     if (el?.parentElement) el.parentElement.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`);
   }, []);
   const [sideW, setSideW] = useState<number>(() => {
@@ -204,11 +206,13 @@ export function App() {
   });
   const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
   const [sideDragging, setSideDragging] = useState(false);
-  // Crews or Projects, picked on the rail. It follows whatever opens, so a search hit or a notification lands in the
-  // right list; what was open last in each is kept, so the rail brings you back to it. That memory is per account
-  // (this computer's is kept for the next launch; another computer's lasts while the window is open).
-  const [space, setSpace] = useState<Space>(() => (recall(SPACE_KEY) === 'projects' ? 'projects' : 'crews'));
-  const spaceLast = useRef<Record<string, SpaceLast>>({ local: readJson<SpaceLast>(SPACE_LAST_KEY, {}) });
+  // The sections of the list you folded.
+  const [shut, setShut] = useState<SideSection[]>(() => foldedSections(recall(SECTIONS_KEY)));
+  const foldSection = (x: SideSection) => {
+    const next = shut.includes(x) ? shut.filter((y) => y !== x) : [...shut, x];
+    setShut(next);
+    remember(SECTIONS_KEY, foldedRaw(next));
+  };
   // Projects whose tasks you folded away while you were in them, and others whose tasks you opened from the list.
   const [folded, setFolded] = useState<string[]>(() => {
     const v = readJson<string[]>(FOLDED_KEY, []);
@@ -221,9 +225,6 @@ export function App() {
   useEffect(() => {
     remember(UNFOLDED_KEY, unfolded.length ? JSON.stringify(unfolded) : null);
   }, [unfolded]);
-  useEffect(() => {
-    remember(SPACE_KEY, space === 'crews' ? null : space);
-  }, [space]);
   useEffect(() => {
     remember(FOLDED_KEY, folded.length ? JSON.stringify(folded) : null);
   }, [folded]);
@@ -305,7 +306,7 @@ export function App() {
   // A skill picked in the panel, for SkillsView to open.
   const [skillWant, setSkillWant] = useState<{ id: string; n: number } | undefined>(undefined);
   const [skillOpen, setSkillOpen] = useState('');
-  const [modal, setModal] = useState<null | 'newbot' | 'newgroup' | 'groupsettings' | 'deletegroup' | 'settings' | 'inspect'>(null);
+  const [modal, setModal] = useState<null | 'newbot' | 'newproject' | 'newgroup' | 'groupsettings' | 'deletegroup' | 'settings' | 'inspect'>(null);
   const [deleteTarget, setDeleteTarget] = useState<Group | null>(null);
   const [inspecting, setInspecting] = useState<{ projectId: string; rec: string } | null>(null);
   const [setSec, setSetSec] = useState<SettingsSection>('models');
@@ -602,8 +603,8 @@ export function App() {
   const inSidebar = (p: Project, open: string | null | undefined) => !!snap && showInSidebar(p, { groups: snap.groups, tasks: snap.tasks, messages: leadMessages(snap.messages, p.id) }, open);
   const visibleDefault = snap ? projects.filter((p) => inSidebar(p, null)) : projects;
   const group = gid ? groups.find((g) => g.id === gid) || null : null;
-  // With nothing picked (first launch, or the open one was deleted), the first one in the list you are looking at.
-  const project = projects.find((p) => p.id === pid) || visibleDefault.find((p) => spaceOf(p) === space) || visibleDefault[0] || (!groups.length ? projects[0] : null) || null;
+  // With nothing picked (first launch, or the open one was deleted), the first one there is.
+  const project = projects.find((p) => p.id === pid) || visibleDefault.find((p) => spaceOf(p) === 'crews') || visibleDefault[0] || (!groups.length ? projects[0] : null) || null;
   useEffect(() => {
     if (!snap) return;
     // If no group is open and no direct chat is visible/selected, land on the first group rather than a hidden group-only crew member.
@@ -666,23 +667,6 @@ export function App() {
     else delete opened.current[at];
     remember(OPENED_KEY, JSON.stringify(opened.current));
   }, [gid, pid, threadId, taskId]);
-  // The switch follows what opens: a different chat, or the same crew moving between spaces (it got or lost its repo).
-  // Not every change inside the open chat, so a space you went to look at stays on screen while it is empty.
-  const openSpace: Space | null = !snap ? null : group ? 'crews' : project ? spaceOf(project) : null;
-  const openAt = group ? group.id : project?.id;
-  // Before paint, so the window never shows one space's list beside the other space's chat, not even for a frame.
-  useLayoutEffect(() => {
-    if (openSpace && openAt) setSpace(openSpace);
-  }, [openSpace, openAt]);
-  const railRef = useRef<HTMLDivElement>(null);
-  useLiquid(railRef, SPACES.indexOf(space), !!snap);
-  // And it remembers what was open in each space, for this account.
-  const lastKey = activeRemoteId || 'local';
-  useEffect(() => {
-    if (!openSpace || !openAt) return;
-    spaceLast.current[lastKey] = { ...spaceLast.current[lastKey], [openSpace]: group ? { gid: openAt, open: threadId } : { pid: openAt, open: taskId } };
-    if (lastKey === 'local') remember(SPACE_LAST_KEY, JSON.stringify(spaceLast.current.local));
-  }, [lastKey, openSpace, openAt, !!group, threadId, taskId]);
   // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
   const showPanel = (tab: PanelTab) => {
     if (tab === 'computer') setBrowser(false);
@@ -731,7 +715,7 @@ export function App() {
     }, 250);
     return () => clearTimeout(t);
   }, [overlay]);
-  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new project, ⌘, settings, ⌘I details, ⌘1-⌘9 the pinned chats in their order (as in Messages), ⌥⌘1-⌥⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
+  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new crew member, ⌘, settings, ⌘I details, ⌘1-⌘9 the pinned chats in their order (as in Messages), ⌥⌘1-⌥⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
   // Esc closes the task, the large sandbox or a view in the chat's place (topmost overlays handle Esc first via useEscape).
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   // ⌥⌘↑ / ⌥⌘↓ the chat above or below in the sidebar, ⌥⌘N the next thing that needs you (set once the sidebar is drawn).
@@ -1088,7 +1072,7 @@ export function App() {
   const leadNeeds = (p: Project) =>
     perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
   const needs = (p: Project) => snapNow.tasks.some((t) => t.projectId === p.id && !t.threadId && needsNow(t, Date.now())) || leadNeeds(p);
-  // A message waiting for an AI says so in the sidebar, in place of the last line.
+  // A message waiting for an AI says so on its row's tip, in place of the last line.
   const blockedLine = (p: Project) => {
     const b = perList(leadMessages(snapNow.messages, p.id), 'blocked', () => leadMessages(snapNow.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
@@ -1209,11 +1193,29 @@ export function App() {
       </div>
     );
   };
-  // A crew's row in Crews, and what the rail counts as new: the open chat counts its own new replies only.
+  // What a crew member's row, and a folded section, counts as new: the open chat counts its own new replies only.
   // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks, jobNew));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
+  const pinProject = (p: Project) => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt }));
+  /** The name on a crew member's or project's row, or its field while you rename it, then the muted mark. */
+  const rowName = (p: Project) => (
+    <>
+      {renaming === p.id ? (
+        <RenameField
+          name={p.name}
+          onDone={(name) => {
+            setRenaming(null);
+            if (name && name !== p.name) void run(() => api('PATCH', `/api/projects/${p.id}`, { name }));
+          }}
+        />
+      ) : (
+        <span className="prow-name">{p.name}</span>
+      )}
+      {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
+    </>
+  );
   const head = (p: Project, open: boolean) => {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
@@ -1223,94 +1225,65 @@ export function App() {
     return (
       <>
         <RowTag
-          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
+          className={'prow' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
+          data-tip={renaming === p.id ? undefined : rowTip(subLine)}
+          data-tip-pos="right"
+          data-needs={needNow ? p.name : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
-            <ProjectAvatar project={p} size={40} running={busy(p)} />
+            <ProjectAvatar project={p} size={SIDE_FACE} running={busy(p)} />
           </span>
-          <span className="prow-main">
-            <span className="prow-top">
-              {renaming === p.id ? (
-                <RenameField
-                  name={p.name}
-                  onDone={(name) => {
-                    setRenaming(null);
-                    if (name && name !== p.name) void run(() => api('PATCH', `/api/projects/${p.id}`, { name }));
-                  }}
-                />
-              ) : (
-                <span className="prow-name">{p.name}</span>
-              )}
-              {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
-              <span className="prow-when">{when(p.lastActivity)}</span>
-            </span>
-            <span className="prow-line">
-              <span>{subLine}</span>
-              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb">New</span>}
-              {needNow && <NeedMark />}
-            </span>
-          </span>
-          {renaming !== p.id && <RowPin pinned={!!p.pinnedAt} onToggle={() => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt }))} />}
+          {rowName(p)}
+          {renaming !== p.id && <RowEnd at={p.lastActivity} pinned={!!p.pinnedAt} onPin={() => pinProject(p)} needs={needNow} fresh={fresh} marked={marked(p, open)} />}
         </RowTag>
       </>
     );
   };
 
   // Everything you can open, latest worked first (pinned ones first): all groups and the crew with a chat of their
-  // own (Model 1 hides 0-DM group-only crew and tucked-away DMs). Then split by where it lives: Crews is groups and
-  // crew with no repo, Projects is crew with a repo (shared/spaces.ts).
+  // own (Model 1 hides 0-DM group-only crew and tucked-away DMs), then in sections (shared/side.ts).
   const openDirectId = !group ? project?.id : null;
   const visibleProjects = projects.filter((p) => inSidebar(p, openDirectId));
-  const hiddenHere = projects.filter((p) => !visibleProjects.includes(p) && spaceOf(p) === space);
-  const sideItems = latestFirst<Project | Group>(groups, visibleProjects).map((x) => ({
+  const hiddenIn = (x: 'crews' | 'projects') => projects.filter((p) => !visibleProjects.includes(p) && spaceOf(p) === x);
+  const sideItems: SideItem[] = latestFirst<Project | Group>(groups, visibleProjects).map((x) => ({
     id: x.id,
     p: visibleProjects.find((y) => y.id === x.id),
     g: groups.find((y) => y.id === x.id),
   }));
-  type SideItem = (typeof sideItems)[number];
-  const inSpace = (x: SideItem, s: Space) => (x.p ? spaceOf(x.p) === s : s === 'crews');
-  const crewItems = sideItems.filter((x) => inSpace(x, 'crews'));
-  const projectItems = sideItems.filter((x) => inSpace(x, 'projects'));
-  const listItems = space === 'crews' ? crewItems : projectItems;
+  const bySection = sideSections(sideItems);
+  const pinnedItems = bySection.pinned;
   const openItem = (x: SideItem) => (x.g ? pickGroup(x.g) : x.p ? pick(x.p) : undefined);
-  const isPinned = (x: SideItem) => !!(x.g || x.p)?.pinnedAt;
-  // Pinned chats have their own block above the Crews list (owner's pick 2026-12-15); latestFirst already put them
-  // first, in pin order. In Projects a pinned project simply stays on top.
-  const pinnedItems = crewItems.filter(isPinned);
-  const restItems = crewItems.filter((x) => !isPinned(x));
+  const isOpen = (x: SideItem) => x.id === (group ? group.id : project?.id);
   const groupNeeds = (g: Group) => (snapNow.threads || []).some((th) => th.groupId === g.id && threadStatus(th, snapNow.tasks) === 'needs');
-  // What the rail says about the space you aren't in: how many of its chats wait on you, and how much is new there.
-  const spaceMark = (s: Space) => {
-    const items = s === 'crews' ? crewItems : projectItems;
-    const waiting = items.filter((x) => (x.p ? needs(x.p) : !!x.g && groupNeeds(x.g))).length;
-    const fresh = items.reduce(
-      (n, x) => n + (x.p ? rowNew(x.p, !group && project?.id === x.p.id) : x.g && group?.id !== x.g.id ? unreadIn(x.g, (snapNow.threads || []).filter((th) => th.groupId === x.g!.id), snapNow.messages) : 0),
-      0,
-    );
-    return { waiting, fresh };
+  const itemNeeds = (x: SideItem) => (x.p ? needs(x.p) : !!x.g && groupNeeds(x.g));
+  const itemNew = (x: SideItem) =>
+    x.p ? rowNew(x.p, isOpen(x)) : x.g && !isOpen(x) ? unreadIn(x.g, (snapNow.threads || []).filter((th) => th.groupId === x.g!.id), snapNow.messages) : 0;
+  // A folded section still shows the chat you are in, and its heading speaks for the ones it hides.
+  const shownIn = (x: 'crews' | 'projects') => (shut.includes(x) ? bySection[x].filter(isOpen) : bySection[x]);
+  const hiddenSays = (x: 'crews' | 'projects') => {
+    const out = shut.includes(x) ? bySection[x].filter((y) => !isOpen(y)) : [];
+    return { needs: out.some(itemNeeds), fresh: out.reduce((n, y) => n + itemNew(y), 0) };
+  };
+  const listItems = [...pinnedItems, ...shownIn('crews'), ...shownIn('projects')];
+  const apps = perList(appMessages(snapNow.messages), 'allApps', () => allApps(appMessages(snapNow.messages)));
+  // An App opens in its owner's chat, so what you ask to change goes to whoever made it.
+  const openApp = (a: BotApp) => {
+    const owner = appOwner(a.m);
+    const g = groups.find((x) => x.id === owner);
+    const p = projects.find((x) => x.id === owner);
+    if (g) pickGroup(g, null);
+    else if (p) pick(p, null);
+    openArtifact(a.m);
   };
   // What the closed sidebar's button says: what waits on you anywhere, here or on another account, and how much is new.
   const sideSays = () => {
-    const [c, p] = SPACES.map(spaceMark);
     const elsewhere = (activeRemoteId ? localStats.current.needs : 0) + remoteAccounts.reduce((n, a) => n + (a.id === activeRemoteId ? 0 : a.summary?.needs || 0), 0);
-    return { waiting: c.waiting + p.waiting + elsewhere, fresh: c.fresh + p.fresh };
-  };
-  // The switch: show that space's list and go back to what you had open there (or its first chat).
-  const goSpace = (s: Space) => {
-    setSpace(s);
-    if (openSpace === s) return;
-    const last = spaceLast.current[lastKey]?.[s];
-    const g = s === 'crews' && last?.gid ? groups.find((x) => x.id === last.gid) : undefined;
-    if (g) return pickGroup(g, last?.open && (snapNow.threads || []).some((th) => th.id === last.open) ? last.open : null);
-    const p = last?.pid ? visibleProjects.find((x) => x.id === last.pid && spaceOf(x) === s) : undefined;
-    if (p) return pick(p, last?.open && snapNow.tasks.some((t) => t.id === last.open && t.projectId === p.id) ? last.open : null);
-    const first = (s === 'crews' ? crewItems : projectItems)[0];
-    if (first) openItem(first);
+    return { waiting: sideItems.filter(itemNeeds).length + elsewhere, fresh: sideItems.reduce((n, x) => n + itemNew(x), 0) };
   };
   nav.current = {
-    // ⌘1 to ⌘9 open the Pinned block's chats from either space; the numbers are the ones that block shows.
+    // ⌘1 to ⌘9 open the pinned chats, in the order they show.
     pin: (at) => {
       const x = pinnedItems[at];
       if (x) openItem(x);
@@ -1326,7 +1299,7 @@ export function App() {
       // Everything waiting on you, in sidebar order: a crew member's question or form in its chat, its tasks that ask,
       // and group threads that ask. Goes to the one after where you are, round to the first.
       const spots: { key: string; go: () => void }[] = [];
-      for (const x of sideItems) {
+      for (const x of [...pinnedItems, ...bySection.crews, ...bySection.projects]) {
         if (x.p) {
           const p = x.p;
           if (leadNeeds(p)) spots.push({ key: p.id, go: () => pick(p, null) });
@@ -1354,35 +1327,11 @@ export function App() {
         onPin={() => void run(() => api('PATCH', `/api/groups/${x.g!.id}`, { pinned: !x.g!.pinnedAt }))}
       />
     ) : x.p ? (
-      row(x.p)
+      spaceOf(x.p) === 'projects' ? projectBlock(x.p) : row(x.p)
     ) : null;
-  const pins = pinnedItems.length > 0 && (
-    <div className="side-pins" aria-label="Pinned">
-      <div className="side-h">
-        <span>Pinned</span>
-        <span className="side-h-keys" aria-hidden="true">
-          {pinnedItems.length > 1 ? `${shortcut('⌘1')} – ${shortcut('⌘' + Math.min(9, pinnedItems.length))}` : shortcut('⌘1')}
-        </span>
-      </div>
-      <LatestList items={pinnedItems} row={sideRow} />
-    </div>
-  );
-  const crewList = (
-    <div className="psec">
-      {restItems.length > 0 ? (
-        <LatestList items={restItems} row={sideRow} />
-      ) : crewItems.length > 0 ? null : hiddenHere.length > 0 ? (
-        <p className="side-empty">No active chats here. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
-      ) : (
-        <p className="side-empty">Add a crew member or create a group to get started.</p>
-      )}
-    </div>
-  );
-
-  // A project in the Projects list (owner's pick 2026-12-20): its name is a heading you can fold, and its jobs sit
-  // under it, one line each, with how much is new in each (2026-12-22). The name opens the project's own chat, where new
-  // jobs start. The fold shows at the row's end when you point at it (or ← and →); folded, the row counts for its jobs.
-  // Only the project you are in shows its tasks, so the list stays short; the fold opens another one's beside it.
+  // A project's row, with its tasks under it, one line each (task-list.tsx). The project you are in shows them all; any
+  // other only the ones that need you, until you open its fold (it shows at the row's end when you point at it, or ← and
+  // →). The row itself says what its own chat has, and what no line under it shows.
   const projFolded = (id: string) => (!group && project?.id === id ? folded.includes(id) : !unfolded.includes(id));
   const toggleFold = (id: string) => {
     const flip = (f: string[]) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]);
@@ -1392,10 +1341,11 @@ export function App() {
   const projectBlock = (p: Project) => {
     const open = !group && project?.id === p.id;
     const isFolded = projFolded(p.id);
-    // Its jobs carry their own badges and dots, so the heading counts its chat's replies only. Folded, the jobs are
-    // out of sight, so the heading speaks for them too.
-    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + (isFolded ? rowTasksUnread(p, snapNow.tasks, jobNew) : 0);
-    const needNow = isFolded ? needs(p) : leadNeeds(p);
+    const only = isFolded && !open;
+    const own = tasksOf(p);
+    const out = !isFolded ? [] : only ? own.filter((t) => !needsNow(t, Date.now())) : own;
+    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + rowTasksUnread(p, out, jobNew);
+    const needNow = isFolded && open ? needs(p) : leadNeeds(p);
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
     const foldKey = (e: React.KeyboardEvent) => {
       if ((e.key === 'ArrowLeft' && !isFolded) || (e.key === 'ArrowRight' && isFolded)) {
@@ -1406,55 +1356,118 @@ export function App() {
     return (
       <div className="pgroup proj" data-project={p.name}>
         <RowTag
-          className={'prow proj-head' + (fresh || marked(p, open) ? ' has-new' : '')}
+          className={'prow proj-head' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
           aria-current={open && (!focusTask || isFolded) ? 'page' : undefined}
+          data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine), p.lastActivity)}
+          data-tip-pos="right"
+          data-needs={needNow ? p.name : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: foldKey })}
         >
-          <ProjectAvatar project={p} size={24} running={isFolded && busy(p)} />
-          <span className="proj-name">
-            {renaming === p.id ? (
-              <RenameField
-                name={p.name}
-                onDone={(name) => {
-                  setRenaming(null);
-                  if (name && name !== p.name) void run(() => api('PATCH', `/api/projects/${p.id}`, { name }));
-                }}
-              />
-            ) : (
-              <span className="prow-name">{p.name}</span>
-            )}
-            {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
+          <span className="prow-av">
+            <ProjectAvatar project={p} size={SIDE_FACE} running={isFolded && busy(p)} />
           </span>
-          {needNow && <NeedMark />}
-          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb">New</span>}
-          <span
-            className="proj-fold"
-            aria-hidden="true"
-            data-tip={isFolded ? 'Show jobs' : 'Hide jobs'}
-            onClick={(e) => {
-              // The heading under it must not open.
-              e.preventDefault();
-              e.stopPropagation();
-              toggleFold(p.id);
-            }}
-          >
-            <Icon name={isFolded ? 'fwd' : 'chev'} size={16} />
-          </span>
+          {rowName(p)}
+          {renaming !== p.id && (
+            <RowEnd
+              pinned={!!p.pinnedAt}
+              onPin={() => pinProject(p)}
+              needs={needNow}
+              fresh={fresh}
+              marked={marked(p, open)}
+              fold={own.length > 0 && (
+                <span
+                  className="proj-fold"
+                  aria-hidden="true"
+                  data-tip={isFolded ? 'Show tasks' : 'Hide tasks'}
+                  onClick={(e) => {
+                    // The row under it must not open.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    toggleFold(p.id);
+                  }}
+                >
+                  <Icon name={isFolded ? 'fwd' : 'chev'} size={16} />
+                </span>
+              )}
+            />
+          )}
         </RowTag>
-        {!isFolded && <TaskSections ctx={ctx} project={p} tasks={tasksOf(p)} newIn={(t) => (taskId === t.id && looking ? 0 : jobNew(t))} />}
+        {(!isFolded || only) && <TaskRows ctx={ctx} project={p} tasks={own} only={only ? 'needs' : undefined} newIn={(t) => (taskId === t.id && looking ? 0 : jobNew(t))} />}
       </div>
     );
   };
-  const projectList = (
-    <div className="psec">
-      {projectItems.length > 0 ? (
-        <LatestList items={projectItems} row={(x) => projectBlock(x.p!)} />
-      ) : hiddenHere.length > 0 ? (
-        <p className="side-empty">No projects in your sidebar. Click + or press {shortcut('⌘K')} to open one.</p>
-      ) : (
-        <p className="side-empty">No projects yet. Click + to add one: give it a code folder and its jobs show here.</p>
+  // What + adds, for the whole list or one section of it. Crew you hid, or who are only in a group, are offered too.
+  const newMenu = (x?: 'crews' | 'projects'): MenuItem[] => {
+    const again = (s: 'crews' | 'projects'): MenuItem[] =>
+      x !== (s === 'crews' ? 'projects' : 'crews') && hiddenIn(s).length
+        ? ['-', { head: s === 'projects' ? 'Open project' : 'Message crew' }, ...hiddenIn(s).slice(0, 8).map((p) => ({ label: p.name, run: () => pick(p) }))]
+        : [];
+    return [
+      ...(x === 'projects'
+        ? []
+        : [
+            { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
+            { label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') },
+          ]),
+      ...(x === 'crews' ? [] : [{ label: 'New project', run: () => setModal('newproject') }]),
+      ...again('crews'),
+      ...again('projects'),
+    ];
+  };
+  const section = (x: 'crews' | 'projects') =>
+    bySection[x].length > 0 && (
+      <section data-section={x}>
+        <SideHead
+          section={x}
+          folded={shut.includes(x)}
+          onFold={() => foldSection(x)}
+          {...hiddenSays(x)}
+          addTip={x === 'crews' ? 'New crew member or group' : 'New project'}
+          addMenu={x === 'crews' || hiddenIn(x).length > 0}
+          onAdd={(b) => (x === 'projects' && !hiddenIn(x).length ? setModal('newproject') : openMenuUnder(b, newMenu(x)))}
+        />
+        <LatestList items={shownIn(x)} row={sideRow} />
+      </section>
+    );
+  const sideAll = (
+    <>
+      {pinnedItems.length > 0 && (
+        <section data-section="pinned">
+          <SideHead
+            section="pinned"
+            note={
+              <span className="side-h-keys" aria-hidden="true">
+                {pinnedItems.length > 1 ? `${shortcut('⌘1')} – ${shortcut('⌘' + Math.min(9, pinnedItems.length))}` : shortcut('⌘1')}
+              </span>
+            }
+          />
+          <LatestList items={pinnedItems} row={sideRow} />
+        </section>
       )}
-    </div>
+      {section('crews')}
+      {section('projects')}
+      {apps.length > 0 && (
+        <section data-section="apps">
+          <SideHead section="apps" folded={shut.includes('apps')} onFold={() => foldSection('apps')} />
+          {!shut.includes('apps') && (
+            <LatestList
+              items={apps.map((a) => ({ id: appOwner(a.m) + a.m.text, a }))}
+              row={({ a }) => (
+                <button className="prow app-row" data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
+                  <span className="prow-av"><AppIcon title={a.m.text} icon={a.icon} size={24} /></span>
+                  <span className="prow-name">{a.m.text}</span>
+                </button>
+              )}
+            />
+          )}
+        </section>
+      )}
+      {!sideItems.length && (
+        <p className="side-empty">
+          {projects.length ? `No active chats. Click + or press ${shortcut('⌘K')} to start a group or message any crew member.` : 'Add a crew member or create a group to get started.'}
+        </p>
+      )}
+    </>
   );
   const dock = (
     <div className="side-foot">
@@ -1483,22 +1496,18 @@ export function App() {
                   })
                   .catch((e) => showToast((e as Error).message, { error: true }))
               }
+              onSettings={() => setModal('settings')}
             />
           )
         }
         down={down}
+        off={remoteNotLive}
         onSettings={() => setModal('settings')}
+        onSearch={() => setPalette(true)}
+        onNew={(b) => openMenuUnder(b, newMenu())}
       />
     </div>
   );
-  const newMenu = (): MenuItem[] => {
-    const more: MenuItem[] = hiddenHere.length
-      ? ['-', { head: space === 'projects' ? 'Open project' : 'Message crew' }, ...hiddenHere.slice(0, 8).map((p) => ({ label: p.name, run: () => pick(p) }))]
-      : [];
-    return space === 'projects'
-      ? [{ label: 'New project', key: shortcut('⌘N'), run: () => setModal('newbot') }, ...more]
-      : [{ label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') }, { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') }, ...more];
-  };
 
   const says = sideClosed ? sideSays() : { waiting: 0, fresh: 0 };
   const sideLabel = [
@@ -1533,57 +1542,12 @@ export function App() {
       {sideClosed && <div className="side-strip" data-tauri-drag-region={drag('deep')} />}
       {sideClosed && <ConnLost down={down} alone />}
       {sideClosed && <UpdateButton ctx={ctx} />}
-      <nav className="side" aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
-        {/* Crews and Projects, in the top row right after the button. */}
-        <div className="rail-tabs" ref={railRef} data-space={space} role="group" aria-label="Crews and Projects">
-          <span className={'rail-drop' + (remoteNotLive ? ' off' : '')} aria-hidden="true">
-            <span className="rail-glint" />
-          </span>
-          {SPACES.map((s) => {
-            const on = space === s;
-            const mark = on ? null : spaceMark(s);
-            const says = !mark ? '' : (mark.fresh ? ` · ${mark.fresh} new` : '') + (mark.waiting ? ` · ${mark.waiting === 1 ? '1 needs you' : mark.waiting + ' need you'}` : '');
-            return (
-              <button
-                key={s}
-                type="button"
-                className="rail-btn"
-                aria-pressed={on}
-                aria-label={SPACE_LABEL[s] + says}
-                data-tip={SPACE_LABEL[s] + says}
-                data-space={s}
-                data-mark={mark?.fresh ? 'fresh' : mark?.waiting ? 'waiting' : undefined}
-                disabled={remoteNotLive}
-                onClick={() => goSpace(s)}
-              >
-                <Icon name={s === 'crews' ? 'message-square' : 'git-branch'} size={16} />
-                {mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : mark?.waiting ? <NeedMark className="rail-need" bare /> : null}
-              </button>
-            );
-          })}
-        </div>
-        {/* The list. */}
+      <nav className="side" aria-label="Sidebar">
         <div className="side-col">
-          <div className="side-bar" data-tauri-drag-region={drag('deep')}>
-            <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
-              <Icon name="search" />
-            </button>
-            <button
-              className="iconbtn"
-              aria-label="New"
-              aria-haspopup="menu"
-              data-tip={space === 'projects' ? 'New project' : 'New group, crew member, or direct chat'}
-              disabled={remoteNotLive}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                openMenu(r.left, r.bottom + 6, newMenu(), e.currentTarget);
-              }}
-            >
-              <Icon name="plus" />
-            </button>
-          </div>
+          {/* Beside the traffic lights there is only the button that closes the sidebar; the rest of the row drags the window. */}
+          <div className="side-bar" data-tauri-drag-region={drag('deep')} />
           {remoteNotLive && activeRemote ? (
-            <div className="side-scroll" ref={sideSbw}>
+            <div className="side-scroll" ref={sideList}>
               {remoteStatus === 'loading' ? (
                 <div className="ra-side-load">
                   <Foam rows={4} label={`Loading ${activeRemote.label}`} />
@@ -1602,16 +1566,12 @@ export function App() {
                 </p>
               )}
             </div>
-          ) : space === 'projects' ? (
-            <div className="side-scroll" ref={sideSbw}>
-              {projectList}
-            </div>
           ) : (
             <>
-              {pins}
-              <div className="side-scroll" ref={sideSbw}>
-                {crewList}
+              <div className="side-scroll" ref={sideList}>
+                {sideAll}
               </div>
+              <NeedsBelow list={sideScroll} />
             </>
           )}
         </div>
@@ -1768,10 +1728,10 @@ export function App() {
         </>
       )}
 
-      {shownModal === 'newbot' && (
+      {(shownModal === 'newbot' || shownModal === 'newproject') && (
         <NewBot
           ctx={ctx}
-          project={space === 'projects' && !!project}
+          project={shownModal === 'newproject'}
           closing={modalClosing}
           onClose={() => setModal(null)}
           onCreated={(p) => {

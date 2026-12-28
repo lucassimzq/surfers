@@ -26,7 +26,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Badge, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, stampBefore, stampLabel, useOutside, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -41,6 +41,7 @@ import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
 import { Num } from './num';
+import { RowEnd, SIDE_FACE, rowTip } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -77,7 +78,7 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
   );
 }
 
-/** A group in the sidebar. Shows live working dots & preview when crew are running threads in parallel. */
+/** A group in the sidebar: one line like every other row. The green dot says a thread is at work; its tip says who does what. */
 export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; onOpen: () => void; onMenu: () => MenuItem[]; onPin: () => void }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
@@ -88,7 +89,7 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
   return (
     <div className="pgroup">
       <button
-        className={'prow' + (fresh || group.unread ? ' has-new' : '') + (working ? ' is-working' : '')}
+        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '') + (working ? ' is-working' : '')}
         aria-current={open ? 'page' : undefined}
         onClick={onOpen}
         onContextMenu={(e) => {
@@ -96,30 +97,16 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
           openMenu(e.clientX, e.clientY, onMenu(), e.currentTarget);
         }}
         data-group={group.name}
+        data-tip={rowTip(working ? live.liveLine : replyText(group.lastLine))}
+        data-tip-pos="right"
+        data-needs={needs ? group.name : undefined}
       >
         <span className="prow-av">
-          <GroupFace ctx={ctx} group={group} size={40} />
+          <GroupFace ctx={ctx} group={group} size={SIDE_FACE} />
+          {working && <span className="avatar-run" />}
         </span>
-        <span className="prow-main">
-          <span className="prow-top">
-            <span className="prow-name">{group.name}</span>
-            <span className="prow-when">{when(group.lastActivity)}</span>
-          </span>
-          <span className="prow-line">
-            {working ? (
-              <span className="prow-live">
-                <WorkDots />
-                <span>{live.liveLine}</span>
-              </span>
-            ) : (
-              <span>{replyText(group.lastLine)}</span>
-            )}
-            {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}><Num v={live.workingCount} /></span>}
-            {fresh > 0 ? <Badge n={fresh} /> : group.unread && <span className="nb">New</span>}
-            {needs && <NeedMark />}
-          </span>
-        </span>
-        <RowPin pinned={!!group.pinnedAt} onToggle={onPin} />
+        <span className="prow-name">{group.name}</span>
+        <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} fresh={fresh} marked={!!group.unread} />
       </button>
     </div>
   );

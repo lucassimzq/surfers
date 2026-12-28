@@ -53,7 +53,7 @@ try {
   });
   const kl = await call('POST', '/api/projects', { name: 'KL', folders: [dir] });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
-  await page.locator('.rail-btn[data-space="projects"]').click(); await page.getByRole('button', { name: /^KL\b/ }).first().click();
+  await page.getByRole('button', { name: /^KL\b/ }).first().click();
   const shot = async (n) => { if (!process.env.SHOTS) return; for (const c of ['light', 'dark']) { await page.emulateMedia({ colorScheme: c }); await page.waitForTimeout(250); await page.screenshot({ path: path.join(process.env.SHOTS, `${n}-${c}.png`) }); } await page.emulateMedia({ colorScheme: 'light' }); };
   const poke = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
@@ -231,7 +231,7 @@ try {
   const group = await call('POST', '/api/groups', { name: 'Harbour', members: [kl.id] });
   await call('POST', `/api/groups/${group.id}/messages`, { text: '@KL what is this about?' });
   await idle();
-  await page.locator('.rail-btn[data-space="crews"]').click(); await page.getByRole('button', { name: /^Harbour\b/ }).first().click();
+  await page.getByRole('button', { name: /^Harbour\b/ }).first().click();
   await page.locator('.g-replies').last().click(); await page.locator('.g-thread-body .reply > .ab').first().waitFor();
   await check('.g-thread-body > .scroll', 'group thread', 1);
   await page.locator('.g-thread-body .reply > .ab').last().hover(); await shot('group-thread');
