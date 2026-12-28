@@ -414,6 +414,9 @@ function AgentRow({ ctx, a: row, onConnect, onReload, act }: { ctx: Ctx; a: Agen
   const menu = () => {
     const items: MenuItem[] = [];
     if (isUpdateTool(a.id) && ctx.snap.updates?.tools[a.id]) items.push({ label: 'Check for updates', run: () => void ctx.run(() => api('POST', '/api/updates/check', { id: a.id })) });
+    const tool = isUpdateTool(a.id) ? ctx.snap.updates?.tools[a.id] : undefined;
+    if (tool?.held && tool.newest) items.push({ label: `Try ${tool.newest} again`, run: () => void ctx.run(() => api('POST', '/api/updates/again', { id: a.id })) });
+    if (tool?.back) items.push({ label: `Go back to ${tool.back}`, run: () => void ctx.run(() => api('POST', '/api/updates/back', { id: a.id })).then((ok) => ok && toast(`${name} is back on ${tool.back}`)) });
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
     if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.id === 'custom') {

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { OpenAIImages, CODEX_VERSION, API_IMAGE_MODEL, codexError, newestImage, placeholderPng } from '../src/server/openai';
+import { CODEX_VERSION } from '../src/server/codex-copies';
+import { OpenAIImages, API_IMAGE_MODEL, codexError, newestImage, placeholderPng } from '../src/server/openai';
 import { FileSecrets } from '../src/server/secrets';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
@@ -171,6 +172,7 @@ describe('downloading Codex', () => {
     const tgz = tarball();
     const sum = 'sha512-' + crypto.createHash('sha512').update(tgz).digest('base64');
     const ai = new OpenAIImages(path.join(tmp, 'data'), new FileSecrets(tmp), registry(tgz, sum));
+    ai.signed = async () => true;
     expect(ai.codexPath()).toBeUndefined();
     await ai.installCodex();
     expect(ai.codexPath()).toBe(path.join(tmp, 'data', 'codex', 'bin', CODEX_VERSION, 'package', 'vendor', 'x', 'bin', 'codex'));
@@ -193,6 +195,7 @@ describe('downloading Codex', () => {
     let asked = 0;
     const reg = registry(tgz, sum);
     const ai = new OpenAIImages(path.join(tmp, 'data'), new FileSecrets(tmp), (async (u: string) => (u.includes('/-/') || asked++, reg(u))) as typeof fetch);
+    ai.signed = async () => true;
     await Promise.all([ai.installCodex(), ai.installCodex()]);
     expect(asked).toBe(1);
     expect(ai.codexPath()).toBeTruthy();

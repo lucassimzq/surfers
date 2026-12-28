@@ -3,11 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '../src/server/store';
-import { grokCheck, updateCommand, updateTools, type UpdateToolDeps } from '../src/server/update-tools';
+import { fakeUpdateTools, grokCheck, updateCommand, updateTools, type UpdateToolDeps } from '../src/server/update-tools';
 import { AUTO_AGAIN, CHECK_EVERY, TICK, UpdateCenter, checkDue, type ToolCheck } from '../src/server/updates';
 import { changelogLine, isTooOldError, releaseLine, toolLine, updateCard, type UpdateToolId } from '../src/shared/updates';
 import { isSignInError } from '../src/server/sign-in-errors';
 
+const codex = (inUse: { version?: string; bin?: string } | undefined, next: { version?: string; held?: string } = {}): UpdateToolDeps['codex'] => ({ inUse: () => inUse, next: () => next, recheck: async () => undefined, update: async () => ({}), back: () => undefined, forgive: () => undefined });
 const H = 3600_000;
 const DAY = 24 * H;
 const T0 = 1_000_000_000_000;
@@ -233,9 +234,74 @@ describe('updating by themselves', () => {
     expect(await c.u.needed('claude')).toBe(true);
     await idle(c.u);
     expect(c.updated).toEqual([['claude', true]]);
-    // Codex comes with Surfers: nothing to offer, so its error shows as it is.
+    // Nothing to offer for Codex here, so its error shows as it is.
     expect(await c.u.needed('codex')).toBe(false);
     c.store.close();
+  });
+});
+
+describe('a version that has to pass a test first (Codex)', () => {
+  const codex = (kind: string, auto = false) => {
+    process.env.SURFERS_FAKE_UPDATE_MS = '20';
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-upd-')));
+    store.data.settings = { toolUpdates: auto };
+    const u = new UpdateCenter(store, { tools: fakeUpdateTools(kind), jobs: () => 0, doneFor: 400 });
+    const row = () => toolLine('codex', u.state);
+    return { store, u, row };
+  };
+
+  it('says it is being tested, then uses it, and can go back', async () => {
+    const c = codex('codex');
+    await c.u.check();
+    c.u.install('codex');
+    expect(c.row()).toMatchObject({ state: 'updating', text: 'Updating to 0.180.0…' });
+    await vi.waitFor(() => expect(c.row()?.text).toBe('Testing 0.180.0…'), { interval: 5 });
+    expect(c.store.data.updateCard).toMatchObject({ title: 'Testing Codex 0.180.0…' });
+    await idle(c.u);
+    expect(c.store.data.updateCard).toMatchObject({ kind: 'done', title: 'Codex 0.180.0' });
+    await vi.waitFor(() => expect(c.u.state.tools.codex).toMatchObject({ current: '0.180.0', back: '0.170.0' }));
+    expect(await c.u.back('codex')).toEqual({ ok: true, to: '0.170.0' });
+    expect(c.row()).toMatchObject({ text: 'Staying on 0.170.0', info: 'You went back from 0.180.0. The next version is tried when it’s out.' });
+    // And again after all.
+    expect(await c.u.again('codex')).toEqual({ ok: true });
+    await idle(c.u);
+    await vi.waitFor(() => expect(c.u.state.tools.codex?.current).toBe('0.180.0'));
+    c.store.close();
+  });
+
+  it('tells you when you pressed Update and it didn’t pass', async () => {
+    const c = codex('codex-held');
+    await c.u.check();
+    c.u.install('codex');
+    await idle(c.u);
+    expect(c.store.data.updateCard).toMatchObject({ kind: 'done', title: 'Codex stays on 0.170.0', note: expect.stringContaining('safety check'), close: 'OK' });
+    expect(c.store.data.updateCard?.tone).toBeUndefined();
+    expect(c.row()?.text).toBe('Staying on 0.170.0');
+    c.u.close();
+    expect(c.store.data.updateCard).toBeUndefined();
+    c.store.close();
+  });
+
+  it('keeps quiet when it was tried by itself, and doesn’t try that version again', async () => {
+    const c = codex('codex-held', true);
+    await c.u.check();
+    await c.u.auto();
+    expect(c.row()?.text).toBe('Staying on 0.170.0');
+    expect(c.store.data.updateCard).toBeUndefined();
+    await c.u.auto();
+    expect(c.u.state.run).toBeUndefined();
+    c.store.close();
+  });
+
+  it('says once that it went back by itself', () => {
+    const c = codex('codex');
+    c.u.wentBack('codex', '0.180.0', '0.170.0');
+    expect(c.store.data.updateCard).toMatchObject({ title: 'Codex is back on 0.170.0', note: '0.180.0 stopped working.', close: 'OK' });
+    c.store.close();
+  });
+
+  it('knows Codex’s words for too old', () => {
+    expect(isTooOldError("The 'gpt-6.3-astra' model requires a newer version of Codex. Please upgrade.")).toBe(true);
   });
 });
 
@@ -367,7 +433,7 @@ describe('Settings, AI', () => {
       }) as typeof fetch,
       installs: { ownGeminiVersion: () => '0.70.0', ownAgyVersion: () => undefined } as never,
       find: async () => undefined,
-      codex: () => undefined,
+      codex: codex(undefined),
       claudeCheck: async () => ({ channel: 'latest', install: 'unknown', available: false, canUpdate: false }),
       claudeUpdate: async () => ({}),
       verify: async () => undefined,
@@ -379,10 +445,19 @@ describe('Settings, AI', () => {
     return { got, line: toolLine(id, { tools: got ? { [id]: got } : {} }) };
   };
 
-  it('says a newer Codex is out, which comes with Surfers and is never offered', async () => {
-    const { got, line: l } = await line('codex', tools({ codex: () => ({ version: '0.170.0' }) }, { '@openai/codex': { version: '0.180.0' } }));
-    expect(got).toMatchObject({ current: '0.170.0', newest: '0.180.0', available: false, canUpdate: false });
-    expect(l).toMatchObject({ state: 'surfers', text: 'Updates with Surfers', info: expect.stringContaining('0.180.0 is out.') });
+  it('offers a newer Codex, and says why when one is held back', async () => {
+    const reg = { '@openai/codex': { version: '0.180.0' } };
+    const { got, line: l } = await line('codex', tools({ codex: codex({ version: '0.170.0' }, { version: '0.180.0' }) }, reg));
+    expect(got).toMatchObject({ current: '0.170.0', latest: '0.180.0', available: true, canUpdate: true });
+    expect(l).toMatchObject({ state: 'available', text: '0.180.0 available', act: 'update' });
+    const held = await line('codex', tools({ codex: codex({ version: '0.170.0' }, { held: '0.180.0 is out, but no.' }) }, reg));
+    expect(held.got).toMatchObject({ available: false, newest: '0.180.0' });
+    expect(held.line).toEqual({ state: 'ok', text: 'Staying on 0.170.0', info: '0.180.0 is out, but no. The next version is tried when it’s out.', act: 'check' });
+  });
+
+  it('leaves a Codex you installed yourself to you', async () => {
+    const { got } = await line('codex', tools({ codex: codex({ bin: '/x/node_modules/@openai/codex/codex' }), run: async () => ({ code: 0, out: 'codex-cli 0.170.0' }) }, { '@openai/codex': { version: '0.180.0' } }));
+    expect(got).toMatchObject({ how: 'self', canUpdate: false, command: 'npm install -g @openai/codex@latest' });
   });
 
   it('shows a Gemini CLI you installed yourself, with how to update it', async () => {
@@ -399,7 +474,7 @@ describe('Settings, AI', () => {
 
   it('never installs what it only looks up', async () => {
     const c = center();
-    c.store.data.updates = { tools: { codex: { current: '0.170.0', newest: '0.180.0', available: false, canUpdate: false, how: 'surfers' } } };
+    c.store.data.updates = { tools: { codex: { current: '0.170.0', latest: '0.180.0', available: true, canUpdate: false, how: 'self' } } };
     expect(c.u.install('codex')).toEqual({ ok: false });
     c.store.close();
   });

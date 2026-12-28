@@ -8,7 +8,7 @@ Part of this is decided, part is a proposal nobody has tested. Each section says
 |---|---|
 | Platform | Mac app, plus a Windows build of the same app, and an iPhone app that reaches it through the relay |
 | Shell | Tauri, with a TypeScript sidecar process |
-| Agent engine | In the sidecar: the Claude Agent SDK (`sdk-engine.ts`), your own Claude Code (`cli-engine.ts`), ChatGPT through Codex (`codex-engine.ts`), and Grok, Gemini and Antigravity through ACP (`acp-engine.ts`), all in `app/src/server/` |
+| Agent engine | In the sidecar: the Claude Agent SDK (`sdk-engine.ts`), your own Claude Code (`cli-engine.ts`), ChatGPT through Codex (`codex-engine.ts`; newer versions are tested by `codex-check.ts` before `codex-copies.ts` uses them), and Grok, Gemini and Antigravity through ACP (`acp-engine.ts`), all in `app/src/server/` |
 | Where it runs | The computer running the app (sandboxes can also be on a paired remote computer) |
 | Isolation | One git worktree per task |
 | Git hosts | Host neutral. GitHub, GitLab, Bitbucket, any git URL, plain folder |

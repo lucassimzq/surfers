@@ -17,7 +17,7 @@ function setup(file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-a
   const deps = {
     store: { data: {} },
     secrets: { get: async (n: string) => (n === 'openai' && s.key ? 'sk-x' : null) },
-    openai: { view: async () => ({ chatgpt: s.chatgpt, codex: { state: 'ready' } }), codexPath: () => '/fake/codex' },
+    openai: { view: async () => ({ chatgpt: s.chatgpt, codex: { state: 'ready' } }), ready: async () => undefined, codexPath: () => '/fake/codex' },
     codex: {
       readAccount: async () => undefined,
       models: async () => {
@@ -255,7 +255,7 @@ describe("ChatGPT's models in MainAgents", () => {
     const agents = new MainAgents({
       store: { data: {} },
       secrets: { get: async () => null },
-      openai: { view: async () => ({ chatgpt: false, codex: { state: 'missing' } }), codexPath: () => undefined },
+      openai: { view: async () => ({ chatgpt: false, codex: { state: 'missing' } }), ready: async () => undefined, codexPath: () => undefined },
       antigravity: {
         signIn: () => new Promise<void>((r) => (finishSignIn = r)),
         signOut: async () => undefined,
