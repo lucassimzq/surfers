@@ -50,12 +50,22 @@ export interface ToolCheck {
   how?: ToolHow;
   newest?: string;
   command?: string;
+  held?: string;
+  back?: string;
 }
 
 export interface UpdateTool {
   /** Nothing when the tool isn't on this computer, or isn't one Surfers may update. */
   check(): Promise<ToolCheck | undefined>;
-  update(): Promise<{ version?: string; error?: string }>;
+  /**
+   * testing: call it when the download is done and the new version is being tried. kept: it didn't pass, so the version
+   * in use stays, and why.
+   */
+  update(testing: () => void): Promise<{ version?: string; error?: string; kept?: string }>;
+  /** You'd rather have the version before this one. */
+  back?(): { from: string; to: string } | undefined;
+  /** Lets a version that is held back be tried again. */
+  forgive?(version: string): void;
   /** After an update: what is wrong with the new version, if anything. */
   verify?(): Promise<string | undefined>;
 }
@@ -93,7 +103,7 @@ export class UpdateCenter {
   constructor(private store: Store, private d: UpdateDeps) {
     const was = store.data.updates;
     // Nothing from the last run is still going. An update that finished by itself is still news.
-    store.data.updates = { tools: was?.tools || {}, checkedAt: was?.checkedAt, ...(was?.done?.auto ? { done: was.done } : {}) };
+    store.data.updates = { tools: was?.tools || {}, checkedAt: was?.checkedAt, ...(was?.done?.auto ? { done: was.done } : {}), ...(was?.said ? { said: was.said } : {}) };
     delete (store.data as unknown as Record<string, unknown>).claudeCode;
     this.triedAt = was?.checkedAt || 0;
     this.refresh();
@@ -188,7 +198,7 @@ export class UpdateCenter {
     if (!got) delete tools[id];
     else {
       const v = got;
-      const kept = v.error && !v.latest && was ? { ...was, current: v.current || was.current, error: v.error } : { ...was, error: undefined, notes: undefined, replaces: undefined, how: undefined, newest: undefined, command: undefined, ...v };
+      const kept = v.error && !v.latest && was ? { ...was, current: v.current || was.current, error: v.error } : { ...was, error: undefined, notes: undefined, replaces: undefined, how: undefined, newest: undefined, command: undefined, held: undefined, back: undefined, ...v };
       if (!v.error) kept.checkedAt = this.now();
       kept.since = kept.available ? was?.since || this.now() : undefined;
       if (!kept.available) kept.needed = undefined;
@@ -232,7 +242,7 @@ export class UpdateCenter {
   /** The card's main button, or one tool's in Settings. */
   install(id?: UpdateToolId): { ok: boolean; error?: string } {
     if (this.running) return { ok: true };
-    // Only looked up, never installed: Codex, and copies you installed yourself.
+    // Only looked up, never installed: copies you installed yourself.
     if (id && !this.state.tools[id]?.canUpdate) return { ok: false };
     const s = this.store.data;
     const failed = this.state.failed?.ids;
@@ -246,6 +256,32 @@ export class UpdateCenter {
     const app = s.appUpdate;
     if (!appOffered(app, s.settings, isWin) && !(app?.state === 'error' && app.asked && app.version)) return { ok: false };
     return this.d.app?.install() || { ok: false };
+  }
+
+  /** Goes back to the version before this one, from its menu in Settings. */
+  async back(id: UpdateToolId): Promise<{ ok: boolean; to?: string }> {
+    if (this.running) return { ok: false };
+    const b = this.d.tools[id]?.back?.();
+    if (!b) return { ok: false };
+    this.d.onUpdated?.(id, false);
+    await this.check([id]);
+    return { ok: true, to: b.to };
+  }
+
+  /** Tries a version again that was held back. */
+  async again(id: UpdateToolId): Promise<{ ok: boolean; error?: string }> {
+    const v = this.state.tools[id]?.newest;
+    if (!v || !this.state.tools[id]?.held || this.running) return { ok: false };
+    this.d.tools[id]?.forgive?.(v);
+    await this.check([id]);
+    return this.install(id);
+  }
+
+  /** A tool went back to its last working version by itself: the card says so once. */
+  wentBack(id: UpdateToolId, from: string, to: string) {
+    this.set({ said: { id, title: `${toolName(id)} is back on ${to}`, note: `${from} stopped working.` } });
+    this.d.onUpdated?.(id, false);
+    void this.check([id]);
   }
 
   /** Later: the tools on the card keep quiet for a week, Surfers until its next version. */
@@ -283,6 +319,7 @@ export class UpdateCenter {
       for (const id of failed.ids) if (!this.state.tools[id]?.needed) this.setTool(id, { quietUntil: this.now() + DAY });
       return;
     }
+    if (this.state.said) return this.set({ said: undefined });
     if (this.state.done) return this.set({ done: undefined });
     this.d.app?.closeError();
     this.refresh();
@@ -312,14 +349,15 @@ export class UpdateCenter {
 
   private async runAll(ids: UpdateToolId[], auto: boolean) {
     this.cancelled = false;
-    this.set({ run: { ids, at: 0, auto: auto || undefined }, failed: undefined, done: auto ? this.state.done : undefined });
+    this.set({ run: { ids, at: 0, auto: auto || undefined }, failed: undefined, done: auto ? this.state.done : undefined, said: auto ? this.state.said : undefined });
+    let kept = false;
     const done: NonNullable<UpdatesState['done']>['items'] = [];
     const bad: { id: UpdateToolId; error: string }[] = [];
     let needed = false;
     for (let at = 0; at < ids.length && !this.stopped; at++) {
       const id = ids[at];
       const t = this.state.tools[id];
-      this.set({ run: { ...this.state.run!, at } });
+      this.set({ run: { ...this.state.run!, at, testing: undefined } });
       // Its old files go away: let the turns on it end first. By itself, it just tries again another time.
       if (t?.replaces && !t.needed && this.d.jobs(id)) {
         if (auto) continue;
@@ -332,9 +370,9 @@ export class UpdateCenter {
       }
       let open = () => {};
       if (t?.replaces) this.gate.set(id, new Promise((r) => (open = r)));
-      let r: { version?: string; error?: string };
+      let r: { version?: string; error?: string; kept?: string };
       try {
-        r = await this.d.tools[id]!.update();
+        r = await this.d.tools[id]!.update(() => this.set({ run: { ...this.state.run!, testing: true } }));
       } catch (e) {
         r = { error: (e as Error).message || 'The update didn’t finish.' };
       } finally {
@@ -346,6 +384,13 @@ export class UpdateCenter {
       if (r.error) {
         // By itself: tried again at the next check, and the card offers it once it has waited a day.
         if (!auto) bad.push({ id, error: r.error });
+        continue;
+      }
+      if (r.kept) {
+        kept = true;
+        this.setTool(id, { available: false, since: undefined, needed: undefined, error: undefined, held: r.kept, newest: t?.latest });
+        // You pressed Update, so you hear why nothing changed. By itself, Settings says it.
+        if (!auto) this.set({ said: { id, title: `${toolName(id)} stays on ${r.version || t?.current}`, note: r.kept } });
         continue;
       }
       const version = r.version || t?.latest;
@@ -365,6 +410,6 @@ export class UpdateCenter {
       const t = setTimeout(() => this.state.done === said && this.set({ done: undefined }), this.d.doneFor ?? DONE_FOR);
       t.unref?.();
     }
-    if (done.length) await this.check();
+    if (done.length || kept) await this.check();
   }
 }

@@ -162,7 +162,13 @@ export async function startApp(opts: AppOptions = {}) {
   if (reaped.length) console.log(`Stopped ${reaped.length} agent run(s) left over from the last launch.`);
   const fx = opts.fetch || fetch;
   const fakeMode = opts.engine ? opts.engine.kind === 'fake' : process.env.SURFERS_ENGINE === 'fake';
-  const openai = new OpenAIImages(dataDir, secrets, fx, fakeMode);
+  const openai: OpenAIImages = new OpenAIImages(dataDir, secrets, fx, fakeMode, {
+    app: process.env.SURFERS_APP_VERSION,
+    test: async (bin) => (await import('./codex-check.js')).checkCodex(bin, { dir: path.join(dataDir, 'codex', 'check'), procs }),
+    models: async (bin) => (await new CodexEngine({ codexPath: () => bin, home: openai.home }, turnTools, procs).models()).length > 0,
+    busy: () => orch.turnsOf('codex') > 0,
+    onBack: (from, to) => updates.wentBack('codex', from, to),
+  });
   // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
   const codexEngine = new CodexEngine(openai, turnTools, procs);
   // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
@@ -523,9 +529,13 @@ export async function startApp(opts: AppOptions = {}) {
           fx,
           installs,
           find: findProgram,
-          codex: () => {
-            const own = openai.ownCodexVersion();
-            return own ? { version: own } : openai.codexPath() ? { bin: openai.codexPath() } : undefined;
+          codex: {
+            inUse: () => openai.codexInUse(),
+            next: (v) => openai.codexNext(v),
+            recheck: () => openai.codexRecheck(),
+            update: (v, testing) => openai.updateCodex(v, testing),
+            back: () => openai.codexBack(),
+            forgive: (v) => openai.codexForgive(v),
           },
           claudeCheck: () => claudeCodeUpdate({ fresh: true, fetchFn: fx }),
           claudeUpdate: async () => {
@@ -1129,6 +1139,12 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/updates\/undo-later$/, async () => (updates.undoLater(), { ok: true })],
     ['POST', /^\/api\/updates\/close$/, async () => (updates.close(), { ok: true })],
     ['POST', /^\/api\/updates\/check$/, async (_m, b) => (await updates.check(isUpdateTool(b?.id) ? [b.id] : undefined), updates.state)],
+    // Back to the version before this one, and trying a version again that was held back (Codex).
+    ['POST', /^\/api\/updates\/(back|again)$/, async (m, b) => {
+      const r = isUpdateTool(b?.id) ? await (m[1] === 'back' ? updates.back(b.id) : updates.again(b.id)) : { ok: false };
+      if (!r.ok) throw new HttpError(409, 'That version isn’t there any more, or an update is going on.');
+      return r;
+    }],
     // Sign-in happens in Claude Code's own flow, in Terminal: the app only opens it.
     [
       'POST',

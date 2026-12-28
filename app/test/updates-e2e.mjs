@@ -4,7 +4,8 @@
 //   - an update a job waits on is the only yellow one: the job's chat says so too, and it carries on by itself after;
 //   - with the sidebar closed a small button sits after the sidebar's own, 8px from it and on the top line, and the
 //     header beside it moves over;
-//   - by itself: the card only says so once; Settings, AI has the switch and each tool's version.
+//   - by itself: the card only says so once; Settings, AI has the switch and each tool's version;
+//   - Codex: tested before it's used, Go back in its menu, Try again after that, and the reason when it doesn't pass.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -67,6 +68,11 @@ async function scene(n, name, env, { auto = false } = {}, run) {
   console.log(`ok  ${name}`);
 }
 const click = (page, name) => page.locator('.up-card').getByRole('button', { name, exact: true }).click();
+
+const openAi = async (page) => {
+  await page.locator('.side-foot [data-open-settings]').click();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+};
 
 const scenes = [
   scene(0, 'one', { SURFERS_FAKE_UPDATES: 'one' }, {}, async ({ page, box, card, shoot }) => {
@@ -158,6 +164,39 @@ const scenes = [
     assert.match(await ver.innerText(), /2\.1\.354\s+Up to date/);
     assert.equal(await page.getByRole('checkbox', { name: 'Update automatically' }).isChecked(), true, 'on unless you turn it off');
     await shoot('settings');
+  }),
+  scene(5, 'codex', { SURFERS_FAKE_UPDATES: 'codex' }, {}, async ({ page, api, card, shoot }) => {
+    await api('POST', '/api/agents/codex/sign-in');
+    await page.locator('.up-card', { hasText: 'Codex 0.180.0' }).waitFor();
+    await openAi(page);
+    const row = page.locator('[data-agent-row="codex"]');
+    await row.locator('[data-tool-state="available"]').waitFor();
+    await row.getByRole('button', { name: 'Update', exact: true }).click();
+    await row.locator('[data-tool]', { hasText: 'Testing 0.180.0…' }).waitFor();
+    await row.locator('[data-tool-state="ok"]', { hasText: '0.180.0' }).waitFor();
+    await card.waitFor({ state: 'detached', timeout: 9000 });
+    await row.locator('[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: 'Go back to 0.170.0' }).waitFor();
+    await shoot('codex-menu');
+    await page.getByRole('menuitem', { name: 'Go back to 0.170.0' }).click();
+    await row.locator('[data-tool]', { hasText: 'Staying on 0.170.0' }).waitFor();
+    await row.locator('[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: 'Try 0.180.0 again' }).click();
+    await row.locator('[data-tool-state="ok"]', { hasText: 'Up to date' }).waitFor();
+  }),
+  scene(6, 'codex-held', { SURFERS_FAKE_UPDATES: 'codex-held' }, {}, async ({ page, api, card, shoot }) => {
+    await api('POST', '/api/agents/codex/sign-in');
+    await page.locator('.up-card', { hasText: 'Codex 0.180.0' }).waitFor();
+    await click(page, 'Update');
+    await page.locator('.up-card', { hasText: 'Testing Codex 0.180.0…' }).waitFor();
+    await page.locator('.up-card', { hasText: 'Codex stays on 0.170.0' }).waitFor();
+    assert.match(await card.innerText(), /could write outside a task’s folders/);
+    await openAi(page);
+    const row = page.locator('[data-agent-row="codex"]');
+    await row.locator('[data-tool]', { hasText: 'Staying on 0.170.0' }).waitFor();
+    await row.getByRole('button', { name: /version$/ }).click();
+    await shoot('codex-held');
+    await page.keyboard.press('Escape');
   }),
 ];
 let bad = 0;

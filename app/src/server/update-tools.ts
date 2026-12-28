@@ -3,7 +3,7 @@
  *   Claude Code   its release channel, or Homebrew's own version for a Homebrew install (cli-engine.ts)
  *   Grok Build    `grok update --check --json`, then `grok update`
  *   Gemini CLI, Antigravity CLI   the copies Surfers installed; one you installed yourself shows its version and how to update it
- *   Codex         only looked up: its version is fixed in each Surfers release (CODEX_VERSION)
+ *   Codex         the app's own copy: downloaded beside the one in use and tested before chats use it (codex-copies.ts)
  */
 import { compareVersions, type ClaudeCodeUpdateView } from '../shared/types.js';
 import { changelogLine, type UpdateToolId } from '../shared/updates.js';
@@ -23,8 +23,17 @@ export interface UpdateToolDeps {
   installs: ProgramInstalls;
   find(name: 'grok' | 'gemini' | 'agy'): Promise<string | undefined>;
   claudeCheck(): Promise<ClaudeCodeUpdateView>;
-  /** The Codex Surfers runs: its own copy's version, or the file of one you installed. */
-  codex(): { version?: string; bin?: string } | undefined;
+  codex: {
+    /** The Codex Surfers runs: its own copy's version and the one it can go back to, or the file of one you installed. */
+    inUse(): { version?: string; bin?: string; spare?: string } | undefined;
+    /** The version to update to, or why a newer one isn't used. */
+    next(latest: string | undefined): { version?: string; held?: string };
+    /** Tests the version in use again after Surfers itself changed. */
+    recheck(): Promise<void>;
+    update(version: string, testing: () => void): Promise<{ version?: string; kept?: string }>;
+    back(): { from: string; to: string } | undefined;
+    forgive(version: string): void;
+  };
   claudeUpdate(): Promise<{ version?: string; error?: string }>;
   verify(id: UpdateToolId): Promise<string | undefined>;
   /** A program changed on disk: forget where it was. */
@@ -58,6 +67,7 @@ export function updateTools(d: UpdateToolDeps): Partial<Record<UpdateToolId, Upd
   const run = d.run || runScript;
   /** Claude Code's line, kept per pair of versions: the changelog is long and rarely changes. */
   let said: { key: string; notes?: string } | undefined;
+  let codexTo: string | undefined;
   const json = async (url: string) => {
     const r = await d.fx(url, { headers: FRESH, signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`Couldn’t check for a newer version (${r.status}).`);
@@ -102,19 +112,29 @@ export function updateTools(d: UpdateToolDeps): Partial<Record<UpdateToolId, Upd
   return {
     codex: {
       check: async () => {
-        const c = d.codex();
+        await d.codex.recheck();
+        const c = d.codex.inUse();
         if (!c) return undefined;
         const latest = async () => (await json(CODEX_LATEST)).version;
         if (!c.version) return c.bin ? yours(c.bin, latest, '@openai/codex', 'codex') : undefined;
-        const base = { current: c.version, available: false, canUpdate: false, how: 'surfers' as const };
+        const base = { current: c.version, available: false, canUpdate: true, back: c.spare };
         try {
           const v = await latest();
-          return { ...base, latest: c.version, newest: v && compareVersions(v, c.version) > 0 ? v : undefined };
+          const n = d.codex.next(v);
+          codexTo = n.version;
+          return n.version ? { ...base, latest: n.version, available: true } : { ...base, latest: c.version, newest: v && compareVersions(v, c.version) > 0 ? v : undefined, held: n.held };
         } catch (e) {
           return { ...base, error: (e as Error).message };
         }
       },
-      update: async () => ({ error: 'Codex is updated with Surfers.' }),
+      update: async (testing) => {
+        if (!codexTo) return { error: 'There’s no newer Codex to update to.' };
+        const r = await d.codex.update(codexTo, testing);
+        d.changed('codex');
+        return r;
+      },
+      back: () => d.codex.back(),
+      forgive: (v) => d.codex.forgive(v),
     },
     claude: {
       check: async () => {
@@ -164,7 +184,7 @@ export function updateTools(d: UpdateToolDeps): Partial<Record<UpdateToolId, Upd
 
 /**
  * The fake engine's stand-ins, for the demo and browser tests. SURFERS_FAKE_UPDATES: "one" (Claude Code), "many" (and
- * Grok Build, and Codex that comes with Surfers), "later" (nothing new until the second check), "offline" (checks fail), "fail" (the first try fails), "homebrew" (waits for running turns), "needed" (Claude refuses to run until then). SURFERS_FAKE_UPDATE_MS sets how long each takes.
+ * Grok Build), "codex" (its newer version passes the test), "codex-held" (it doesn't), "later" (nothing new until the second check), "offline" (checks fail), "fail" (the first try fails), "homebrew" (waits for running turns), "needed" (Claude refuses to run until then). SURFERS_FAKE_UPDATE_MS sets how long each takes.
  */
 export function fakeUpdateTools(kind: string): Partial<Record<UpdateToolId, UpdateTool>> {
   const ms = () => Number(process.env.SURFERS_FAKE_UPDATE_MS) || 2000;
@@ -186,5 +206,31 @@ export function fakeUpdateTools(kind: string): Partial<Record<UpdateToolId, Upda
       return { version: (current = latest) };
     },
   });
-  return { claude: fake('2.1.353', '2.1.354', 'Added Claude Opus 5.6, now the default Opus model on most plans.'), ...(kind === 'many' ? { grok: fake('2.0.13', '2.0.25', 'Bug fixes.'), codex: { check: async () => ({ current: '0.170.0', latest: '0.170.0', newest: '0.180.0', available: false, canUpdate: false, how: 'surfers' }), update: async () => ({}) } } : {}) };
+  if (kind.startsWith('codex')) return { codex: fakeCodex(kind === 'codex-held', ms) };
+  return { claude: fake('2.1.353', '2.1.354', 'Added Claude Opus 5.6, now the default Opus model on most plans.'), ...(kind === 'many' ? { grok: fake('2.0.13', '2.0.25', 'Bug fixes.') } : {}) };
+}
+
+/** Codex on the fake engine: tests its newer version, and can go back to the one before. */
+function fakeCodex(fails: boolean, ms: () => number): UpdateTool {
+  const old = '0.170.0';
+  const out = '0.180.0';
+  let current = old;
+  let held: string | undefined;
+  return {
+    check: async () => ({ current, latest: held ? current : out, newest: held ? out : undefined, held, available: !held && current !== out, canUpdate: true, back: current === old ? undefined : old }),
+    update: async (testing) => {
+      await new Promise((r) => setTimeout(r, ms()));
+      testing();
+      await new Promise((r) => setTimeout(r, ms()));
+      if (fails) return { version: current, kept: (held = `${out} is out, but it didn’t pass Surfers’ safety check: it could write outside a task’s folders.`) };
+      return { version: (current = out) };
+    },
+    back: () => {
+      if (current === old) return undefined;
+      held = `You went back from ${current}.`;
+      current = old;
+      return { from: out, to: old };
+    },
+    forgive: () => (held = undefined),
+  };
 }
