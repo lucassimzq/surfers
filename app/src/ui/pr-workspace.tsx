@@ -314,7 +314,7 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
   ];
   const several = new Set(entries.map((x) => (x.kind === 'pr' ? x.pr.taskId : x.task.id))).size > 1;
   const panel = (
-    <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
+    <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} data-pane="" style={mode === 'split' ? { width } : undefined}>
       <div className={'prw-top' + (tabs ? '' : ' one')} data-tauri-drag-region={drag('deep')} ref={top}>
         {mode === 'full' ? (
           <button className="iconbtn" aria-label="Exit full screen" data-tip="Exit full screen  Esc" onClick={() => setArtifactMode('split')}>

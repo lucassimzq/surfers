@@ -182,6 +182,7 @@ export function AccountSwitcher({
       <button
         type="button"
         className={'me-btn' + (open ? ' open' : '')}
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Account: ${label}. ${other ? `${other} needs you` : here}`}
         data-tip={`${label} · ${other ? `${other} needs you` : here}`}
@@ -785,11 +786,12 @@ export function RemoteAccountDetail({
             maxLength={32}
             value={label}
             onChange={(e) => setLabel(e.target.value)}
+            data-ends-on-press
             onBlur={() => void saveLabel()}
             onKeyDown={(e) => e.key === 'Enter' && void saveLabel()}
           />
         </div>
-        <label className="grow" style={{ cursor: 'pointer' }}>
+        <label className="grow">
           <RowName title={`Mute its notifications on this ${MAC}`} />
           <input
             type="checkbox"

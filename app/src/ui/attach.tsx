@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { Attachment, Message } from '../shared/types';
 import { clip, formatBytes, isPastedSnippet, snippetLines } from '../shared/format';
 import { api, fileUrl, uploadFile } from './api';
+import { dragsOut } from './drag-out';
 import { isKept, localPreview } from './sent-previews';
 import { useEscape } from './escape';
 import { copyText } from './menu';
@@ -355,12 +356,12 @@ export function PendingFiles({ draftKey, files, onInline }: { draftKey: string; 
 }
 
 /** A picture or video shown big over everything. A click outside, the close button or Esc closes it. */
-function Lightbox({ name, src, video, onClose }: { name: string; src: string; video: boolean; onClose: () => void }) {
+function Lightbox({ name, src, video, out, onClose }: { name: string; src: string; video: boolean; /** What dragging it out takes along. */ out?: ReturnType<typeof dragsOut>; onClose: () => void }) {
   useEscape(true, onClose);
   return createPortal(
     <div className="lightbox" role="dialog" aria-modal="true" aria-label={name} onClick={onClose}>
       <button type="button" className="iconbtn lightbox-close" aria-label="Close" data-tip="Close  Esc" onClick={(e) => (e.stopPropagation(), onClose())}><Icon name="close" size={16} /></button>
-      {video ? <video src={src} controls autoPlay playsInline onClick={(e) => e.stopPropagation()} /> : <img src={src} alt={name} />}
+      {video ? <video src={src} controls autoPlay playsInline onClick={(e) => e.stopPropagation()} /> : <img src={src} alt={name} {...out} />}
       <span className="lightbox-name">{name}</span>
     </div>,
     document.body,
@@ -444,7 +445,7 @@ export function SentFiles({ projectId, files }: { projectId: string; files: Atta
       {imgs.length > 0 && (
         <div className={'sent-row' + (imgs.length > 1 ? ' many' : '')}>
           {imgs.map((a) => (
-            <button key={a.id} type="button" className="sent-img" aria-label={'Open ' + a.name} onClick={() => setBig(a)}>
+            <button key={a.id} type="button" className="sent-img" {...dragsOut(projectId, a)} aria-label={'Open ' + a.name} onClick={() => setBig(a)}>
               {/* A picture you just sent draws from its local copy: no empty bubble while the server's comes back. */}
               <img src={localPreview(a.id) || fileUrl(projectId, a)} alt={a.name} loading="lazy" />
             </button>
@@ -462,7 +463,7 @@ export function SentFiles({ projectId, files }: { projectId: string; files: Atta
         <div className="sent-row">
           {docs.map((a) =>
             isVid(a) ? (
-              <button key={a.id} type="button" className="sent-file" onClick={() => setBig(a)} data-tip="Play video">
+              <button key={a.id} type="button" className="sent-file" {...dragsOut(projectId, a)} onClick={() => setBig(a)} data-tip="Play video">
                 <span className="pend-ico"><Icon name="video" size={16} /></span>
                 <span className="pend-txt">
                   <span className="pend-name">{a.name}</span>
@@ -470,7 +471,7 @@ export function SentFiles({ projectId, files }: { projectId: string; files: Atta
                 </span>
               </button>
             ) : (
-              <a key={a.id} className="sent-file" href={fileUrl(projectId, a)} download={a.name} data-tip="Download">
+              <a key={a.id} className="sent-file" {...dragsOut(projectId, a)} href={fileUrl(projectId, a)} download={a.name} data-tip="Download">
                 <span className="pend-ico"><Icon name="file" size={16} /></span>
                 <span className="pend-txt">
                   <span className="pend-name">{a.name}</span>
@@ -481,7 +482,7 @@ export function SentFiles({ projectId, files }: { projectId: string; files: Atta
           )}
         </div>
       )}
-      {big && <Lightbox name={big.name} src={fileUrl(projectId, big)} video={isVid(big)} onClose={() => setBig(null)} />}
+      {big && <Lightbox name={big.name} src={fileUrl(projectId, big)} video={isVid(big)} out={dragsOut(projectId, big)} onClose={() => setBig(null)} />}
     </div>
   );
 }
@@ -524,7 +525,7 @@ export function MadeImage({ m, run, className = '' }: { m: Message; run: (fn: ()
     <div className={'made' + className} data-made-image>
       <div className="made-row">
         <div className="made-img">
-          <button type="button" className="made-open" aria-label="Open image" onClick={() => setBig(true)}>
+          <button type="button" className="made-open" {...dragsOut(m.projectId, a)} aria-label="Open image" onClick={() => setBig(true)}>
             <img src={src} alt={m.text} loading="lazy" />
           </button>
           <span className="made-acts">
@@ -546,7 +547,7 @@ export function MadeImage({ m, run, className = '' }: { m: Message; run: (fn: ()
         createPortal(
           <div className="lightbox" role="dialog" aria-modal="true" aria-label="Image" onClick={() => setBig(false)}>
             <button type="button" className="iconbtn lightbox-close" aria-label="Close" data-tip="Close  Esc" onClick={(e) => (e.stopPropagation(), setBig(false))}><Icon name="close" size={16} /></button>
-            <img src={src} alt={m.text} />
+            <img src={src} alt={m.text} {...dragsOut(m.projectId, a)} />
             <span className="lightbox-name">{clip(m.text, 120)}</span>
           </div>,
           document.body,

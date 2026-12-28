@@ -85,6 +85,7 @@ export function ProjectCopySettings({ ctx, project }: { ctx: Ctx; project: Proje
                   value={drafts[f.path] ?? f.command}
                   placeholder={f.guess || 'Like npm ci'}
                   onChange={(e) => setDrafts((d) => ({ ...d, [f.path]: e.target.value }))}
+                  data-ends-on-press
                   onBlur={() => drafts[f.path] !== undefined && saveCmd(f.path, f.guess)}
                   onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
                 />

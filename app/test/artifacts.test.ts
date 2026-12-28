@@ -202,6 +202,26 @@ describe('show_artifact in the app', () => {
     expect(await r.text()).toContain('<h1>Server routing</h1>');
   });
 
+  it('tells the app’s window which file you drag out of a chat, and only a file of that chat', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Ops', kind: 'bot', job: 'Ops portal' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'create an artifact of the routing page' });
+    await app.orch.idle();
+    const a = (await api('GET', '/api/state')).messages.find((m: any) => m.projectId === p.id && m.role === 'artifact').attachments[0];
+    const stop = new AbortController();
+    try {
+      const shell = (await fetch(`http://127.0.0.1:${app.port}/api/shell/events?t=${app.token}`, { signal: stop.signal })).body!.getReader();
+      await api('POST', `/api/projects/${p.id}/files/${a.id}/drag`, { name: a.name });
+      let got = '';
+      while (!got.includes('data: Drag: ')) got += new TextDecoder().decode((await shell.read()).value);
+      const file = JSON.parse(/data: Drag: (.*)/.exec(got)![1]).path;
+      expect(path.basename(file)).toBe(a.name);
+      expect(fs.readFileSync(file, 'utf8')).toContain('<h1>Server routing</h1>');
+      await expect(api('POST', `/api/projects/${p.id}/files/${a.id}/drag`, { name: '../../state.json' })).rejects.toThrow('Not found');
+    } finally {
+      stop.abort();
+    }
+  });
+
   it('lets a task show a page without changing its repo', async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-repo-'));
     const { execFileSync } = await import('node:child_process');

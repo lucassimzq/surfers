@@ -526,6 +526,8 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
                     crate::notify::hide(json);
                 } else if let Some(json) = payload.strip_prefix("Update: ") {
                     crate::update::command(app, json);
+                } else if let Some(json) = payload.strip_prefix("Drag: ") {
+                    crate::drag_out::start(app, json);
                 } else if payload.starts_with("Swap: ") {
                     end.swap = true;
                 } else if payload.starts_with("Shutdown: ") {

@@ -141,7 +141,7 @@ export function PrTabsPop({ pop, box, entries, entry, others, group, onPick, onA
     </button>
   );
   return (
-    <div className="prw-pop" role="dialog" aria-label={adding ? 'Open another pull request' : 'All pull requests'} ref={me}
+    <div className="prw-pop" data-pop role="dialog" aria-label={adding ? 'Open another pull request' : 'All pull requests'} ref={me}
       onKeyDown={(e) => {
         const rows = [...(me.current?.querySelectorAll<HTMLElement>('.prw-pop-row') || [])];
         const at = rows.indexOf(document.activeElement as HTMLElement);
