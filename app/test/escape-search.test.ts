@@ -131,7 +131,7 @@ describe('palette plain() and Snippet', () => {
 
 describe('side panel places for shortcuts and palette', () => {
   it('has Work and Details beside a project, Details alone beside a crew member with no folder', () => {
-    expect(panelTabs({ folders: [{ path: '/code/surfers' }] })).toEqual(['work', 'details']);
+    expect(panelTabs({ folders: [{ path: '/code/surfers', isGit: true }] })).toEqual(['work', 'details']);
     expect(panelTabs({ folders: [] })).toEqual(['details']);
   });
 });
