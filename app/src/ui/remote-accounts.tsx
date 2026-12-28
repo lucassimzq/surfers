@@ -517,8 +517,9 @@ export function AddRemoteAccountDialog({
         label: label.trim() || 'Personal',
         muteNotifications: mute,
       });
-      if (!added.waiting) toast(`Connected ${added.label}`);
       onAdded(added);
+      // After the switch to it, which puts away what the profile you left was saying.
+      if (!added.waiting) toast(`Connected ${added.label}`);
     } catch (err) {
       setError((err as Error).message || 'That code didn’t work. Try again.');
     } finally {

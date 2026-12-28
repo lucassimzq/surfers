@@ -1,9 +1,9 @@
 /**
  * The last message you sent from each message box, so ↑ in an empty box can bring it back (to fix a typo or send it
  * again). Kept in localStorage per box (its draft key), newest boxes last; only the newest KEEP boxes are kept.
- * While you view another computer's account they stay in memory: nothing of that account is saved here.
+ * Those of another computer's account stay in memory (its keys are scoped()): nothing of that account is saved here.
  */
-import { getActiveRemote } from './active-remote';
+import { onForgetProfile, profileOf } from './active-remote';
 
 const KEY = 'surfers-last-sent';
 const KEEP = 40;
@@ -22,9 +22,10 @@ function read(store: Store): [string, string][] {
 
 const inMemory = new Map<string, string>();
 const memory: Store = { getItem: (k) => inMemory.get(k) ?? null, setItem: (k, v) => void inMemory.set(k, v) };
+onForgetProfile((id) => memory.setItem(KEY, JSON.stringify(read(memory).filter(([k]) => profileOf(k) !== id))));
 
-const own = (): Store | null => {
-  if (getActiveRemote()) return memory;
+const own = (box: string): Store | null => {
+  if (profileOf(box)) return memory;
   try {
     return localStorage;
   } catch {
@@ -32,7 +33,7 @@ const own = (): Store | null => {
   }
 };
 
-export function rememberSent(box: string, text: string, store: Store | null = own()): void {
+export function rememberSent(box: string, text: string, store: Store | null = own(box)): void {
   if (!store || !text.trim() || text.length > MAX_LEN) return;
   const list = read(store).filter(([k]) => k !== box);
   list.push([box, text]);
@@ -41,7 +42,7 @@ export function rememberSent(box: string, text: string, store: Store | null = ow
   } catch {}
 }
 
-export function lastSent(box: string, store: Store | null = own()): string {
+export function lastSent(box: string, store: Store | null = own(box)): string {
   if (!store) return '';
   return read(store).find(([k]) => k === box)?.[1] || '';
 }

@@ -58,7 +58,8 @@ export function SideDock({
   off?: boolean;
 }) {
   const { view } = useAgents();
-  useUpdatedNote(ctx.snap.appUpdate);
+  // About this computer's own app, not the one of another account you look at.
+  useUpdatedNote(ctx.remoteAccount ? undefined : ctx.snap.appUpdate);
   const none = !!view && !view.agents.some((a) => a.ready);
   const connect = (
     <button className="side-status need" onClick={() => ctx.openSettings('models')} data-connect-ai>

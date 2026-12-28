@@ -1,12 +1,13 @@
 // Replies word by word (M06): the words a crew member is writing, from the server's passing "live" events
 // (server/live-text.ts). Never part of the snapshot. One entry per chat key ('lead:<id>', 'task:<id>',
-// 'thread:<id>'); only the chat showing that key draws again when it changes.
+// 'thread:<id>') and profile (scoped()); only the chat showing that key draws again when it changes.
 //
 // An entry is either being written (text grows) or saved (replacedBy names the message it became). A saved one
 // stays on screen until its chat shows that message (no flicker while the window fetches it), and goes on its own
 // after a few seconds in case the message never shows (it became a progress note, the turn went on thinking).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { LiveText } from '../shared/types';
+import { onForgetProfile, profileOf, scoped, type ProfileId } from './active-remote';
 
 export interface LiveEntry {
   turn: string;
@@ -44,33 +45,35 @@ function set(key: string, e: LiveEntry | undefined) {
   for (const f of subs.get(key) || []) f();
 }
 
-/** One event from the server. */
-export function takeLive(ev: LiveText) {
-  const was = entries.get(ev.key);
+/** One event from the server of a profile (this computer's own unless said). */
+export function takeLive(ev: LiveText, profile: ProfileId = null) {
+  const key = scoped(ev.key, profile);
+  const was = entries.get(key);
   if (ev.clear || ev.end) {
     if (!was || was.turn !== ev.turn) return;
     // The turn ended on a saved block: keep it until its message shows.
     if (ev.end && ev.replacedBy && was.replacedBy === ev.replacedBy) return;
-    return set(ev.key, undefined);
+    return set(key, undefined);
   }
   const e: LiveEntry = { turn: ev.turn, text: ev.text, ...(ev.replacedBy ? { replacedBy: ev.replacedBy } : {}) };
-  set(ev.key, e);
-  clearTimeout(quiet.get(ev.key));
-  quiet.set(ev.key, setTimeout(() => entries.get(ev.key) === e && set(ev.key, undefined), e.replacedBy ? SAVED_FOR : QUIET_FOR));
+  set(key, e);
+  clearTimeout(quiet.get(key));
+  quiet.set(key, setTimeout(() => entries.get(key) === e && set(key, undefined), e.replacedBy ? SAVED_FOR : QUIET_FOR));
 }
 
 /** What a chat shows live now (tests). */
-export const liveNow = (key: string): LiveEntry | undefined => entries.get(key);
+export const liveNow = (key: string): LiveEntry | undefined => entries.get(scoped(key));
 
 /** The chat drew the saved message: the bubble's job is done. */
 export function dropLive(key: string, replacedBy: string) {
-  if (entries.get(key)?.replacedBy === replacedBy) set(key, undefined);
+  if (entries.get(scoped(key))?.replacedBy === replacedBy) set(scoped(key), undefined);
 }
 
-/** Every entry goes (the event stream dropped: the server sends what is still being written when it opens again). */
-export function clearLive() {
-  for (const k of [...entries.keys()]) set(k, undefined);
+/** A profile's entries go (its event stream dropped: the server sends what is still being written when it opens again). */
+export function clearLive(profile: ProfileId = null) {
+  for (const k of [...entries.keys()]) if (profileOf(k) === profile) set(k, undefined);
 }
+onForgetProfile(clearLive);
 
 function subscribe(key: string, f: () => void) {
   let s = subs.get(key);
@@ -83,13 +86,15 @@ function subscribe(key: string, f: () => void) {
 }
 
 /** The text being written in this chat, drawing again with each event. */
-export function useLive(key: string): LiveEntry | undefined {
+export function useLive(chat: string): LiveEntry | undefined {
+  const key = scoped(chat);
   const sub = useCallback((f: () => void) => subscribe(key, f), [key]);
   return useSyncExternalStore(sub, () => entries.get(key));
 }
 
 /** The words being written while they are still short enough to be a note (for the working line), else ''. */
-export function useLiveNote(key: string): string {
+export function useLiveNote(chat: string): string {
+  const key = scoped(chat);
   const sub = useCallback((f: () => void) => subscribe(key, f), [key]);
   return useSyncExternalStore(sub, () => {
     const e = entries.get(key);
@@ -98,7 +103,8 @@ export function useLiveNote(key: string): string {
 }
 
 /** Whether this chat has a live bubble, drawing again only when it comes, goes or is saved. */
-export function useLiveMeta(key: string): LiveMeta {
+export function useLiveMeta(chat: string): LiveMeta {
+  const key = scoped(chat);
   const sub = useCallback((f: () => void) => subscribe(key, f), [key]);
   return useSyncExternalStore(sub, () => metas.get(key) || OFF);
 }

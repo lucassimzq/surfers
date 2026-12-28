@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef } from 'react';
 import type { ChangeFile, DiffText, DiffTexts, HostFile, RepoChanges } from '../shared/types';
 import { fileTree, parseUnifiedDiff, type ParsedLine } from '../shared/pr-view';
+import { forgetIn, getActiveRemote, onForgetProfile, profileOf, scoped, type ProfileId } from './active-remote';
 import { colourDiff, type Colours } from './review-colour';
 
 /*
@@ -11,7 +12,8 @@ import { colourDiff, type Colours } from './review-colour';
  * A diff is current only while its v is the one in the newest list. An old one is never shown as if it were current:
  * it is marked (old) from the moment something may have changed until the new list, and its new diff, are here.
  *
- * All of it lives only while the viewer is open (letGoOfFiles). Only where you were in each file stays.
+ * All of it lives only while the viewer is open (letGoOfFiles). Only where you were in each file stays. Both are kept per
+ * profile (scoped()): two profiles can hold pull requests with the same ids.
  */
 
 export type FileList = Pick<RepoChanges, 'baseBranch' | 'files' | 'uncommitted' | 'behind' | 'behindOverlap'> & { source?: 'copy' | 'host'; files: (ChangeFile & Pick<HostFile, 'patch'>)[] };
@@ -322,8 +324,9 @@ const sets = new Map<string, PrFiles>();
 let viewers = 0;
 
 export function filesOf(key: string, source: () => FilesSource): PrFiles {
-  let s = sets.get(key);
-  if (!s) sets.set(key, (s = new PrFiles(source())));
+  const k = scoped(key);
+  let s = sets.get(k);
+  if (!s) sets.set(k, (s = new PrFiles(source())));
   return s;
 }
 
@@ -337,17 +340,19 @@ function trim() {
   });
 }
 
-export function letGoOfFiles() {
-  for (const s of sets.values()) s.close();
-  sets.clear();
+/** Lets go of every file, or of one profile's. */
+export function letGoOfFiles(only?: ProfileId) {
+  for (const [key, s] of [...sets]) if (only === undefined || profileOf(key) === only) (s.close(), sets.delete(key));
 }
 
-/** The viewer is open: when the last one closes, every file is let go of. */
+/** The viewer is open: when the last one closes, every file is let go of. A profile's go at once when you switch away. */
 export function useFilesKept() {
   useEffect(() => {
     viewers++;
+    const mine = getActiveRemote();
     return () => {
       viewers--;
+      if (getActiveRemote() !== mine) letGoOfFiles(mine);
       // A moment later, since going full screen closes one and opens the next.
       setTimeout(() => viewers || letGoOfFiles());
     };
@@ -403,9 +408,12 @@ export interface Spot {
 const spots = new Map<string, Spot>();
 
 export function spotOf(key: string): Spot {
-  const s = spots.get(key) || { at: new Map() };
-  spots.delete(key);
-  spots.set(key, s);
+  const k = scoped(key);
+  const s = spots.get(k) || { at: new Map() };
+  spots.delete(k);
+  spots.set(k, s);
   if (spots.size > 60) spots.delete(spots.keys().next().value!);
   return s;
 }
+
+onForgetProfile((id) => (letGoOfFiles(id), forgetIn(spots, id)));

@@ -18,7 +18,7 @@ import { usageSpend } from '../shared/usage-spend.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
 import { recentRepos } from './setup.js';
 import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
-import { StateDeltaTracker, recentState } from './state-delta.js';
+import { FIRST_FROM, StateDeltaTracker, firstState, recentState } from './state-delta.js';
 import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
 import type { FileInput } from './memory.js';
 import { OpenAIImages } from './openai.js';
@@ -794,6 +794,18 @@ export async function startApp(opts: AppOptions = {}) {
   remoteAccounts.counts = () => facts();
   remoteAccounts.excludeDeviceId = () => relayLink.view().devices.find((d) => d.me)?.id;
   remoteAccounts.onChange = () => tell('remote-accounts');
+  // Something changed on the other computer: windows that keep a copy of that account catch up when they get to it.
+  const farChanged = new Map<string, NodeJS.Timeout>();
+  remoteAccounts.onNews = (id) => {
+    if (farChanged.has(id) || !clients.size) return;
+    farChanged.set(
+      id,
+      setTimeout(() => {
+        farChanged.delete(id);
+        for (const c of clients) if (!c.writableEnded) c.write(`data: remote-changed ${id}\n\n`);
+      }, FAR_NEWS_MS),
+    );
+  };
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
@@ -964,6 +976,11 @@ export async function startApp(opts: AppOptions = {}) {
         // A window that just opened asks for a small copy first (each chat's newest messages) and draws that, then
         // asks for everything: with a long history the whole state takes a second to send and read.
         const recent = Number(url.searchParams.get('recent'));
+        // The same from another computer of yours, where it all crosses the internet: only what the first screen needs.
+        if (url.searchParams.get('first') && !url.searchParams.get('since')) {
+          if (store.data.messages.length > FIRST_FROM) return { full: true, cursor: '', partial: true, state: firstState(store.data) };
+          return windowDelta.response(store.data, store.seq, null, () => store.takeDirty('window'));
+        }
         if (recent > 0 && !url.searchParams.get('since') && store.data.messages.length > recent * 4) return { full: true, cursor: '', partial: true, state: recentState(store.data, recent) };
         const out = windowDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty('window'));
         if (out.full) runChores(3000);
@@ -2004,6 +2021,8 @@ export async function startApp(opts: AppOptions = {}) {
       res.write('data: changed\n\n');
       // A window opened mid-reply draws the words written so far.
       for (const ev of orch.live.now()) res.write(`data: live ${JSON.stringify(ev)}\n\n`);
+      // And what it missed of the other accounts while the stream was down.
+      for (const a of remoteAccounts.list()) if (a.host?.online) res.write(`data: remote-changed ${a.id}\n\n`);
       clients.add(res);
       req.on('close', () => {
         clients.delete(res);
@@ -2235,6 +2254,7 @@ export async function startApp(opts: AppOptions = {}) {
     notifier.stop();
     keepAwake.stop();
     clearInterval(heartbeat);
+    for (const t of farChanged.values()) clearTimeout(t);
     clearInterval(waitTimer);
     clearInterval(tidyTimer);
     clearInterval(egoTimer);
@@ -2506,6 +2526,8 @@ export function moveOutOfAppBundle(dir: string): void {
 }
 
 const RECENT_GIT_TTL_MS = 15_000;
+/** News of another account's computer goes to the windows at most this often. */
+const FAR_NEWS_MS = 1000;
 let recentGitCache: { at: number; dirs: { dir: string; at: number }[] } | null = null;
 
 async function scanRecentGitDirs(): Promise<{ dir: string; at: number }[]> {

@@ -28,7 +28,7 @@ import { FormCard } from './forms';
 import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
-import { ArtifactWindow, closeArtifactFor } from './artifact-window';
+import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
 import { OverlapLine } from './copy-ui';
 import { PrsListPill, PrsPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
 import { PrWorkspaceHost } from './pr-workspace';
@@ -58,6 +58,7 @@ import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
+import { placeOfChat, rowOf, takePlace, watchPlace } from './chat-place';
 import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
 import { showOutside } from '../shared/outside';
 import { LaterLine, Reactions } from './reaction';
@@ -916,6 +917,15 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     if (!el) return;
     if (opened.current === key && (!pinned.current || !newLine)) return;
     opened.current = key;
+    // Its profile is back on screen (chat-place.tsx): where you were reading, not the end.
+    const back = takePlace(key);
+    const row = back?.msg ? rowOf(el, back.msg) : null;
+    if (back && row) {
+      pin(false);
+      el.scrollTop += offsetIn(el, row) - back.y;
+      mark();
+      return syncAway(el);
+    }
     const line = el.querySelector<HTMLElement>('.newline');
     const top = line ? el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - 24 : Infinity;
     pin(top >= el.scrollHeight - el.clientHeight);
@@ -923,6 +933,22 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     else el.scrollTop = top;
     mark();
   }, [key, newLine]);
+  // For when its profile leaves the screen: the message at the top of the view, or none while at the end.
+  useLayoutEffect(
+    () =>
+      watchPlace(key, () => {
+        const el = box.current;
+        if (!el || !el.clientHeight) return null;
+        if (pinned.current) return { y: 0 };
+        const top = el.getBoundingClientRect().top;
+        for (const row of el.querySelectorAll<HTMLElement>('[data-msg]')) {
+          const r = row.getBoundingClientRect();
+          if (r.height > 0 && r.bottom > top + 1) return { msg: row.dataset.msg, y: r.top - top };
+        }
+        return { y: 0 };
+      }),
+    [key],
+  );
   // Your own message: always to the end, and never up.
   const lastSent = useRef({ key, sent });
   useLayoutEffect(() => {
@@ -1123,6 +1149,10 @@ export function useTail(key: string, all: Message[], since?: number): Tail {
       while (i > 0 && all[i - 1].at > since) i--;
       if (i < start) start = turnStart(all, Math.max(0, i - 10));
     }
+    // Back on screen with its profile, at a message from before that part.
+    const back = start > 0 ? placeOfChat(key.slice(key.indexOf(':') + 1))?.msg : undefined;
+    const backAt = back ? placeOf(all, back) : -1;
+    if (backAt >= 0 && backAt < start + 20) start = turnStart(all, Math.max(0, backAt - 20));
     at.current = { key, first: start > 0 ? all[start].id : '', hint: start, head };
   }
   const cur = at.current;
@@ -1205,7 +1235,12 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
   tailNow.current = tail;
   // The first item drawn, kept by id: replies arriving at the end never push the oldest drawn rows out. Until you
   // scroll up, the newest FIRST_ITEMS (first is ''); if that item goes away, as many from the end as were drawn.
-  const [s, setS] = useState({ key, first: '', tail: FIRST_ITEMS });
+  const [s, setS] = useState(() => {
+    // Back on screen with its profile, scrolled up: from a little above the message you were reading.
+    const back = placeOfChat(key)?.msg;
+    const at = back ? ids.indexOf(back) - 10 : ids.length;
+    return { key, first: at < ids.length - FIRST_ITEMS && ids.includes(back!) ? ids[Math.max(0, at)] : '', tail: FIRST_ITEMS };
+  });
   const mine = s.key === key ? s : { key, first: '', tail: FIRST_ITEMS };
   const total = ids.length;
   const firstAt = mine.first ? ids.indexOf(mine.first) : -1;
@@ -1914,7 +1949,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     closeArtifactFor('task:' + taskId);
     onComputerRef.current?.(true);
   }, [taskId]);
-  useEffect(() => () => closeArtifactFor('task:' + taskId), [taskId]);
+  useEffect(() => closeOnLeave(() => closeArtifactFor('task:' + taskId)), [taskId]);
   useEscape(showComputer, () => {
     onComputer?.(false);
     return true;

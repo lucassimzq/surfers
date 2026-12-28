@@ -66,6 +66,38 @@ export function recentState(data: Snapshot, keep: number): Snapshot {
   return { ...data, messages: kept };
 }
 
+/** Messages of each chat in firstState: enough to fill the first screen and scroll a little. */
+const FIRST_CHAT = 30;
+const FIRST_TASK = 8;
+/** Below this many messages the whole state is small enough to send as it is. */
+export const FIRST_FROM = 400;
+
+/**
+ * What the first screen of a window on another computer needs, and no more: it all crosses the internet before anything
+ * can be drawn (/api/state/window?first=). The crew, their chats' newest messages, the open tasks and the ones those
+ * messages show. Resolved tasks, memory and older messages come right after, with everything. recentState keeps up to
+ * 200 messages of every chat, resolved tasks too, which on a well-used Surfers is nearly all of it.
+ */
+export function firstState(data: Snapshot): Snapshot {
+  const open = new Set<string>();
+  for (const t of data.tasks) if (t.status !== 'done') open.add(t.id);
+  const left = new Map<string, number>();
+  const shown = new Set(open);
+  const kept: Snapshot['messages'] = [];
+  for (let i = data.messages.length - 1; i >= 0; i--) {
+    const m = data.messages[i];
+    if (m.taskId && !m.threadId && !open.has(m.taskId)) continue;
+    const chat = m.threadId ? 'th:' + m.threadId : m.taskId ? 't:' + m.taskId : 'p:' + m.projectId;
+    const n = left.get(chat) ?? (m.taskId ? FIRST_TASK : FIRST_CHAT);
+    if (n <= 0) continue;
+    left.set(chat, n - 1);
+    kept.push(m);
+    for (const id of [m.cardTaskId, m.fromTask?.id, m.taskId]) if (id) shown.add(id);
+  }
+  kept.reverse();
+  return { ...data, messages: kept, tasks: data.tasks.filter((t) => shown.has(t.id)), prs: data.prs.filter((p) => !p.taskId || shown.has(p.taskId)), notes: [] };
+}
+
 /** Top-level parts sent field by field, or as their own fields above; the window gets the rest in `values`. */
 const OWN_FIELDS = new Set<string>([...DELTA_COLLECTIONS, 'settings', 'usage', 'sideOrder', 'updateCard']);
 
@@ -109,6 +141,12 @@ interface StepDelta {
 }
 
 const MAX_HISTORY = 60;
+/**
+ * The window's tracker looks back much further: a window on another computer of yours lets this one be for minutes or
+ * hours (ui/profiles.ts) and should then get what changed, not everything again across the internet. A step holds
+ * references to the items that changed, not copies, so a long history costs little.
+ */
+const MAX_WINDOW_HISTORY = 3000;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
 /** What save() keeps for the next launch. */
@@ -560,7 +598,7 @@ export class StateDeltaTracker {
     };
     this.lastSeq = seq;
     this.history.push(step);
-    if (this.history.length > MAX_HISTORY) this.history.shift();
+    if (this.history.length > (this.window ? MAX_WINDOW_HISTORY : MAX_HISTORY)) this.history.shift();
   }
 
   private buildDelta(startIndex: number, cur: string): StateDeltaResponse {

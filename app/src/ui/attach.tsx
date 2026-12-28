@@ -7,7 +7,7 @@ import { api, fileUrl, uploadFile } from './api';
 import { isKept, localPreview } from './sent-previews';
 import { useEscape } from './escape';
 import { copyText } from './menu';
-import { getActiveRemote } from './active-remote';
+import { forgetIn, onForgetProfile, profileOf } from './active-remote';
 import { keepDraft, keptDrafts } from './draft-keep';
 import { Icon } from './ui';
 import { SHOW_IN_FINDER, MAC } from './platform';
@@ -39,8 +39,8 @@ export interface Draft {
 }
 
 /**
- * What you typed and attached but did not send, kept per chat (a project, a bot or a task),
- * so switching chats never carries a draft over. The text also survives a restart or an update (draft-keep.ts);
+ * What you typed and attached but did not send, kept per chat (a project, a bot or a task) of each profile (the keys are
+ * scoped(), active-remote.ts), so switching chats or profiles never carries a draft over. The text also survives a restart or an update (draft-keep.ts);
  * files don't.
  */
 const drafts = new Map<string, Draft>(keptDrafts().map(([k, text]) => [k, { text, files: [] }]));
@@ -48,12 +48,13 @@ const drafts = new Map<string, Draft>(keptDrafts().map(([k, text]) => [k, { text
 const keepTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function keepSoon(key: string): void {
   // A chat on another computer: nothing of that account is saved here, what you typed included.
-  if (getActiveRemote()) return;
+  if (profileOf(key)) return;
   clearTimeout(keepTimers.get(key));
   keepTimers.set(key, setTimeout(() => (keepTimers.delete(key), keepDraft(key, getDraft(key).text)), 400));
 }
 const subs = new Set<() => void>();
 const EMPTY: Draft = { text: '', files: [] };
+onForgetProfile((id) => forgetIn(drafts, id));
 
 export function getDraft(key: string): Draft {
   return drafts.get(key) || EMPTY;
@@ -64,7 +65,7 @@ export function setDraft(key: string, f: (d: Draft) => Draft): void {
   const next = f(before);
   if (!next.text && !next.files.length) drafts.delete(key);
   else drafts.set(key, next);
-  if (next.text !== before.text) next.text ? keepSoon(key) : (clearTimeout(keepTimers.get(key)), keepTimers.delete(key), keepDraft(key, ''));
+  if (next.text !== before.text) next.text ? keepSoon(key) : (clearTimeout(keepTimers.get(key)), keepTimers.delete(key), !profileOf(key) && keepDraft(key, ''));
   subs.forEach((s) => s());
 }
 

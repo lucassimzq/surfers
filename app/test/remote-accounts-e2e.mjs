@@ -4,7 +4,7 @@
 // Personal going offline, Personal on a pre-0.2.0 version, and an unresponsive host that silently drops viewer requests
 // (verifying Work always opens immediately mid-load and Personal times out cleanly instead of spinning forever).
 // Run: make remote-accounts-e2e (needs Playwright; BROWSER=chrome for Chrome). Screenshots go to $SHOTS when set.
-import './stand-in-apps.mjs';
+import './test-port.mjs'; // stand-ins for real apps, and none of the running Surfers' own settings
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -260,7 +260,10 @@ try {
     return a?.host?.online && !a?.host?.tooOld;
   });
 
+  // A window that opened just now has no copy of Personal yet (one that has shows it: profile-switch-e2e).
   // Switch to Personal -> enters loading state with Foam skeleton & "Connecting…" (never empty-crew text or "Remote · Live").
+  await workPage.goto(work.url);
+  await workPage.locator('.side-scroll').getByText('Work Crew').waitFor();
   await workPage.locator('[data-account-switcher]').first().click();
   await workPage.locator('[data-switch-account]').nth(1).click();
   await workPage.locator('[data-remote-state="loading"]').waitFor({ timeout: 5_000 });

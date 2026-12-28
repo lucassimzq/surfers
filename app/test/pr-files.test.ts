@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeFile, DiffText } from '../src/shared/types';
 import { PrFiles, filesOf, letGoOfFiles, spotOf, type FileList, type FilesSource } from '../src/ui/pr-files';
+import { forgetProfile, setActiveRemote } from '../src/ui/active-remote';
 import { hiddenBefore, lineAt, parseUnifiedDiff, pieces, placeComments, sameLine, shortDir, splitName } from '../src/shared/pr-view';
 import { highlightDiff } from '../src/shared/syntax';
 
@@ -261,6 +262,37 @@ describe('drawing a diff', () => {
     expect(shortDir('app/src/server/integrations/third-party')).toBe('app/…/third-party');
     expect(splitName('app/main.ts')).toEqual(['main.ts', '']);
     expect(splitName('a/registration-and-capabilities.test.ts').join('')).toBe('registration-and-capabilities.test.ts');
+  });
+});
+
+describe('two profiles with the same ids', () => {
+  afterEach(() => (setActiveRemote(null), letGoOfFiles()));
+
+  it('never share a pull request: not its files, not your place, and one let go of leaves the other', async () => {
+    const from = (path: string): FilesSource => ({ list: async () => ({ baseBranch: 'main', files: [f(path)] }), file: async () => diff(path), all: async () => ({ files: [] }) });
+    const work = from('work.ts');
+    const home = from('home.ts');
+    const a = filesOf('pr:1', () => work);
+    a.sync('1');
+    spotOf('pr:1').file = 'work.ts';
+    setActiveRemote('ra_1');
+    const b = filesOf('pr:1', () => home);
+    expect(b).not.toBe(a);
+    b.sync('1');
+    await tick();
+    expect(b.list?.files.map((x) => x.path)).toEqual(['home.ts']);
+    expect(spotOf('pr:1').file).toBeUndefined();
+    spotOf('pr:1').file = 'home.ts';
+
+    letGoOfFiles(null);
+    expect(filesOf('pr:1', () => home)).toBe(b);
+    // Signed out of that account: nothing of it stays, and this computer's own place does.
+    forgetProfile('ra_1');
+    expect(filesOf('pr:1', () => home)).not.toBe(b);
+    expect(spotOf('pr:1').file).toBeUndefined();
+    setActiveRemote(null);
+    expect(filesOf('pr:1', () => work)).not.toBe(a);
+    expect(spotOf('pr:1').file).toBe('work.ts');
   });
 });
 

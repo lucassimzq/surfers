@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import type { PrCheck, PrComment, PrDetails, PrReview, PullRequest, RepoChanges, Task, TaskChanges } from '../shared/types';
 import { prCopy, prOfTask, prStage, prStatus } from '../shared/pr-status';
 import { autofixLabel, autoMergeLabel, checkCounts, reviewVerdict, took } from '../shared/pr-view';
-import { api } from './api';
+import { api, apiFor } from './api';
+import { forgetIn, getActiveRemote, onForgetProfile, scoped } from './active-remote';
 import type { Ctx } from './App';
 import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenArtifact } from './artifact-window';
 import { fitSplitWidth } from './artifact-place';
@@ -150,9 +151,18 @@ export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullReques
 
 const SPLIT_KEY = 'surfers.prSplitW';
 
-/** Per chat, until the window closes: the tabs added with +, and the tab open last. */
+/** Per profile and chat, until the window closes: the tabs added with +, and the tab open last. */
 const addedOf = new Map<string, string[]>();
 const lastOf = new Map<string, string>();
+onForgetProfile((id) => (forgetIn(addedOf, id), forgetIn(lastOf, id)));
+
+/** How much of a pull request is read in one go from another computer, over the internet. This one's own limit is the server's. */
+const FAR_MAX = 2_000_000;
+/** Reads of the profile on screen now, also when they go later, and what to add to a read of every file. */
+const reader = (join: '?' | '&') => {
+  const profile = getActiveRemote();
+  return { get: apiFor(profile), max: profile ? `${join}max=${FAR_MAX}` : '' };
+};
 
 function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; group?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' }) {
   const win = useRef<HTMLDivElement>(null);
@@ -224,8 +234,8 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
   const sig = liveTasks.map((t) => t.id + ':' + t.status + ':' + t.worktrees.map((w) => `${w.folderName}/${w.branch || ''}/${w.changed?.length || 0}/${w.merged ? 1 : 0}`).join(',')).join('|');
   const local = useLoad<TaskChanges[]>(sig ? 'local|' + sig : null, () => Promise.all(liveTasks.map((t) => api<TaskChanges>('GET', `/api/tasks/${t.id}/changes`).catch(() => ({ taskId: t.id, repos: [] })))));
 
-  const [added, setAdded] = useState<string[]>(() => addedOf.get(chat) || []);
-  const keepAdded = (ids: string[]) => (addedOf.set(chat, ids), setAdded(ids));
+  const [added, setAdded] = useState<string[]>(() => addedOf.get(scoped(chat)) || []);
+  const keepAdded = (ids: string[]) => (addedOf.set(scoped(chat), ids), setAdded(ids));
   const addedPrs = added.flatMap((id) => ctx.snap.prs.find((r) => r.id === id && !prs.some((x) => x.id === id)) || []);
 
   const isLive = (r: PullRequest) => r.state === 'open' || r.state === 'untracked';
@@ -247,7 +257,7 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
   const wanted = useSyncExternalStore(subscribeWant, () => (want?.chat === chat ? want : null));
   // The tab you were on, unless that one is merged by now and others still need you.
   const [key, setKey] = useState<string>(() => {
-    const last = entries.find((x) => x.key === lastOf.get(chat));
+    const last = entries.find((x) => x.key === lastOf.get(scoped(chat)));
     return wanted?.key || (last && !(last.kind === 'pr' && last.pr.state === 'merged' && prs.some(isLive)) ? last.key : '');
   });
   useEffect(() => {
@@ -260,7 +270,7 @@ function Workspace({ ctx, chat, prs, allPrs, group = 'this project', tasks, ask,
   const entry = entries.find((x) => x.key === key) || entries[0];
 
   const pick = (k: string) => {
-    lastOf.set(chat, k);
+    lastOf.set(scoped(chat), k);
     setKey(k);
   };
   const add = (id: string) => {
@@ -362,11 +372,14 @@ function PrPane({ ctx, pr, task, ask, showTask, kept, wrap, toggleWrap }: { ctx:
   const owner = ctx.snap.tasks.find((t) => t.id === pr.taskId);
   const working = !!owner && (owner.busy || owner.status === 'working');
   const changedSig = (task?.worktrees || []).map((w) => (w.changed?.length || 0) + (w.branch || '')).join(',');
-  const files = usePrFiles('pr:' + pr.id, `${pr.headSha || ''}:${pr.state}:${changedSig}`, working && pr.state !== 'merged', () => ({
-    list: () => api<FileList>('GET', `/api/prs/${pr.id}/changes`),
-    file: (path) => api('GET', `/api/prs/${pr.id}/file?path=${encodeURIComponent(path)}`),
-    all: () => api('GET', `/api/prs/${pr.id}/diffs`),
-  }));
+  const files = usePrFiles('pr:' + pr.id, `${pr.headSha || ''}:${pr.state}:${changedSig}`, working && pr.state !== 'merged', () => {
+    const { get, max } = reader('?');
+    return {
+      list: () => get<FileList>('GET', `/api/prs/${pr.id}/changes`),
+      file: (path) => get('GET', `/api/prs/${pr.id}/file?path=${encodeURIComponent(path)}`),
+      all: () => get('GET', `/api/prs/${pr.id}/diffs${max}`),
+    };
+  });
   const list = files.list;
   const spot = spotOf('pr:' + pr.id);
 
@@ -779,13 +792,16 @@ function LocalPane({ ctx, task, repo, ask, wrap, toggleWrap }: { ctx: Ctx; task:
   const w = task.worktrees.find((x) => x.folderName === repo.folderName && !x.merged);
   const working = !!task.busy || task.status === 'working';
   const { asked, holding, tap } = useAsk(ctx, ask, task.id, 'new-' + task.id, working);
-  const key = `task:${task.id}:${repo.folderName}`;
+  const key = `task:${task.id}:${encodeURIComponent(repo.folderName)}`;
   const at = `/api/tasks/${task.id}/changes`;
-  const files = usePrFiles(key, `${w?.branch || ''}:${w?.changed?.length || 0}:${w?.removed ? 1 : 0}`, working, () => ({
-    list: async () => (await api<TaskChanges>('GET', at)).repos.find((r) => r.folderName === repo.folderName) || { ...repo, files: [] },
-    file: (path) => api('GET', `${at}/file?folder=${encodeURIComponent(repo.folderName)}&path=${encodeURIComponent(path)}`),
-    all: () => api('GET', `${at}/diffs?folder=${encodeURIComponent(repo.folderName)}`),
-  }));
+  const files = usePrFiles(key, `${w?.branch || ''}:${w?.changed?.length || 0}:${w?.removed ? 1 : 0}`, working, () => {
+    const { get, max } = reader('&');
+    return {
+      list: async () => (await get<TaskChanges>('GET', at)).repos.find((r) => r.folderName === repo.folderName) || { ...repo, files: [] },
+      file: (path) => get('GET', `${at}/file?folder=${encodeURIComponent(repo.folderName)}&path=${encodeURIComponent(path)}`),
+      all: () => get('GET', `${at}/diffs?folder=${encodeURIComponent(repo.folderName)}${max}`),
+    };
+  });
   const spot = spotOf(key);
   const [tab, setTabNow] = useState<Sub>((spot.sub as Sub) || 'files');
   const setTab = (s: Sub) => ((spot.sub = s), setTabNow(s));

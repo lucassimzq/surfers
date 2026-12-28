@@ -9,7 +9,8 @@ import { formatBytes } from '../shared/format';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import { usingComputer } from '../shared/groups';
 import type { Ctx } from './App';
-import { api, getActiveRemote } from './api';
+import { api, getActiveRemote, type ProfileId } from './api';
+import { onForgetProfile } from './active-remote';
 import { Avatar } from './avatar';
 import { Cap, PickRow, RowName, SwitchRow } from './set-row';
 import { Icon, useOutside } from './ui';
@@ -40,6 +41,9 @@ function dockerExecCmd(s: SandboxView): string {
 
 let view: ComputersView | null = null;
 let viewError: string | null = null;
+/** Each profile's own, so switching never shows one's sandboxes in the other, not even until the answer comes. */
+const kept = new Map<ProfileId, ComputersView>();
+onForgetProfile((id) => kept.delete(id));
 let users = 0;
 // Views that show computers themselves (Settings › Computers, a sandbox screen): Docker is asked every 5 s while one is
 // open. Anything else that only needs a name or a dot (task cards, chips) is fine with once a minute.
@@ -50,14 +54,27 @@ const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
 export async function refreshComputers() {
+  const profile = getActiveRemote();
   try {
-    view = await api<ComputersView>('GET', '/api/computers');
+    const got = await api<ComputersView>('GET', '/api/computers');
+    kept.set(profile, got);
+    if (getActiveRemote() !== profile) return;
+    view = got;
     viewError = null;
     emit();
   } catch (e) {
+    if (getActiveRemote() !== profile) return;
     viewError = (e as Error).message || "Couldn't load sandboxes";
     emit();
   }
+}
+/** Another profile shows: its own sandboxes, as they were, and asked again when a view shows them. */
+export function resetComputersForAccount() {
+  view = kept.get(getActiveRemote()) || null;
+  viewError = null;
+  emit();
+  emitHandoff();
+  if (users) void refreshComputers();
 }
 const onEvent = () => void refreshComputers();
 const onVisible = () => {
@@ -118,12 +135,12 @@ export interface ComputerHandoffState {
   reason?: string;
 }
 
-let activeHandoff: ComputerHandoffState | null = null;
+let activeHandoff: (ComputerHandoffState & { profile: ProfileId }) | null = null;
 const handoffSubs = new Set<() => void>();
 const emitHandoff = () => handoffSubs.forEach((f) => f());
 
 export function startComputerHandoff(h: ComputerHandoffState) {
-  activeHandoff = h;
+  activeHandoff = { ...h, profile: getActiveRemote() };
   emitHandoff();
 }
 
@@ -136,7 +153,7 @@ export function clearComputerHandoff() {
 export function useComputerHandoff(): ComputerHandoffState | null {
   return useSyncExternalStore(
     (f) => (handoffSubs.add(f), () => void handoffSubs.delete(f)),
-    () => activeHandoff,
+    () => (activeHandoff?.profile === getActiveRemote() ? activeHandoff : null),
   );
 }
 

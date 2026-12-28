@@ -12,7 +12,7 @@ import { AppIcon } from './artifact';
 import { artifactMessage, type ArtifactPin } from '../shared/artifact-notes';
 import { replyLine } from '../shared/reply-text';
 import { EDGES, MIN_H, MIN_W, fitPlace, fitSplitWidth, resizePlace, type Edge, type Place } from './artifact-place';
-import { api, fileUrl } from './api';
+import { api, fileUrl, getActiveRemote } from './api';
 import { useEscape } from './escape';
 import { copyToast, openMenu, toastError } from './menu';
 import { Picture } from './file-viewer';
@@ -32,7 +32,7 @@ import { SHOW_IN_FINDER, drag } from './platform';
 
 export type ArtifactMode = 'split' | 'pip' | 'full';
 
-interface OpenArtifact {
+export interface OpenArtifact {
   id: string;
   chat: string;
   mode: ArtifactMode;
@@ -65,6 +65,17 @@ export const openArtifact = (m: Message, chat = chatOf(m), how: 'press' | 'auto'
 };
 
 export const closeArtifact = () => set(null);
+/**
+ * What a chat's screen runs as it goes, to close what was open beside it. Not when it goes because you switched
+ * profiles: by then the other one's own is back in its place, and may even have the same id.
+ */
+export const closeOnLeave = (close: () => void) => {
+  const mine = getActiveRemote();
+  return () => void (getActiveRemote() === mine && close());
+};
+
+/** Back as it was, when its profile shows again. */
+export const restoreArtifact = (was: OpenArtifact | null) => set(was);
 
 /**
  * The PR workspace (pr-workspace.tsx) opens in the artifact's place, under this id: the same split beside the chat,
