@@ -84,6 +84,9 @@ from this repo's releases. To sign later, add the certificate's signing step to 
 A failed run can be retried from Actions, Release, Run workflow. A release that's out can't be taken back from
 installed apps: fix it with the next version (0.2.1). Turn a bad release back into a draft so new downloads skip it.
 
+Your own daily Surfers is a release too: it takes the update like everyone's. What is merged but not released yet runs in
+Surfers Dev (`make app-dev`), which has its own data.
+
 `make release VERSION=0.2.0` still works from your Mac with the Keychain's keys, if GitHub is ever not an option.
 
 Relay changes deploy on their own: `.github/workflows/deploy-relay.yml` runs the relay tests, the D1 migrations and

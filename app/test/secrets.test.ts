@@ -133,6 +133,22 @@ describe.skipIf(process.platform !== 'darwin')('KeychainSecrets', () => {
     expect(await new KeychainSecrets(file).get('openai')).toBeUndefined();
   });
 
+  it('keeps Surfers Dev apart: neither reads, changes or removes the other’s, or takes an old name’s over', async () => {
+    const dev = new KeychainSecrets(file, true);
+    await k.set('xai', 'real');
+    addOld('openai', 'old');
+    expect(await dev.get('xai')).toBeUndefined();
+    expect(await dev.get('openai')).toBeUndefined();
+    await dev.set('xai', 'dev');
+    await dev.remove('openai');
+    expect(has('Agent Orchestrator', 'openai')).toBe(true);
+    expect(await new KeychainSecrets(file).get('xai')).toBe('real');
+    await dev.remove('xai');
+    expect(await new KeychainSecrets(file).get('xai')).toBe('real');
+    await k.remove('xai');
+    await k.remove('openai');
+  });
+
   it('keeps what it read in memory, and forgets it on set and remove', async () => {
     await k.set('xai', 'one');
     expect(await k.get('xai')).toBe('one');

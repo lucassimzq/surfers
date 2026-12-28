@@ -23,6 +23,8 @@ This repo is the Surfers Mac app in `app/` (it also builds for Windows), the iPh
 - Branch names are `type/short-slug`: `feature/…`, `fix/…`, `chore/…`, also `docs/…`, `refactor/…`, `test/…`.
 - Every command someone needs goes behind a short `make` target in the root `Makefile` (`make app-dev`, `make start`, `make check`). When you add a step, add or update the target and the README, so nobody has to remember a chain of commands.
 - Run `make check` before pushing.
+- The owner uses the released Surfers in Applications while you work, often to run you. Never quit, open, replace or write to it, its data folder or port 4317. Try the app with `make app-dev`: in a task's copy that is Surfers Task, on throwaway data. Don't open the `Surfers.app` that `make app` builds, and give a server you start by hand its own `SURFERS_DATA_DIR` and `SURFERS_PORT`.
+- A Makefile recipe line with `$(MAKE)` in it runs even under `make -n`.
 
 ## How much testing is enough
 

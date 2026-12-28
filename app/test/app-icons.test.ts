@@ -91,6 +91,7 @@ describe('app icon', () => {
     const images: [string, Buffer][] = [
       ...mac.map((f) => [f, fs.readFileSync(path.join(MAC, f))] as [string, Buffer]),
       ...icnsPngs(fs.readFileSync(path.join(MAC, 'icon.icns'))).map((b, i) => [`icon.icns #${i}`, b] as [string, Buffer]),
+      ...icnsPngs(fs.readFileSync(path.join(MAC, 'dev.icns'))).map((b, i) => [`dev.icns #${i}`, b] as [string, Buffer]),
       ...icoPngs(fs.readFileSync(path.join(MAC, 'icon.ico'))).map((b, i) => [`icon.ico #${i}`, b] as [string, Buffer]),
       ...fs.readdirSync(IOS).filter((f) => f.endsWith('.png')).map((f) => [f, fs.readFileSync(path.join(IOS, f))] as [string, Buffer]),
       ['design/icon/app-icon.png', fs.readFileSync(path.join(ROOT, 'design/icon/app-icon.png'))],
@@ -114,6 +115,10 @@ describe('app icon', () => {
     expect(big.px(4, 4)[3]).toBe(0);
     expect(brightness(big, 0.5, 0.16)).toBeGreaterThan(230);
     expect(brightness(big, 0.5, 0.66)).toBeLessThan(40);
+    // Surfers Dev is the other way round, so the two are never mistaken for each other in the Dock.
+    const dev = readPng(icnsPngs(fs.readFileSync(path.join(MAC, 'dev.icns')))[5]);
+    expect(brightness(dev, 0.5, 0.16)).toBeLessThan(40);
+    expect(brightness(dev, 0.5, 0.66)).toBeGreaterThan(230);
   });
 
   it('has a light, dark and tinted iPhone icon, and nothing else in the set', () => {
@@ -128,7 +133,7 @@ describe('app icon', () => {
       const icons = (JSON.parse(fs.readFileSync(path.join(ROOT, 'app/src-tauri', conf), 'utf8')) as { bundle: { icon: string[] } }).bundle.icon;
       for (const f of icons) expect(fs.existsSync(path.join(ROOT, 'app/src-tauri', f)), `${conf}: ${f}`).toBe(true);
     }
-    expect(fs.readdirSync(MAC).sort()).toEqual([...mac, 'icon.icns', 'icon.ico'].sort());
+    expect(fs.readdirSync(MAC).sort()).toEqual([...mac, 'dev.icns', 'icon.icns', 'icon.ico'].sort());
   });
 });
 
@@ -136,7 +141,7 @@ describe('old artwork', () => {
   // Every picture file the apps ship. A new one has to be added here on purpose, so an old icon can't slip back in.
   const SHIPPED = [
     'app/src-tauri/icons/32x32.png', 'app/src-tauri/icons/128x128.png', 'app/src-tauri/icons/128x128@2x.png',
-    'app/src-tauri/icons/icon.png', 'app/src-tauri/icons/icon.icns', 'app/src-tauri/icons/icon.ico',
+    'app/src-tauri/icons/icon.png', 'app/src-tauri/icons/icon.icns', 'app/src-tauri/icons/dev.icns', 'app/src-tauri/icons/icon.ico',
     'design/icon/app-icon.png',
     'ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png',
     'ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png',

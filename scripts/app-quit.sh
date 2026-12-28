@@ -1,79 +1,52 @@
 #!/bin/sh
-# macOS only. Quits Surfers' window (or an older Agent Orchestrator build) if it is running.
-# Used by `make app-open` (leaves any persistent background daemon alive so running agents keep working)
-# and `make app-stop` / `make app-debug` (with STOP_DAEMON=1 to also shut down the background daemon).
+# macOS only. Quits Surfers Dev (or a task's Surfers Task) before `make app-dev` opens a new build, and with STOP_DAEMON=1
+# (`make app-stop`) stops its background server too. Without that, its running agents keep going.
+#   sh app-quit.sh <the .app> <its data folder>
+# Only that one app, found by its full path, and that one server, found by its data folder. It used to quit any app named
+# Surfers, so building in a checkout closed the Surfers you were using. That one is refused outright now.
 set -u
-IDS="com.heysurfers.mac com.agent-orchestrator.desktop"
-MAIN='(Surfers|Agent Orchestrator)\.app/Contents/MacOS/(Surfers|Agent Orchestrator)( |$)'
-PORT=${SURFERS_PORT:-4317}
+APP=${1:-}
+DATA_DIR=${2:-}
 STOP_DAEMON=${STOP_DAEMON:-0}
-[ "${1:-}" = "--stop-daemon" ] && STOP_DAEMON=1
+NAME=$(basename "$APP" .app)
 
-DATA_DIR=${SURFERS_DATA_DIR:-"$HOME/Library/Application Support/Surfers"}
-if [ ! -d "$DATA_DIR" ] && [ -d "$HOME/Library/Application Support/Agent Orchestrator" ] && [ ! -L "$HOME/Library/Application Support/Agent Orchestrator" ]; then
-  DATA_DIR="$HOME/Library/Application Support/Agent Orchestrator"
-fi
-RUNTIME_JSON="$DATA_DIR/runtime.json"
+case "$NAME" in "Surfers Dev" | "Surfers Task") ;; *) echo "Not quitting \"$APP\": this only quits Surfers Dev and Surfers Task."; exit 1 ;; esac
+case "$(basename "$DATA_DIR")" in "" | . | .. | / | Surfers | "Agent Orchestrator" | .surfers | .agent-orchestrator)
+  echo "Not touching the server on \"$DATA_DIR\": that is the Surfers you use."; exit 1 ;; esac
 
-running() { pgrep -f "$1" >/dev/null 2>&1; }
-wait_gone() { # $1 = pattern, $2 = tenths of a second
+pids() { ps -axo pid=,command= | awk -v exe="$APP/Contents/MacOS/$NAME" '{ p = $1; sub(/^ *[0-9]+ /, ""); if (index($0, exe) == 1) print p }'; }
+gone() { # $1 = tenths of a second
   i=0
-  while running "$1" && [ "$i" -lt "$2" ]; do sleep 0.1; i=$((i + 1)); done
-  ! running "$1"
+  while [ -n "$(pids)" ] && [ "$i" -lt "$1" ]; do sleep 0.1; i=$((i + 1)); done
+  [ -z "$(pids)" ]
 }
 
-daemon_alive() {
-  [ -f "$RUNTIME_JSON" ] || return 1
-  node -e '
-    const fs = require("fs");
-    try {
-      const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      if (!r || !r.persistent || !Number.isInteger(r.pid)) process.exit(1);
-      process.kill(r.pid, 0);
-      process.exit(0);
-    } catch { process.exit(1); }
-  ' "$RUNTIME_JSON" >/dev/null 2>&1
-}
-
-if running "$MAIN"; then
-  echo "Quitting the running Surfers window"
-  for ID in $IDS; do osascript -e "tell application id \"$ID\" to quit" >/dev/null 2>&1 || true; done
-  if ! wait_gone "$MAIN" 100; then
+if [ -n "$(pids)" ]; then
+  echo "Quitting the running $NAME window"
+  osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1 || true
+  if ! gone 100; then
     echo "It did not quit in time, stopping it"
-    pkill -TERM -f "$MAIN" 2>/dev/null || true
-    wait_gone "$MAIN" 50 || pkill -KILL -f "$MAIN" 2>/dev/null || true
+    kill -TERM $(pids) 2>/dev/null || true
+    gone 50 || kill -KILL $(pids) 2>/dev/null || true
   fi
 fi
 
-if [ "$STOP_DAEMON" = "1" ] && daemon_alive; then
-  echo "Stopping the background Surfers daemon"
-  node -e '
-    const fs = require("fs");
-    const http = require("http");
-    try {
-      const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      const req = http.request({ host: "127.0.0.1", port: r.port, path: "/api/daemon/shutdown", method: "POST", headers: { "x-surfers-token": r.token } });
-      req.on("error", () => {});
-      req.end();
-    } catch {}
-  ' "$RUNTIME_JSON" >/dev/null 2>&1 || true
-fi
-
-# Clean up any leftover in-bundle helper processes (never touch a live persistent daemon under daemon/builds/).
-if [ "$STOP_DAEMON" = "1" ] || ! daemon_alive; then
-  HELPERS='(Surfers|Agent Orchestrator)\.app/Contents/Frameworks/(Surfers|Agent Orchestrator) Helper'
-  wait_gone "$HELPERS" 30 || pkill -KILL -f "$HELPERS" 2>/dev/null || true
-else
-  echo "Background Surfers daemon is still running (keeping active agents alive)."
-  exit 0
-fi
-
-# Wait for the server to free the port, without killing anything on the port that isn't ours.
-i=0
-while lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "!! Port $PORT is still in use by:"
-  lsof -nP -iTCP:"$PORT" -sTCP:LISTEN | sed 's/^/!!   /'
-  echo "!! The app needs that port. If that is \`make start\` or \`make demo\`, stop it with Ctrl+C and run this again."
-fi
+node -e '
+  const fs = require("fs"), http = require("http");
+  const [file, stop] = process.argv.slice(1);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const up = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  (async () => {
+    let r;
+    try { r = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return; }
+    if (!r || !Number.isInteger(r.pid) || !up(r.pid)) return;
+    if (stop !== "1") return console.log("Its background server is still running (keeping active agents alive).");
+    console.log("Stopping its background server");
+    const req = http.request({ host: "127.0.0.1", port: r.port, path: "/api/daemon/shutdown", method: "POST", headers: { "x-surfers-token": r.token } });
+    req.on("error", () => {});
+    req.end();
+    for (let i = 0; i < 100 && up(r.pid); i++) await wait(100);
+    if (up(r.pid)) console.log("!! It is still running (process " + r.pid + ").");
+  })();
+' "$DATA_DIR/runtime.json" "$STOP_DAEMON"
 exit 0

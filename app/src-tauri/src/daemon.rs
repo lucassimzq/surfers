@@ -56,7 +56,7 @@ pub struct StreamEnd {
     pub shutdown: bool,
 }
 
-/// Data folder matching `app/src/server/data-move.ts` (`pickDataDir`).
+/// Data folder matching `app/src/server/data-move.ts` (`pickDataDir`), or Surfers Dev's own (`channel.ts`).
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("SURFERS_DATA_DIR") {
         if !d.trim().is_empty() {
@@ -65,6 +65,9 @@ pub fn data_dir() -> PathBuf {
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     let base = PathBuf::from(home).join("Library").join("Application Support");
+    if crate::DEV {
+        return base.join("Surfers Dev");
+    }
     let old = base.join("Agent Orchestrator");
     if let Ok(meta) = fs::symlink_metadata(&old) {
         if meta.is_dir() && !meta.file_type().is_symlink() {
@@ -174,6 +177,14 @@ fn ditto(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The Surfers.app this runs from. The server is told with every request that could move it to another build, and
+/// when the window attaches: once an app in /Applications has it, a copy built in some checkout can't take it over.
+fn this_app() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let bundle = exe.parent()?.parent()?.parent()?;
+    (bundle.extension()? == "app").then(|| bundle.display().to_string())
+}
+
 /// Consumes a one-shot `force-restart.flag` written by `make app-dev FORCE=1`.
 fn consume_force_flag(data: &Path) -> bool {
     if std::env::var("SURFERS_FORCE_RESTART").as_deref() == Ok("1") {
@@ -260,10 +271,14 @@ fn attach_or_spawn(data: &Path, launch: &Launch, force: bool) -> Result<(DaemonC
                 "serverPath": staged_server.display().to_string(),
                 "version": version,
                 "force": force,
+                "from": this_app(),
             });
-            let _ = http_request(conn.port, "POST", "/api/daemon/stage", &conn.token, Some(&payload.to_string()));
-            // If idle or forced, the daemon swaps right away; wait briefly for the new daemon so the window loads it directly.
-            if let Some(swapped) = wait_for_build(data, my_build_id, Duration::from_secs(4)) {
+            let staged = http_request(conn.port, "POST", "/api/daemon/stage", &conn.token, Some(&payload.to_string()));
+            if matches!(staged, Ok((409, _))) {
+                // It belongs to the installed app, and this is some other copy: show the server as it is.
+                eprintln!("The running server belongs to the installed Surfers, so it stays on its build.");
+            } else if let Some(swapped) = wait_for_build(data, my_build_id, Duration::from_secs(4)) {
+                // If idle or forced, the daemon swaps right away; that waited briefly for the new one so the window loads it directly.
                 let url = daemon_url(&swapped)?;
                 return Ok((swapped, url));
             }
@@ -343,10 +358,18 @@ fn spawn_detached(
         .env("SURFERS_DAEMON", "1")
         .env("SURFERS_BUILD_ID", build_id)
         .env("SURFERS_APP_VERSION", version)
+        .env_remove("SURFERS_CHANNEL")
         .stdin(Stdio::null())
         .stdout(stdout_cfg)
         .stderr(stderr_cfg)
         .process_group(0);
+
+    if crate::DEV {
+        cmd.env("SURFERS_CHANNEL", "dev");
+    }
+    if let Some(dir) = Path::new(log_path).parent().filter(|d| !d.as_os_str().is_empty()) {
+        cmd.env("SURFERS_LOG_DIR", dir);
+    }
 
     cmd.spawn()
         .map_err(|e| format!("Could not start Surfers daemon ({}): {e}", node_path.display()))?;
@@ -448,9 +471,18 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
         return end;
     };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    let Ok(mut url) = Url::parse(&format!("http://127.0.0.1:{}/api/shell/events", conn.port)) else {
+        return end;
+    };
+    url.query_pairs_mut().append_pair("t", &conn.token);
+    if let Some(bundle) = this_app() {
+        url.query_pairs_mut().append_pair("from", &bundle);
+    }
     let req = format!(
-        "GET /api/shell/events?t={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n",
-        conn.token, conn.port
+        "GET {}?{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n",
+        url.path(),
+        url.query().unwrap_or_default(),
+        conn.port
     );
     if stream.write_all(req.as_bytes()).is_err() {
         return end;

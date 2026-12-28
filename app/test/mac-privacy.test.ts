@@ -54,10 +54,12 @@ describe('which tool calls reach places macOS guards', () => {
   it.skipIf(WIN)('keeps the app’s own keys from every agent, and the rest of its data folder open', () => {
     const data = '/Users/me/Library/Application Support/Surfers';
     const own: PrivacyScope = { ...scope, allowed: ['/Users/me/code/app', data], data };
-    for (const c of [`cat "${data}/runtime.json"`, 'cat ~/Library/Application\\ Support/Surfers/Runtime.json', 'jq .token < "$HOME/Library/Application Support/Agent Orchestrator/runtime.json"', `cd "${data}" && cat relay.json`, `rg token "${data}"`, `cp "${data}/secrets.json" .`]) {
+    for (const c of [`cat "${data}/runtime.json"`, 'cat ~/Library/Application\\ Support/Surfers/Runtime.json', 'jq .token < "$HOME/Library/Application Support/Agent Orchestrator/runtime.json"', `cd "${data}" && cat relay.json`, `rg token "${data}"`, `cp "${data}/secrets.json" .`, `cat "${data} Dev/runtime.json"`]) {
       expect(commandHit(c, own), c).toMatchObject({ kind: 'keys' });
     }
     expect(toolHit('Read', { file_path: `${data}/runtime.json` }, own)).toMatchObject({ kind: 'keys' });
+    // And from the crew of Surfers Dev, which runs beside it.
+    expect(commandHit(`cat "${data}/runtime.json"`, { ...own, allowed: [data + ' Dev'], data: data + ' Dev' })).toMatchObject({ kind: 'keys' });
     expect(toolHit('Write', { file_path: `${data}/runtime.json`, content: '{}' }, own)).toMatchObject({ kind: 'keys' });
     expect(privacyRefusal(toolHit('Read', { file_path: `${data}/runtime.json` }, own)!)).toMatch(/no agent gets/);
     for (const c of [`ls "${data}"`, `rg TODO "${data}/worktrees/p/t"`, `cat "${data}/uploads/p/f/runtime.json"`, 'cat runtime.json']) expect(commandHit(c, own), c).toBeUndefined();

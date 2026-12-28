@@ -1,3 +1,4 @@
+import { isDev } from './channel.js';
 import { execFile, spawn } from 'node:child_process';
 import { renameOver } from './platform.js';
 import fs from 'node:fs';
@@ -34,6 +35,8 @@ export interface Secrets {
 }
 
 const SERVICE = 'Surfers';
+/** Surfers Dev's own (channel.ts), so it never reads or changes the sign-ins of the app you use. */
+const DEV_SERVICE = 'Surfers Dev';
 /**
  * The service of the Agent Orchestrator days. A secret not found under SERVICE is looked for here, moved to SERVICE
  * and deleted here, the first time it's read; removing one removes it here too, so it can't come back.
@@ -107,8 +110,15 @@ export function splitValue(value: string, max = PART_MAX): string[] {
 const SECRET_CACHE_MS = 60_000;
 
 export class KeychainSecrets implements Secrets {
-  /** A keychain file to use instead of the login keychain (tests). */
-  constructor(private keychain?: string) {}
+  /** keychain: a keychain file to use instead of the login keychain (tests). dev: Surfers Dev's entries, which never had an older name. */
+  constructor(
+    private keychain?: string,
+    private dev = false,
+  ) {}
+
+  private get service() {
+    return this.dev ? DEV_SERVICE : SERVICE;
+  }
 
   private tail() {
     return this.keychain ? ' ' + quote(this.keychain) : '';
@@ -117,18 +127,18 @@ export class KeychainSecrets implements Secrets {
     return this.keychain ? [...a, this.keychain] : a;
   }
   private addLine(account: string, value: string) {
-    return 'add-generic-password -U -s ' + quote(SERVICE) + ' -a ' + quote(account) + ' -w ' + quote(value) + this.tail() + '\n';
+    return 'add-generic-password -U -s ' + quote(this.service) + ' -a ' + quote(account) + ' -w ' + quote(value) + this.tail() + '\n';
   }
-  private read(account: string, service = SERVICE): Promise<string | undefined> {
+  private read(account: string, service = this.service): Promise<string | undefined> {
     return new Promise((resolve) => {
       execFile(SECURITY, this.args('find-generic-password', '-s', service, '-a', account, '-w'), (err, out) => resolve(err ? undefined : out.replace(/\n$/, '')));
     });
   }
-  private delete(account: string, service = SERVICE): Promise<boolean> {
+  private delete(account: string, service = this.service): Promise<boolean> {
     return new Promise((resolve) => execFile(SECURITY, this.args('delete-generic-password', '-s', service, '-a', account), (e) => resolve(!e)));
   }
   /** Removes parts from `from` on, stopping at the first that isn't there. */
-  private async dropParts(name: string, from: number, service = SERVICE) {
+  private async dropParts(name: string, from: number, service = this.service) {
     for (let i = from; await this.delete(`${name}#${i}`, service); i++);
   }
   /** Names already looked for under the old service in this run and not there. */
@@ -175,8 +185,8 @@ export class KeychainSecrets implements Secrets {
   }
 
   private async getUncached(name: SecretName): Promise<string | undefined> {
-    const now = await this.getFrom(name, SERVICE);
-    if (now !== undefined || this.notOld.has(name)) return now;
+    const now = await this.getFrom(name, this.service);
+    if (now !== undefined || this.dev || this.notOld.has(name)) return now;
     const old = await this.getFrom(name, OLD_SERVICE);
     if (old === undefined) {
       this.notOld.add(name);
@@ -219,8 +229,8 @@ export class KeychainSecrets implements Secrets {
   async remove(name: SecretName): Promise<void> {
     this.forget(name);
     try {
-      await this.removeFrom(name, SERVICE);
-      if (!this.notOld.has(name)) await this.removeFrom(name, OLD_SERVICE);
+      await this.removeFrom(name, this.service);
+      if (!this.dev && !this.notOld.has(name)) await this.removeFrom(name, OLD_SERVICE);
       this.notOld.add(name);
     } finally {
       this.forget(name);
@@ -351,7 +361,7 @@ function dpapi(op: 'seal' | 'open', value: string): Promise<string> {
 export function makeSecrets(dataDir: string): Secrets {
   // Never touch the developer's login Keychain from Vitest runs (tests that want KeychainSecrets use a temp keychain).
   if (process.env.SURFERS_FILE_SECRETS || process.env.VITEST) return new FileSecrets(dataDir);
-  if (process.platform === 'darwin') return new KeychainSecrets();
+  if (process.platform === 'darwin') return new KeychainSecrets(undefined, isDev());
   if (process.platform === 'win32') return new WindowsSecrets(dataDir);
   return new FileSecrets(dataDir);
 }

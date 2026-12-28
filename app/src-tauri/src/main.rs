@@ -43,6 +43,10 @@ mod notify {
     pub fn report_status() {}
 }
 
+/// Surfers Dev (`make app-dev`), which runs beside the Surfers you use with a name, id, data folder and port of its own
+/// (app/src/server/channel.ts). Set while building (scripts/build.sh), so nothing at run time can turn one into the other.
+pub const DEV: bool = option_env!("SURFERS_BUILD_CHANNEL").is_some();
+
 /// The running sidecar, so it can be stopped when the app quits.
 struct Sidecar(Mutex<Option<Child>>);
 
@@ -71,7 +75,7 @@ fn main() {
         .setup(|app| {
             update::clean_old(app.handle());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Surfers")
+                .title(if DEV { "Surfers Dev" } else { "Surfers" })
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 640.0);
             // No title bar: the page fills the whole window, and the traffic lights sit over the top of the sidebar,
@@ -332,6 +336,10 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let launch_key = win::new_key();
     #[cfg(windows)]
     command.env("SURFERS_SHELL_KEY", &launch_key);
+    command.env_remove("SURFERS_CHANNEL");
+    if DEV {
+        command.env("SURFERS_CHANNEL", "dev");
+    }
     let mut child = command
         .arg(&server)
         .current_dir(&dir)

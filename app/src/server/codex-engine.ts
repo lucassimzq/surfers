@@ -1,8 +1,8 @@
 /**
  * ChatGPT as a main agent: each turn runs through OpenAI's Codex, the same unmodified program the app already
  * downloads for images, as `codex app-server` (JSON-RPC over stdio). Written against the protocol schema
- * checked in to openai/codex at rust-v0.170.0 (codex-rs/app-server-protocol/schema/typescript), the
- * release the app pins. Not run against a real ChatGPT account yet.
+ * checked in to openai/codex at rust-v0.170.0 (codex-rs/app-server-protocol/schema/typescript). Newer versions
+ * are used once they pass codex-check.ts, which runs turns through this file.
  *
  * - Sign-in: your ChatGPT plan through Codex's own sign-in (Codex keeps it; the app never sees it), or an
  *   OpenAI API key from the Keychain, handed to Codex with account/login/start.
@@ -35,6 +35,12 @@ export interface CodexHost {
   codexPath(): string | undefined;
   /** Codex's own folder in the app's data folder (CODEX_HOME), shared with images so one sign-in covers both. */
   home: string;
+  /** More `-c` settings, after the app's own: the test of a new Codex points it at a stand-in model (codex-check.ts). */
+  args?: string[];
+  /** Resolves once codexPath() is final: a Codex you installed yourself is tested before its first use. */
+  ready?(): Promise<void>;
+  /** This copy didn't start or list its models. True when the app went back to the last working one, so it's worth another try. */
+  broke?(bin: string): Promise<boolean>;
 }
 
 /** A TOML value for Codex's `-c key=value` overrides. Strings and keys are quoted JSON-style, which TOML accepts. */
@@ -81,6 +87,17 @@ function mcpEntry(c: McpRunConfig): Record<string, unknown> {
   return { url: c.url, http_headers: c.headers, tool_timeout_sec: 600 };
 }
 
+/** The command line for one `codex exec` run that only reads, as images are made with (openai.ts). `more`: `-c` settings that go first. */
+export function codexExecArgs(work: string, prompt: string, images: string[] = [], more: string[] = codexAuthArgs()): string[] {
+  return [
+    ...more,
+    '-c', 'features.image_generation=true',
+    'exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--sandbox', 'read-only', '-C', work,
+    ...images.flatMap((r) => ['-i', r]),
+    '--', prompt,
+  ];
+}
+
 /** Codex's models, from model/list, in the app's shape. Hidden models are left out. */
 export function codexModels(list: any): AgentModel[] {
   const out: AgentModel[] = [];
@@ -117,10 +134,17 @@ export class CodexEngine implements Engine {
 
   /** Starts Codex's app-server and says hello. The caller stops it. */
   async open(args: string[], cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}, extraEnv?: Record<string, string>): Promise<RpcProcess> {
+    await this.host.ready?.();
     const bin = this.host.codexPath();
     if (!bin) throw new Error(`Codex isn’t on this ${MAC} yet. In Settings > AI, sign in to ChatGPT; the app downloads Codex then.`);
-    const rpc = new RpcProcess(bin, [...args, 'app-server'], { cwd, env: this.env(extraEnv), jsonrpcField: false, procs: this.procs, ...o });
-    await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: true, requestAttestation: false } }, 30_000);
+    const rpc = new RpcProcess(bin, [...args, ...(this.host.args || []), 'app-server'], { cwd, env: this.env(extraEnv), jsonrpcField: false, procs: this.procs, ...o });
+    try {
+      await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: true, requestAttestation: false } }, 30_000);
+    } catch (e) {
+      rpc.stop();
+      if (await this.host.broke?.(bin)) return this.open(args, cwd, o, extraEnv);
+      throw e;
+    }
     rpc.notify('initialized');
     return rpc;
   }
@@ -128,11 +152,19 @@ export class CodexEngine implements Engine {
   /** The models your ChatGPT plan or key can use, asked from Codex. */
   async models(): Promise<AgentModel[]> {
     const rpc = await this.open(codexAuthArgs(), this.host.home);
+    const bin = this.host.codexPath();
+    let list: AgentModel[] = [];
+    let error: unknown;
     try {
-      return codexModels(await rpc.request('model/list', { includeHidden: false, limit: 100 }, 30_000));
+      list = codexModels(await rpc.request('model/list', { includeHidden: false, limit: 100 }, 30_000));
+    } catch (e) {
+      error = e;
     } finally {
       rpc.stop();
     }
+    if (!list.length && bin && (await this.host.broke?.(bin))) return this.models();
+    if (error) throw error;
+    return list;
   }
 
   /** The ChatGPT account and workspace Codex is signed in with, as last read. */
@@ -140,6 +172,7 @@ export class CodexEngine implements Engine {
 
   /** Asks Codex who is signed in. */
   async readAccount(): Promise<AgentAccount | undefined> {
+    await this.host.ready?.();
     if (!this.host.codexPath()) return undefined;
     const rpc = await this.open(codexAuthArgs(), this.host.home);
     try {
@@ -154,6 +187,7 @@ export class CodexEngine implements Engine {
    * ChatGPT: an API key has no plan limits to read.
    */
   async rateLimits(): Promise<any | null> {
+    await this.host.ready?.();
     if (!this.host.codexPath()) return null;
     const rpc = await this.open(codexAuthArgs(), this.host.home);
     try {

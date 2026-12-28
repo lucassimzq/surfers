@@ -19,12 +19,14 @@ It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), Cha
 On a Mac with Node 22+, git, Rust and the Xcode command line tools:
 
 ```sh
-make app-dev     # build Surfers.app and open it (keeps active agents running; FORCE=1 swaps immediately)
-make app-stop    # quit Surfers and stop the background daemon
+make app-dev     # build Surfers Dev and open it, beside the Surfers you use (demo data of its own)
+make app-stop    # quit Surfers Dev and stop its background server
 make start       # or run it in your browser
 make demo        # the same on a fake engine: no AI plan, no agent calls
 make check       # typecheck, tests, style scale, and the browser tests for the screens you changed
 ```
+
+To use Surfers, [download the release](https://github.com/lucassimzq/surfers/releases/latest); these commands are for changing it and never touch that copy ([how they differ](app/README.md#run-it-on-your-mac)).
 
 The iPhone app: `make -C ios dev` opens it in Xcode, `make phone TEAM=<your team id>` installs it on your iPhone. After pushing a change to `ios/`, run `make ios-check`: it tests the app on your Mac and posts the result the pull request needs to merge ([how](docs/releasing.md#the-iphone-app-is-tested-on-a-mac-of-ours)). Run `make` to list every command.
 

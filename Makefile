@@ -8,6 +8,8 @@ SIDECAR := $(APP)/.sidecar
 # One token for the whole dev run, so the page keeps working when the server reloads.
 # `=` (not `:=`) so Node only runs when `make dev` needs it.
 DEV_TOKEN = $(shell node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")
+# Vite has to know the server's port before it starts. A task's copy takes one of its own.
+DEV_PORT = $(shell node -e "process.stdout.write(String(4400 + process.pid % 500))")
 
 # The Mac app (Tauri 2). Node is downloaded from nodejs.org and shipped inside the app.
 NODE_VERSION := 22.23.5
@@ -22,11 +24,22 @@ NODE_BIN := $(APP)/src-tauri/binaries/node-$(TRIPLE)
 # The bundle script runs from app/src-tauri, so it gets the path made absolute.
 export BUNDLE_NODE := $(abspath $(NODE_BIN))
 APP_BUNDLE := $(APP)/src-tauri/target/release/Surfers.app
+# Surfers Dev, what `make app-dev` builds and opens: apart from the Surfers you use (name, id, data folder, port, Keychain,
+# logs; app/src/server/channel.ts), so both can be open and nothing here can close, replace or change the real one.
+# In a task's copy of the repo it is Surfers Task, on a throwaway data folder and any free port.
+TASK_COPY := $(findstring /.surfers/worktrees/,$(CURDIR)/)
+DEV_CHANNEL := $(if $(TASK_COPY),task,dev)
+DEV_NAME := $(if $(TASK_COPY),Surfers Task,Surfers Dev)
+DEV_BUNDLE := $(APP)/src-tauri/target/release/$(DEV_NAME).app
+TMP_ROOT := $(patsubst %/,%,$(or $(TMPDIR),/tmp))
+DEV_DATA := $(if $(TASK_COPY),$(TMP_ROOT)/surfers-task-data,$(HOME)/Library/Application Support/Surfers Dev)
+# What a task's copy runs with. Its keys go in a file, since the folder is thrown away.
+TASK_ENV := $(if $(TASK_COPY),SURFERS_DATA_DIR='$(DEV_DATA)' SURFERS_PORT=0 SURFERS_FILE_SECRETS=1 SURFERS_SCRATCH_DIR='$(TMP_ROOT)/surfers-task-scratch')
 APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').version")
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e work-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e settings-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e work-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e settings-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -39,22 +52,31 @@ help:
 
 # Pull first, then hand over to a fresh make, so a Makefile change that came with the pull is used.
 # Stops instead of building when GitHub has changes this code is missing and they can't be pulled in cleanly.
-app-dev: mac-tools ## Pull latest, install, build the app, quit the old one, open the new one
+app-dev: mac-tools ## Pull latest, build Surfers Dev and open it, beside the Surfers you use (demo data of its own)
 	@sh scripts/pull-latest.sh; pulled=$$?; \
 	if [ $$pulled -eq 2 ]; then exit 2; fi; \
-	$(MAKE) --no-print-directory app app-open || exit $$?; \
+	$(MAKE) --no-print-directory dev-app app-open || exit $$?; \
 	if [ $$pulled -ne 0 ]; then echo ""; echo "!! Note: this build is from your local code, not the latest. The reason is printed near the top."; fi; \
 	branch=$$(git symbolic-ref --short -q HEAD); \
 	if [ -n "$$branch" ] && [ "$$branch" != main ]; then echo ""; echo "!! Note: this build is from branch $$branch, not main."; fi
 
-app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
-	$(APP)/src-tauri/scripts/build.sh release
-	@test -x "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
-	@test ! -e "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
-	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
-	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(APP_BUNDLE)/Contents/MacOS/Surfers" "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node"; do \
+# $(1) is a bundle: Node where it belongs, Claude Code left out, and both chips when UNIVERSAL=1.
+define check-bundle
+	@test -x "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test ! -e "$(1)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
+	@test -z "$$(find "$(1)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
+	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(1)/Contents/MacOS/$$(basename "$(1)" .app)" "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node"; do \
 		a=$$(lipo -archs "$$f"); case "$$a" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "Not universal ($$a): $$f"; exit 1;; esac; done; fi
-	@echo "Built: $(APP_BUNDLE)$(if $(filter 1,$(UNIVERSAL)), (universal: Apple chips and Intel),)"
+	@echo "Built: $(1)$(if $(filter 1,$(UNIVERSAL)), (universal: Apple chips and Intel),)"
+endef
+
+app: mac-tools sidecar $(NODE_BIN) ## Build the real Surfers.app only, for a release (to try changes: make app-dev)
+	SURFERS_BUILD_CHANNEL= $(APP)/src-tauri/scripts/build.sh release
+	$(call check-bundle,$(APP_BUNDLE))
+
+dev-app: mac-tools sidecar $(NODE_BIN) ## Build Surfers Dev only (no pull, no open)
+	SURFERS_BUILD_CHANNEL=$(DEV_CHANNEL) $(APP)/src-tauri/scripts/build.sh release
+	$(call check-bundle,$(DEV_BUNDLE))
 
 # The app is signed in the staging copy, so the everyday ad-hoc build in target/release stays as is.
 # SIGN_ID= picks the certificate, NOTARY_PROFILE= the saved notary sign-in (default surfers), NOTARIZE=0 skips Apple.
@@ -79,32 +101,35 @@ version: ## Set the version in the Mac, iPhone and server files: make version VE
 	@test -n "$(VERSION)" || { echo "Current: $$(node scripts/set-version.mjs). Set it with: make version VERSION=0.2.0"; exit 1; }
 	@node scripts/set-version.mjs "$(VERSION)" && echo "Set to $(VERSION). Commit it as \"Release v$(VERSION)\" in a pull request; once it's merged, GitHub builds the release and asks you to approve it."
 
-app-open: mac-tools ## Reopen the built app (keeps active agents running; pass FORCE=1 to swap immediately with auto-resume)
-	@test -d "$(APP_BUNDLE)" || { echo "No app built yet. Run: make app-dev"; exit 1; }
-	@if [ "$(FORCE)" = "1" ]; then \
-		d="$${SURFERS_DATA_DIR:-$$HOME/Library/Application Support/Surfers}"; \
-		mkdir -p "$$d" && touch "$$d/force-restart.flag"; \
-	fi
-	@sh scripts/app-quit.sh
-	open "$(APP_BUNDLE)"
-	@echo "Opened Surfers. Server log: ~/Library/Logs/com.heysurfers.mac/sidecar.log"
+app-open: mac-tools dev-data ## Reopen Surfers Dev as built (its running agents keep going; FORCE=1 swaps at once and picks them up again)
+	@test -d "$(DEV_BUNDLE)" || { echo "No $(DEV_NAME) built yet. Run: make app-dev"; exit 1; }
+	@if [ "$(FORCE)" = "1" ]; then touch "$(DEV_DATA)/force-restart.flag"; fi
+	@sh scripts/app-quit.sh "$(CURDIR)/$(DEV_BUNDLE)" "$(DEV_DATA)"
+	open $(foreach v,$(TASK_ENV),--env $(v)) "$(DEV_BUNDLE)"
+	@echo "Opened $(DEV_NAME). Its data: $(DEV_DATA). Server log: ~/Library/Logs/com.heysurfers.mac.$(DEV_CHANNEL)/sidecar.log"
 
-app-stop: mac-tools ## Quit Surfers and stop the background daemon
-	@STOP_DAEMON=1 sh scripts/app-quit.sh
+app-stop: mac-tools ## Quit Surfers Dev and stop its background server (never the Surfers you use)
+	@STOP_DAEMON=1 sh scripts/app-quit.sh "$(CURDIR)/$(DEV_BUNDLE)" "$(DEV_DATA)"
 
-app-debug: mac-tools build ## Debug build in this terminal, with the server's output shown here
-	OUT="$$($(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && STOP_DAEMON=1 sh scripts/app-quit.sh && "$$EXE"
+app-debug: mac-tools build dev-data ## Debug build of Surfers Dev in this terminal, with the server's output shown here
+	OUT="$$(SURFERS_BUILD_CHANNEL=$(DEV_CHANNEL) $(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && STOP_DAEMON=1 sh scripts/app-quit.sh "$(CURDIR)/$(DEV_BUNDLE)" "$(DEV_DATA)" && $(TASK_ENV) "$$EXE"
+
+# Demo data, once: a crew member with a small repo and one to chat with. Delete the folder to start over.
+dev-data:
+	@node $(APP)/scripts/dev-data.mjs "$(DEV_DATA)"
 
 ##@ Browser version (no Mac app)
 
-start: build ## Build, run, and open it in your browser
-	cd $(APP) && SURFERS_OPEN=1 npm start
+# These use Surfers Dev's data too (channel.ts), so only one of them and Surfers Dev runs at a time. SURFERS_DATA_DIR and
+# SURFERS_PORT run another one.
+start: build dev-data ## Build, run, and open it in your browser
+	cd $(APP) && $(TASK_ENV) SURFERS_OPEN=1 npm start
 
-demo: build ## Same, on the fake engine (no API key, no agent calls)
-	cd $(APP) && SURFERS_ENGINE=fake SURFERS_OPEN=1 npm start
+demo: build dev-data ## Same, on the fake engine (no API key, no agent calls)
+	cd $(APP) && $(TASK_ENV) SURFERS_ENGINE=fake SURFERS_OPEN=1 npm start
 
-dev: install ## Hot reload while coding the UI or server (browser on 5173)
-	cd $(APP) && SURFERS_DEV_TOOLS=1 SURFERS_TOKEN=$(DEV_TOKEN) SURFERS_UI_URL=http://localhost:5173 npm run dev
+dev: install dev-data ## Hot reload while coding the UI or server (browser on 5173)
+	cd $(APP) && $(if $(TASK_COPY),$(TASK_ENV) SURFERS_PORT=$(DEV_PORT)) SURFERS_DEV_TOOLS=1 SURFERS_TOKEN=$(DEV_TOKEN) SURFERS_UI_URL=http://localhost:5173 npm run dev
 
 ##@ Relay server (accounts and devices, replaces Tailscale; see relay/README.md)
 
