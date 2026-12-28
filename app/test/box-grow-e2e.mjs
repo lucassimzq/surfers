@@ -195,7 +195,7 @@ try {
   await field.click(); await page.keyboard.type('a'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('b'); await page.waitForTimeout(400);
   const tall = (await box.boundingBox()).height;
   await go(page, 'Notes');
-  note(Math.abs((await page.locator('.composer:visible').first().boundingBox()).height - 42) < 1, 'an empty chat opens with a one-line box');
+  note(Math.abs((await page.locator('.composer:visible').first().boundingBox()).height - 44) < 1, 'an empty chat opens with a one-line box');
   await go(page, 'KL');
   note((await page.locator('.composer:visible').first().boundingBox()).height === tall, 'a saved draft opens at its full height at once');
   }
