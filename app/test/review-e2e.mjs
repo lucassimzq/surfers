@@ -163,7 +163,7 @@ part('rows', async () => {
   assert.equal(r.routine.enabledAfter2nd, true, 'a second click resumes it, not pauses again');
   assert.notEqual(r.access.after, r.access.before, 'the access card shows the app connected');
   assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
-  assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['PR #3 Has conflicts, ready', 'PR #3 Ready to merge, ready', 'PR #3 Merged, merged'], 'the row of the task and the link in its chat follow their PR');
+  assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['Has conflicts, ready', 'Ready to merge, ready', 'Merged, merged'], 'the row of the task and the link in its chat follow their PR');
   assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
   assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);
   assert.deepEqual(r.errors, [], 'no page errors');

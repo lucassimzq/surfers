@@ -57,7 +57,8 @@ function lineOf(ctx: Ctx, t: Task, s: Section, prs: PullRequest[]): { text: stri
   const pr = prOf(prs);
   // Ready to go in, or nothing to merge: what it made. Anything else is what it waits for.
   if (pr && !mergeable(prs)) return autofixing(pr) ? { text: 'Fixing the checks' } : { text: prStatus(pr), bad: prTone(pr) === 'fail' };
-  return { text: replyText(t.summary || '') || (pr ? 'Ready to merge' : 'Ready') };
+  const over = !pr && prs.some((p) => p.state === 'merged');
+  return { text: over ? 'Merged' : replyText(t.summary || '') || (pr ? 'Ready to merge' : 'Ready') };
 }
 
 /** How long ago it last replied, said by pointing at its mark, so nothing on the row moves. */

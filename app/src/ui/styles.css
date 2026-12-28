@@ -251,6 +251,8 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
    The 36px pill is centred in the --top-h band (26px down, 8px of air above it). */
+/* With the word Work on the right, both sides keep the same least width, so a long name still sits in the middle. */
+:is(.head, .task-panel > .g-phead):has(.work-open) > .head-side { min-width: 148px; }
 .head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 8px; user-select: none; }
 .head-side { min-width: 0; display: flex; align-items: center; }
 .head-end { justify-content: flex-end; }
@@ -378,21 +380,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .card { max-width: var(--card-w, 560px); display: flex; flex-direction: column; gap: 12px; background: var(--raised); border-radius: 16px; padding: 16px 18px; border: 0; text-align: left; width: 100%; }
 .card.tap:hover { background: color-mix(in srgb, var(--raised) 80%, var(--hover)); }
 .card.open { box-shadow: 0 0 0 2px var(--ink3); }
-.card-title { flex: 1; min-width: 0; font-weight: 500; border: 0; padding: 0; background: none; text-align: left; overflow-wrap: anywhere; }
 .card-line { color: var(--ink2); overflow-wrap: anywhere; }
-/* A task's live line (what it is doing now) stays one line, so its updates never change the card's height. */
-.card-live { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Task card: a labelled strip on top ("Task", agent and model, status) and the body on the chat ground inside an edge, so it never reads as an agent bubble. */
-.card.task-card { padding: 0; gap: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--edge); overflow: hidden; }
-.card.task-card:hover { background: color-mix(in srgb, var(--raised) 35%, transparent); }
-.task-strip { display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 18px; background: var(--raised); font-size: 13px; font-weight: 500; color: var(--ink2); min-width: 0; }
-.task-strip .task-kind { font-weight: 500; color: var(--ink); flex: none; }
-.task-strip .card-ag { flex: 1; min-width: 0; font-size: 13px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; }
-.task-body { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px 16px; }
-.card.task-card.open { box-shadow: 0 0 0 2px var(--ink3); }
-.card.task-card.done { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.card.task-card.done .task-strip { background: transparent; box-shadow: inset 0 -1px 0 var(--line); }
-.card.task-card.done.open { box-shadow: 0 0 0 2px var(--ink3); }
 .row { display: flex; align-items: center; gap: 12px; }
 .answers { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 /* Answer choices are written by the agent and can be long: they wrap onto more lines inside the card, never run off the side. */
@@ -715,7 +703,6 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .jobstrip .jobout-log { max-height: 220px; background: var(--bg); }
 .send-later { flex: none; white-space: nowrap; }
 .sched-line { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding-right: 2px; font-size: 12px; line-height: 16px; color: var(--ink3); }
-.run-sum .run-ic { color: var(--ink3); margin-right: -3px; }
 .run-phases.has-notes { margin: 4px 0 4px 14px; padding-left: 14px; border-left: 2px solid var(--raised); animation: msg-in-soft var(--d2) var(--e-out); }
 .run-note { display: flex; gap: 12px; padding: 4px 0; font-size: 14px; color: var(--ink2); min-width: 0; }
 .run-note time { flex: none; min-width: 40px; padding-top: 2px; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
@@ -825,16 +812,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 /* board */
 .board { display: flex; gap: 16px; padding: 24px; min-width: min-content; align-items: flex-start; }
 /* Columns share the sheet and shrink with it, so the board never scrolls sideways (cards wrap instead). */
-.bcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-.bcol h2 { margin: 0; padding: 0 4px 2px; font-size: 14px; }
-/* A column's head, on the full board and in the panel: icon, the word in 600, the count in ink3. */
-.col-head { display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--ink); }
-.col-head > span:not(.sicon) { font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.bcard { display: flex; flex-direction: column; gap: 8px; border-radius: 14px; padding: 12px 14px; background: var(--raised); border: 0; text-align: left; }
-/* Board titles: 600, up to two lines, then … */
-.bcard b, .pn-row:not(.pn-file) b { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.bcard b { font-size: 14px; line-height: 1.35; }
-.bcard > span:not(.bmeta) { font-size: 14px; color: var(--ink2); overflow-wrap: anywhere; }
+.pn-row:not(.pn-file) b { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* The one meta line: ink3, 12px, one line. Ready's pull request is a chip in its PR colour. */
 .bmeta { font-size: 12px; line-height: 16px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .bmeta:has(.bmeta-ic) { display: inline-flex; align-items: center; gap: 4px; }
@@ -846,7 +824,6 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .bmeta.bpr.pr-wait { color: var(--waitink); }
 .bmeta.bpr.pr-fail { color: var(--del); }
 .bmeta.bpr.pr-merged { color: var(--merge); }
-.bcard.done { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink2); }
 .show-all { align-self: flex-start; margin: 2px 4px 0; font-size: 13px; color: var(--ink3); }
 
 /* memory */
@@ -1515,10 +1492,10 @@ button.set-li:hover { background: var(--hover); }
 /* ───────────── Motion ───────────── */
 
 /* Hover fades in and out; a small press-down on click. */
-.prow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .bcard, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .card {
+.prow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .card {
   transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io), filter var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), transform var(--d1) var(--e-out);
 }
-.prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
+.prow:active, .poprow:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
 .iconbtn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
@@ -1568,11 +1545,9 @@ button.set-li:hover { background: var(--hover); }
 @keyframes word-in { from { opacity: 0; transform: translateY(5px); } }
 .chip { overflow: hidden; transition: background-color var(--d3) var(--e-io), color var(--d3) var(--e-io), box-shadow var(--d3) var(--e-io); }
 .card.done { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.card.done .card-title { color: var(--ink2); }
 .card.done.open { box-shadow: 0 0 0 2px var(--ink3); }
 .dot { animation: dot-pop 300ms var(--e-spring); }
 @keyframes dot-pop { from { transform: scale(0); } 60% { transform: scale(1.4); } }
-
 
 /* New messages settle in; older ones loaded on open do not animate. */
 .bubble.fresh { animation: msg-in var(--d2) var(--e-out); }
@@ -2193,8 +2168,6 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .side-logos .ag-mark { width: 13px; height: 13px; }
 .side-kbd { font: 12px var(--font, inherit); color: var(--ink3); background: var(--raised); border-radius: 10px; padding: 1px 6px; box-shadow: inset 0 0 0 1px var(--line); }
 .welcome-tpl { margin: 0; font-size: 13px; }
-.card-ag { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink3); white-space: nowrap; }
-.card-ag .ag-mark { width: 13px; height: 13px; }
 .starters { margin-top: auto; display: flex; flex-direction: column; gap: 12px; }
 .starters p { margin: 0; font-size: 15px; }
 .starter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2241,11 +2214,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .pal-none { margin: 10px; font-size: 14px; }
 .np-folder.is-have { cursor: default; opacity: .6; }
 
-/* Bring your own AI: Board with no tasks, Memory export, optional sandbox */
-.board-empty { max-width: 420px; margin: 0 auto; padding: 56px 20px 40px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.board-empty h2 { margin: 4px 0 0; font-size: 18px; font-weight: 600; }
-.board-empty p { margin: 0; line-height: 1.5; }
-.board-empty .bcard.example { width: 100%; max-width: 300px; text-align: left; border: 1.5px dashed var(--hover); background: transparent; box-shadow: none; opacity: .8; cursor: default; margin: 6px 0; }
+/* Bring your own AI: Memory export, optional sandbox */
 .pill-opt { display: inline-block; font-size: 12px; font-weight: 500; padding: 2px 9px; border-radius: 999px; background: var(--hover); color: var(--ink2); }
 
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
@@ -2329,7 +2298,6 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .checklist li { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
 .checklist-mark { flex: none; width: 16px; display: flex; justify-content: center; line-height: 1.45; color: var(--ink3); }
 .checklist li.done .checklist-mark { color: var(--add); padding-top: 2px; }
-.card-count { flex: none; font-size: 12px; font-weight: 500; color: var(--ink3); font-variant-numeric: tabular-nums; }
 /* The agent at work: three dots in a small bubble, what it is doing beside it. */
 .typing-dots { flex: none; display: inline-flex; align-items: center; gap: 4px; background: var(--raised); border-radius: 16px; padding: 10px 13px; }
 .typing-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); animation: surfers-dot 1.2s ease-in-out infinite; }
@@ -2524,7 +2492,6 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 .pn-file-name i { font-style: normal; color: var(--ink3); }
 .pn-row[aria-current] .pn-file-name { font-weight: 500; }
 .pn-empty { margin: 0; padding: 4px 14px; font-size: 13px; color: var(--ink3); }
-.pn-more { align-self: flex-start; margin: -6px 14px 0; font-size: 13px; }
 /* Computer: the live screen at full panel width, watch-only until Take control; Open large shows it in the chat's place. */
 .pn-computer { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .pn-computer .b-wrap { flex: none; padding: 0; }
@@ -2575,7 +2542,6 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 .wf-shot { border: 0; padding: 0; background: var(--bg); border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--hover); width: 112px; height: 70px; }
 .wf-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
 .wf-shot:hover { box-shadow: 0 0 0 1.5px var(--ink3); }
-.wf-card-line { display: flex; align-items: center; gap: 8px; }
 .wf-bars { display: inline-flex; gap: 4px; flex: none; }
 .wf-bars i { width: 12px; height: 4px; border-radius: 10px; background: var(--hover); display: block; }
 .wf-bars i.done { background: var(--ink2); }
@@ -3390,18 +3356,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Your message on its way (pending-send.ts): there at once, a little faint until it is saved. */
 :is(.user-msg.pending > .bubble, .g-post.pending .g-post-text, .g-msg.pending .g-text) { opacity: .6; }
 
-/* Work as a thread: a card with its status, a line, count pills like reactions, then "3 replies". */
-.tthread { display: flex; flex-direction: column; align-items: flex-start; max-width: var(--card-w, 560px); width: 100%; }
-.card.tcard { gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--raised); box-shadow: inset 0 0 0 1px transparent; }
-.card.tcard.task-card, .card.tcard.task-card.done { padding: 12px 14px; gap: 8px; background: var(--raised); box-shadow: none; }
-.card.tcard:hover, .card.tcard.task-card:hover { background: color-mix(in srgb, var(--raised) 75%, var(--hover)); }
-.card.tcard.open, .card.tcard.task-card.open { box-shadow: 0 0 0 2px color-mix(in srgb, var(--work) 70%, transparent); }
-.card.tcard.done .card-title { color: var(--ink2); }
-.tcard-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.tcard-top .card-title { font-size: 15px; }
-.tcard-line { flex: 1; min-width: 0; font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tcard .card-line { font-size: 14px; }
-.g-post-body > .tcard { margin-top: 6px; max-width: 560px; }
+/* Count pills under a thread, like reactions, then "3 replies". */
 .cpills { display: flex; flex-wrap: wrap; gap: 4px; }
 .cpills:empty { display: none; }
 .cpill { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px 0 7px; border: 1px solid var(--hover); border-radius: 999px; background: var(--bg); color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -3410,7 +3365,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .cpill.img svg { color: var(--merge); }
 .cpill.done svg { color: var(--add); }
 .cpill.ask { background: var(--sigsoft); border-color: transparent; color: var(--sigink); }
-.tthread > .g-replies { margin-top: 4px; }
 /* A group post's status row (no card, owner's pick 2026-11-26): a filled status pill in its own colour comes first so
    it reads at a glance, then a waiting bot's question, then the count pills. */
 .g-post-stat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; max-width: 560px; cursor: pointer; }
@@ -3821,7 +3775,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-reviews { display: flex; flex-direction: column; gap: 8px; }
 .prw-review, .prw-cmt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 14px; background: var(--raised); font-size: 13px; line-height: 20px; }
 
-
 .prw-review-b, .prw-cmt-b { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prw-review .prw-row, .prw-cmt > .btn { margin-top: 4px; }
 .prw-review .btn.quiet, .prw-cmt .btn.quiet { background: var(--hover); }
@@ -3941,11 +3894,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .seg-bar button.on { background: var(--bg); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 .gh-repo-list { max-height: 210px; overflow-y: auto; }
 
-
-/* A task the lead sent a message to rather than started (Message.cardSent): Reopened or Sent, before its title. */
-.sent-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 12px; line-height: 20px; font-weight: 500; color: var(--ink2); background: color-mix(in srgb, var(--ink) 8%, transparent); white-space: nowrap; }
-.sent-tag.reopened { color: var(--work); background: color-mix(in srgb, var(--work) 14%, transparent); }
-
 /* My browser (experimental): allowed sites per crew member in Settings → Computers. */
 .mb-sites { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .mb-site { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
@@ -3959,7 +3907,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .told button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .told button:hover { color: var(--ink); }
 .told.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
-
 
 /* The crew's own lines: done and needs you (Message.news), routine runs, and the day's quiet digest. */
 .reply > .ab.news-ab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
@@ -4144,4 +4091,3 @@ button.digest-row:hover { background: var(--raised); }
    wide as the message box. */
 .reply:has(> .ab.work):not(:has(> .ab.wide)) { width: 100%; max-width: none; }
 .reply > .ab.work { width: 100%; max-width: none; padding: 4px; display: flex; flex-direction: column; gap: 0; line-height: 20px; }
-.upd-head { padding: 8px 10px 2px; font-size: 12px; line-height: 16px; color: var(--ink2); }

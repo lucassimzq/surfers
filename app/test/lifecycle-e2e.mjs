@@ -93,7 +93,7 @@ try {
   await page.getByRole('textbox', { name: 'Message this task' }).fill('Before that, ask me which page comes first');
   await page.getByRole('textbox', { name: 'Message this task' }).press('Enter');
   await page.locator('.task-panel .g-pmeta .sicon[aria-label="Needs you"]').waitFor({ timeout: 20000 });
-  assert.equal(await page.locator('nav.next-card').count(), 0, 'gone once you write');
+  assert.deepEqual((await page.locator('nav.next-card button').allInnerTexts()).filter((x) => x !== 'Changes'), [], 'gone once you write');
   await page.waitForTimeout(400);
   await shoot(page, 'task-quiet');
 

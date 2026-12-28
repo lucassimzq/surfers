@@ -232,7 +232,7 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
   return { icon: end.icon, text: endedLabel(t.updatedAt, now), tip: end.word };
 }
 
-/** Whether a project or bot is running: its lead is busy or any of its tasks is working. The sidebar's green dot and Stop all work use it (the phone's AppStore.busy is the same rule). */
+/** Whether a project or bot is running: its lead is busy or any of its tasks is working. Stop all work uses it (the phone's AppStore.busy is the same rule). */
 export function projectRunning(p: Pick<Project, 'id' | 'leadBusy'>, tasks: Pick<Task, 'projectId' | 'busy' | 'status'>[]): boolean {
   return p.leadBusy || tasks.some((t) => t.projectId === p.id && (t.busy || t.status === 'working'));
 }

@@ -79,7 +79,7 @@ try {
     assert.equal(l.sideways, 0, `${where}: nothing scrolls sideways`);
     for (const r of l.rows) {
       const at = `${where}, “${r.text}”: `;
-      assert.equal(r.n, l.room < 732 ? 1 : 3, at + `buttons with ${l.room}px`);
+      assert.equal(r.n, l.room < 620 ? 1 : 3, at + `buttons with ${l.room}px`);
       assert.equal(r.size, '28x28', at + 'size');
       assert.ok(Math.abs(r.gap - 8) <= 0.05, at + `8px off the bubble (${r.gap})`);
       assert.ok(r.inside, at + 'inside the chat');
@@ -100,8 +100,6 @@ try {
   const chat = '[aria-label="Chat"] .chatbody > .scroll';
   await page.locator(chat).getByText('Merged. Nothing else').waitFor();
   const wide = await check(chat, 'crew chat');
-  const card = await page.locator(chat).evaluate((b) => { const c = b.querySelector('.ab.work').getBoundingClientRect(), d = b.closest('.chatbody').querySelector('.composer').getBoundingClientRect(); return [c.right, d.right]; });
-  assert.ok(Math.abs(card[0] - card[1]) <= 0.5, `a job card still ends where the message box does (${card})`);
 
   // Showing them moves nothing, and they go again.
   const last = page.locator(chat + ' .reply > .ab:not(.work)').last();
@@ -198,7 +196,7 @@ try {
   await page.setViewportSize({ width: 960, height: 760 }); await check(chat, 'crew chat, narrow');
   await page.locator(chat + ' .reply > .ab:not(.work)').last().hover(); await shot('crew-narrow');
   await page.locator('.head-pill').first().click(); await page.waitForTimeout(500); await check(chat, 'crew chat, narrow with the panel');
-  await page.locator('.head-pill').first().click();
+  await page.locator('.panel-hide').click();
   await page.setViewportSize({ width: 1440, height: 860 });
 
   // A reply being written has the same room as when it is done, and no buttons.

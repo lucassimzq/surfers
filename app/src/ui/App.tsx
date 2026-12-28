@@ -31,7 +31,7 @@ import { ComputerPane } from './pane';
 import { resetComputersForAccount } from './computers';
 import { CHAT_MIN_W, Head, PANEL_W, SidePanel, WorkButton, panelTabs, type Column, type PanelTab } from './frame';
 import type { DetailsPage } from './details';
-import { PR_VIEW, closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
+import { closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
 import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
@@ -1605,8 +1605,9 @@ export function App() {
     </button>
   );
 
-  // The word that brings Work back, while the column isn't out. The changes have their own way back to it.
-  const workWord = hasWork && project && !(columnOpen && !columnAway) && openArt?.id !== PR_VIEW ? (
+  // The word that brings Work back, while the column isn't out. Not beside an artifact or the changes, which stand in
+  // its place and close back to it.
+  const workWord = hasWork && project && !columnOpen && !columnAway ? (
     <WorkButton needs={tasksOf(project).some((t) => t.id !== taskId && needsNow(t, Date.now()))} fresh={rowTasksUnread(project, tasksOf(project).filter((t) => t.id !== taskId), jobNew)} onOpen={showWork} />
   ) : undefined;
 

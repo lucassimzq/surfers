@@ -106,8 +106,8 @@ try {
   // ---------- a task chat ----------
   await box.fill('Fix the login button on Safari'); await box.press('Enter');
   await page.locator('.wrow .sicon[aria-label="Ready"]').first().waitFor({ timeout: 20000 }); await idle();
-  await page.locator('.wrow').last().click();
-  const task = page.locator('[aria-label="Task"]'); const step = task.locator('.next-card .choice');
+  await page.locator('.wrow-t').last().click();
+  const task = page.locator('[aria-label="Task"]'); const step = task.locator('.next-card button:not([data-changes])');
   await step.first().waitFor(); await page.waitForTimeout(500);
   await step.first().click(); await page.waitForTimeout(900); await shot('task-held');
   const line = await task.locator('.next-card > *').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.height]; }));

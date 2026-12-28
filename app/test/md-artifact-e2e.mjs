@@ -45,7 +45,7 @@ const look = (doc) => doc.evaluate((el) => {
 const checkLook = (l, where) => {
   assert.equal(l.reply, false, `${where}: not drawn as a chat reply`);
   assert.ok(l.h1.size >= l.body * 1.5 && l.h1.weight >= 600, `${where}: h1 is a title (${JSON.stringify(l.h1)})`);
-  assert.ok(l.h2.size > l.h3.size && l.h3.size > l.body, `${where}: headings step down h1 > h2 > h3 > text`);
+  assert.ok(l.h2.size > l.h3.size && l.h3.size === l.body && l.h3.weight >= 600, `${where}: headings step down h1 > h2 > h3, and h3 is the text's size in bold`);
   assert.equal(l.h1.colour, l.h2.colour, `${where}: headings are ink, not grey`);
   assert.ok(l.coloured.includes('sx-kw') && l.coloured.includes('sx-com') && l.coloured.includes('sx-str'), `${where}: code is coloured (${l.coloured})`);
   assert.notEqual(l.pre.bg, 'rgba(0, 0, 0, 0)', `${where}: code block has a ground`);

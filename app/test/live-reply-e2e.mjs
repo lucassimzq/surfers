@@ -92,7 +92,7 @@ try {
   res.maxGapWhileWriting = Math.max(...w.gaps);
   res.liveBubblesAtOnce = w.bubbles;
   if (w.bad) res.gapFrames = w.bad.slice(0, 10);
-  const finalText = await page.locator(`${sc} .reply[data-msg]`).filter({ hasText: LAST_LINE }).evaluate((el) => { const c = el.cloneNode(true); c.querySelectorAll('.mact').forEach((x) => x.remove()); document.body.appendChild(c); const t = c.innerText.trim(); c.remove(); return t; });
+  const finalText = await page.locator(`${sc} .reply[data-msg]`).filter({ hasText: LAST_LINE }).evaluate((el) => { const c = el.cloneNode(true); c.querySelectorAll('.mact, .under').forEach((x) => x.remove()); document.body.appendChild(c); const t = c.innerText.trim(); c.remove(); return t; });
   res.sameText = w.lastLive === finalText;
   if (!res.sameText) res.textDiff = { live: w.lastLive.slice(-120), saved: finalText.slice(-120) };
   res.copies = await page.locator(`${sc} .feed`).evaluate((f, line) => f.innerText.split(line).length - 1, LAST_LINE);
