@@ -60,7 +60,11 @@ import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
 import { showOutside } from '../shared/outside';
+import { LaterLine, Reactions } from './reaction';
 import { keys, SHOW_IN_FINDER, MAC, TERMINAL, shortHome, homeExample, drag, isMac } from './platform';
+
+/** What puts your emoji on a saved reply. */
+const reactOf = (m: Message) => ({ id: m.id, yours: m.yours });
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -235,7 +239,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return (
         <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
           {heads.has(m.id) && <CrewFace project={project} />}
-          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m) }} />
+          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />
           {steps.length > 0 && <IdeaRow className="news-next" steps={steps} tap={idea} queued={queuedKeys} />}
         </div>
       );
@@ -248,7 +252,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
     const work = crew.rows.get(m.id);
     const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -1677,14 +1681,14 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
 }
 
 /** Your message: attached files above the bubble, then the text. The time is in the … menu beside it. */
-export function UserMessage({ m, className = '', onLink, thread, mentions, agent, children }: { m: Message; className?: string; /** The AI it went to, when it may be read mid-work. */ agent?: AgentId; onLink: (url: string, where: 'here' | 'external') => void; thread?: ThreadAction; mentions?: string[]; children?: ReactNode }) {
+export function UserMessage({ m, className = '', names, onLink, thread, mentions, agent, children }: { m: Message; className?: string; /** In a group: who reacted, by id. */ names?: (botId: string) => string; /** The AI it went to, when it may be read mid-work. */ agent?: AgentId; onLink: (url: string, where: 'here' | 'external') => void; thread?: ThreadAction; mentions?: string[]; children?: ReactNode }) {
   const files = m.attachments?.length ? <SentFiles projectId={m.projectId} files={m.attachments} /> : null;
   const words = useRef<HTMLDivElement>(null);
   useLift(words, m.text, isPendingId(m.id));
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
-  const bubble = m.text ? <div ref={words} className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /></div> : null;
+  const bubble = m.text ? <div ref={words} className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /><Reactions m={m} names={names} /></div> : null;
   const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
-  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{agent && <WaitLine m={m} agent={agent} />}{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
+  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{agent && <WaitLine m={m} agent={agent} />}<LaterLine m={m} />{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
 }
 
 // ---------- task ----------
@@ -1809,7 +1813,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}</div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}</div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}

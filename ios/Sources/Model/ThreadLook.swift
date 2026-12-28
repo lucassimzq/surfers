@@ -68,6 +68,8 @@ struct ThreadLook: Equatable, Sendable {
     var thread: GroupThread
     var group: ChatGroup
     var msgs: [Message]
+    /// The emoji on your messages, by message id (Reactions).
+    var shows: [String: [Reactions.Shown]] = [:]
     var under: [String: ThreadPlace.Bit]
     var tail: [ThreadPlace.Tail]
     var version: [String: Int]
@@ -107,6 +109,7 @@ struct ThreadLook: Equatable, Sendable {
             thread: th,
             group: group,
             msgs: layout.items,
+            shows: Reactions.shown(messages.filter { $0.threadId == th.id }),
             under: place.under,
             tail: place.tail,
             version: layout.version,
@@ -144,7 +147,7 @@ struct ThreadLook: Equatable, Sendable {
         a.thread.id == b.thread.id && a.thread.title == b.thread.title && a.thread.plan == b.thread.plan
             && a.thread.question == b.thread.question && a.thread.coordBusy == b.thread.coordBusy
             && a.group.id == b.group.id && a.group.name == b.group.name && a.group.members == b.group.members
-            && a.msgs == b.msgs && a.under == b.under && a.tail == b.tail
+            && a.msgs == b.msgs && a.shows == b.shows && a.under == b.under && a.tail == b.tail
             && a.version == b.version && a.older == b.older && a.asking == b.asking && a.working == b.working
             && a.status == b.status && a.prs == b.prs && a.made == b.made
             && shown(a.members) == shown(b.members) && shown(a.computers) == shown(b.computers) && a.computerAts == b.computerAts

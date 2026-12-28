@@ -193,6 +193,8 @@ export interface Project {
   leadSessionId?: string;
   /** The agent the lead's saved session belongs to, so a switch starts a new session with a recap. */
   leadSessionAgent?: AgentId;
+  /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
+  reactSession?: string;
   /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
   leadTokens?: TokenUse;
   leadSessionTokens?: SessionTokens;
@@ -523,6 +525,8 @@ export interface Task {
   sessionId?: string;
   /** The agent the saved session belongs to, so a switch starts a new session with a recap. */
   sessionAgent?: AgentId;
+  /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
+  reactSession?: string;
   /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
   handover?: 'full';
   /** Tokens every turn of this task used so far. */
@@ -703,6 +707,38 @@ export interface TaskReport {
   addedToRepo?: number;
 }
 
+/** An agent's emoji as your message shows it. */
+export interface ShownReaction {
+  id: string;
+  at: number;
+  emoji: string;
+  /** In a group: whose it is. */
+  botId?: string;
+  /** The promised reply: what it waits for, or where it is. */
+  line?: { state: 'waits' | 'came' | 'lost'; text: string; to?: string };
+}
+
+/** What a promised reply waits for (server/reactions.ts). */
+export interface ReactLater {
+  what: 'job' | 'task' | 'checks' | 'schedule';
+  /** The job, task, pull request or scheduled prompt. */
+  id: string;
+  /** "Replies when the checks finish", under your message. */
+  line: string;
+  /** A scheduled reply's time, which each screen writes its own way. */
+  when?: number;
+  /** The app stops waiting then, and has the agent say where it stands. */
+  until: number;
+  /** What it waited for is over. */
+  endedAt?: number;
+  /** The app woke the agent for it. */
+  wokeAt?: number;
+  /** The reply, once it came. */
+  came?: string;
+  /** No reply will come: 'lost' when the agent stayed silent, 'closed' when its task was resolved. */
+  over?: 'lost' | 'closed';
+}
+
 export interface Message {
   id: string;
   projectId: string;
@@ -744,6 +780,16 @@ export interface Message {
   blocked?: AgentBlock;
   /** For role 'user': kept until an AI can take it, then sent by itself. */
   waiting?: boolean;
+  /**
+   * For role 'assistant': the agent reacted to your message `to` instead of replying; text is the emoji. Chats draw it
+   * on that bubble (shared/reactions.ts). later: a real reply is still to come.
+   */
+  react?: { to: string; later?: ReactLater };
+  /** In a window only, never saved: the reactions this message shows (drawReactions). */
+  shows?: ShownReaction[];
+  /** For role 'assistant': the emoji you put on it. The agent hears of it with your next message (yoursTold). */
+  yours?: string;
+  yoursTold?: true;
   /** For role 'user': 'queued' (single tick) until the agent starts reading it, then 'read' (double tick). Missing on older messages (treat as read unless waiting). */
   delivery?: MessageDelivery;
   /**

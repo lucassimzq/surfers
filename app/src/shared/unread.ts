@@ -22,7 +22,7 @@ export function leadUnread(p: Project, messages: Message[]): number {
   for (const m of messages) {
     // The crew's own "done" or "needs you" line (Message.news) is the task's news: its Ready or yellow dot counts it.
     // In a plain chat there is no task to open, so what its work said counts as a reply of the crew.
-    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || (m.news && !(plain && plainSaid(m)))) continue;
+    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || m.react || (m.news && !(plain && plainSaid(m)))) continue;
     if (m.role === 'assistant' && m.at >= from) continue;
     if (m.role === 'assistant' && m.at > seen && prev !== 'assistant') n++;
     prev = m.role === 'assistant' && m.at <= seen ? 'seen' : m.role;
@@ -48,7 +48,7 @@ export function taskNew(t: Task, messages: Message[]): number {
   let n = 0;
   let speaking = false;
   for (const m of messages) {
-    if (m.taskId !== t.id || m.progress || m.quiet) continue;
+    if (m.taskId !== t.id || m.progress || m.quiet || m.react) continue;
     if (m.role === 'form' && m.form?.status === 'open') {
       if (m.at > seen) n++;
       speaking = false;

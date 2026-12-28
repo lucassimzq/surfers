@@ -284,7 +284,7 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
   let n = 0;
   for (let i = messages.length - 1; i >= 0 && n < MAX_MESSAGES; i--) {
     const m = messages[i];
-    if (!isSaid(m) || !m.text || !has(m.text)) continue;
+    if (!isSaid(m) || m.react || !m.text || !has(m.text)) continue;
     const p = byId.get(m.projectId);
     if (!p) continue;
     const t = m.taskId ? taskById.get(m.taskId) : undefined;

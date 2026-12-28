@@ -9,7 +9,7 @@ import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
 import { liftFrom } from './lift';
 import { useMark, type MarkName } from './mark-motion';
-import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
+import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, toastError, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
@@ -17,6 +17,9 @@ import { mentionMarks } from './mention-marks';
 import { lastSent, rememberSent } from './last-sent';
 import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
+import { REACTIONS } from '../shared/reactions';
+import { api } from './api';
+import { EmojiBadge } from './reaction';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, Snapshot, Task, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, agentLabel, resetLabel } from '../shared/types';
 import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, shortLink } from '../shared/links';
@@ -553,6 +556,8 @@ function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
   const { reply, text, actions } = useContext(TextCtx);
   if (!reply || typeof className !== 'string' || className.split(' ')[0] !== 'ab') return <div className={className} {...rest}>{children}</div>;
   const part = partOf(text, rest as Record<string, unknown>);
+  // Your emoji sits on the reply's first bubble.
+  const isFirst = !Number(rest['data-from' as keyof typeof rest] || 0);
   return (
     <div
       className={className}
@@ -563,6 +568,7 @@ function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
     >
       {children}
       {actions && <MessageActions {...part} {...actions} />}
+      {actions?.react?.yours && isFirst && <EmojiBadge key={actions.react.yours} emoji={actions.react.yours} label={`You reacted with ${actions.react.yours}`} />}
     </div>
   );
 }
@@ -1554,16 +1560,20 @@ export function Composer({
 export interface ThreadAction { label: string; run: () => void }
 
 /** What a reply's buttons know about the whole reply. */
-export interface ReplyActions { at?: number; onInspect?: () => void; thread?: ThreadAction }
+export interface ReplyActions {
+  /** The saved reply, so you can put an emoji on it. */
+  react?: { id: string; yours?: string };
+  at?: number; onInspect?: () => void; thread?: ThreadAction }
 
 /** The … menu: over the line, this bubble; under it, the whole message. */
-function messageItems({ text, whole, at, onInspect, thread }: ReplyActions & { text: string; whole?: string }, el: Element): MenuItem[] {
+function messageItems({ text, whole, at, onInspect, thread, react }: ReplyActions & { text: string; whole?: string }, el: Element): MenuItem[] {
   const all: MenuItem[] = [
     ...(whole !== undefined ? [{ label: 'Copy whole reply', run: () => void copyToast(plainReply(whole), 'Reply copied') }] : []),
     ...(thread ? [{ label: thread.label, run: thread.run }] : []),
     ...(onInspect ? [{ label: 'Inspect requests', run: onInspect }] : []),
   ];
   return [
+    ...(react ? [{ react: react.yours && !REACTIONS.includes(react.yours) ? [react.yours, ...REACTIONS.slice(1)] : REACTIONS, on: react.yours, pick: (emoji: string) => void api('POST', `/api/messages/${react.id}/react`, { emoji }).catch(() => toastError('Couldn’t save your reaction')) }] : []),
     ...(at !== undefined ? [{ head: stampLabel(at) }] : []),
     { label: 'Copy', run: () => void copyToast(plainReply(text)) },
     { label: 'Quote in reply', run: () => quoteInReply(plainReply(text), el) },
@@ -1578,7 +1588,7 @@ function messageItems({ text, whole, at, onInspect, thread }: ReplyActions & { t
  * Where the chat is narrow … is the only button, so it has Copy and Quote too.
  * Not Tab stops: Shift+Tab in the message box goes to them, and the arrow keys move between them (message-keys.ts).
  */
-export function MessageActions({ text, whole, at, mine, onInspect, thread }: ReplyActions & { text: string; whole?: string; mine?: boolean }) {
+export function MessageActions({ text, whole, at, mine, onInspect, thread, react }: ReplyActions & { text: string; whole?: string; mine?: boolean }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -1586,7 +1596,7 @@ export function MessageActions({ text, whole, at, mine, onInspect, thread }: Rep
     return () => clearTimeout(t);
   }, [copied]);
   const more = (el: HTMLElement) => {
-    const items = messageItems({ text, whole, at, onInspect, thread }, el);
+    const items = messageItems({ text, whole, at, onInspect, thread, react }, el);
     if (mine) return openMenuUnder(el, items);
     const r = el.getBoundingClientRect();
     openMenu(r.left, r.bottom + 6, items, el);

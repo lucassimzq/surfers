@@ -72,6 +72,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/threads\/[\w-]+\/(messages|answer|stop|seen|resolve)$/],
   // Reply in thread / Move to a thread in a bot's chat: starts (or finds) the task under that message.
   ['POST', /^\/api\/messages\/[\w-]+\/thread$/],
+  // Your emoji on an agent's reply.
+  ['POST', /^\/api\/messages\/[\w-]+\/react$/],
   // Queued prompts: edit, cancel, promote to send now.
   ['PATCH', /^\/api\/queued\/[\w-]+$/],
   ['DELETE', /^\/api\/queued\/[\w-]+$/],

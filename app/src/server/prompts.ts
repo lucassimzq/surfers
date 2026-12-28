@@ -364,7 +364,7 @@ const runningLine = (jobs: RunningNow[]) => jobs.map((j) => `"${j.label}" (${j.i
 /** What you wrote while the agent worked, as it reads it. */
 export function midTurnPrompt(text: string, jobs: RunningNow[], app = false): string {
   return (
-    `[${app ? 'A note for you' : 'The owner wrote this'} while you work. Answer it first, in a line or two, and say what you do about it:\n` +
+    `[${app ? 'A note for you' : 'The owner wrote this'} while you work. Answer it first, in a line or two, and say what you do about it (or react with one emoji when it needs no words):\n` +
     `- A question: answer it and carry on.\n- Something small to add: do it now.\n- A change that makes a running check pointless: stop that check, make the change, then run the check once.\n- "Stop": stop what they name.\n` +
     `A command you were in was moved to the background and goes on: you hear when it ends. Don't wait or poll for it, and never say how it went before you have its result.${jobs.length ? ` Running now: ${runningLine(jobs)}; stop_job stops one.` : ''}]\n\n${text}`
   );

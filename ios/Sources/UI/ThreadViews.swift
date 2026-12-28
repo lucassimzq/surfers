@@ -145,7 +145,7 @@ struct ThreadScreen: View, Equatable {
                             $0.frame(in: .scrollView).minY > -ChatWindow.ahead * ($0.bounds(of: .scrollView)?.height ?? 0)
                         } action: { nearTop = $0 }
                     if first > 0 { OlderDots() }
-                    ThreadRows(msgs: look.msgs, from: first, under: look.under, version: look.version, older: look.older, thread: th, group: group, quoteKey: draftKey, found: found)
+                    ThreadRows(msgs: look.msgs, shows: look.shows, from: first, under: look.under, version: look.version, older: look.older, thread: th, group: group, quoteKey: draftKey, found: found)
                         .equatable()
                     ForEach(look.tail.indices, id: \.self) { i in
                         let t = look.tail[i]
@@ -396,6 +396,8 @@ struct ThreadMarks: Equatable {
 @MainActor
 struct ThreadRows: View, Equatable {
     let msgs: [Message]
+    /// The emoji on your messages (Reactions).
+    var shows: [String: [Reactions.Shown]] = [:]
     /// The first one drawn: older ones come in pages as you scroll up.
     var from = 0
     let under: [String: ThreadPlace.Bit]
@@ -420,7 +422,7 @@ struct ThreadRows: View, Equatable {
             }
             let bit = under[m.id]
             let isGrouped = groupedIds.contains(m.id)
-            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
+            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, shows: shows[m.id] ?? [], bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
                 .padding(.top, isGrouped ? -14 : 0)
                 .background {
@@ -455,7 +457,7 @@ struct ThreadRows: View, Equatable {
 
     nonisolated static func == (a: ThreadRows, b: ThreadRows) -> Bool {
         MainActor.assumeIsolated {
-            a.msgs == b.msgs && a.from == b.from && a.under == b.under && a.version == b.version && a.older == b.older && a.quoteKey == b.quoteKey && a.found == b.found
+            a.msgs == b.msgs && a.shows == b.shows && a.from == b.from && a.under == b.under && a.version == b.version && a.older == b.older && a.quoteKey == b.quoteKey && a.found == b.found
                 && ThreadRow.same(a.thread, b.thread) && ThreadRow.same(a.group, b.group)
         }
     }
@@ -473,6 +475,8 @@ struct ThreadRow: View, Equatable {
     let pickable: Bool
     let latest: Bool
     var grouped = false
+    /// The emoji on your message (Reactions).
+    var shows: [Reactions.Shown] = []
     let bit: ThreadPlace.Bit?
     let marks: ThreadMarks
 
@@ -480,7 +484,7 @@ struct ThreadRow: View, Equatable {
         let _ = Redraws.note("ThreadRow")
         let _ = Redraws.note("ThreadRow#" + message.id)
         VStack(alignment: .leading, spacing: 8) {
-            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped)
+            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped, shows: shows)
             if let bit, !bit.isEmpty {
                 ThreadBits(bit: bit, thread: thread, marks: marks)
                     .padding(.leading, ThreadView.indent)
@@ -492,7 +496,7 @@ struct ThreadRow: View, Equatable {
     /// where to send a tap, for the group's faces and name, and for the plan on the plan card.
     nonisolated static func == (a: ThreadRow, b: ThreadRow) -> Bool {
         MainActor.assumeIsolated {
-            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped
+            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped && a.shows == b.shows
                 && a.bit == b.bit && a.marks == b.marks && same(a.thread, b.thread) && same(a.group, b.group)
         }
     }
@@ -516,6 +520,8 @@ struct ThreadItem: View {
     var latest = false
     /// Consecutive reply from the same crew member: skips repeated face and name.
     var grouped = false
+    /// The emoji on your message (Reactions).
+    var shows: [Reactions.Shown] = []
     @State private var showModel = false
 
     var body: some View {
@@ -524,7 +530,7 @@ struct ThreadItem: View {
         case "assistant":
             Speaker(bot: bot, group: group, model: bot == nil ? nil : message.by, onModel: { showModel = true }, grouped: grouped) {
                 // A pick goes to that bot, like a Next step: "@Bot the option".
-                ReplyText(text: message.text, at: message.at, onPick: pickable ? { pick in
+                ReplyText(text: message.text, at: message.at, message: message, onPick: pickable ? { pick in
                     let words = bot.map { Groups.stepMessage($0.name, pick) } ?? pick
                     store.tap(Tap(chat: quoteKey, key: TapKey.pick(message.id), label: pick, shown: words) { [store, thread] in
                         await store.reply(in: thread, words, idempotencyKey: $0)
@@ -549,7 +555,7 @@ struct ThreadItem: View {
             Text(message.text).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         case "user":
             // Your messages sit on the right in the ink bubble, matching 1-on-1 chats and the Mac (owner's pick, 2026-12-03).
-            MessageRow(message: message, quoteKey: quoteKey)
+            MessageRow(message: message, shows: shows, quoteKey: quoteKey)
         default:
             MessageRow(message: message, quoteKey: nil)
         }

@@ -38,6 +38,8 @@ enum ProgressNotes {
     static func layout(_ messages: [Message], busy: Bool) -> Layout {
         // Older Macs never send the flag: nothing to do.
         guard messages.contains(where: \.isProgressNote) else { return Layout(shown: messages, notes: [:], live: nil) }
+        // An emoji on your message isn't a note of the turn: it draws on your bubble.
+        let messages = messages.contains { $0.react != nil } ? messages.filter { $0.react == nil } : messages
         var out = Layout(shown: [], notes: [:], live: nil)
         out.shown.reserveCapacity(messages.count)
         var turn: [Message] = []

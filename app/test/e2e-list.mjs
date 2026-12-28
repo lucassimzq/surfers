@@ -40,6 +40,7 @@ export const E2E = {
   'local-models': { covers: ['ui/image-makers.tsx'] },
   'long-chat-scroll': { covers: ['ui/scrollbars.ts', 'ui/msg-index.ts'] },
   'md-artifact': { covers: ['ui/markdown.ts', 'ui/artifact.tsx', 'ui/file-viewer.tsx', 'ui/review-syntax*.ts', 'shared/syntax.ts'] },
+  reactions: { covers: ['ui/reaction.tsx', 'shared/reactions.ts', 'server/reactions.ts'] },
   'message-buttons': { covers: ['ui/message-keys.ts', 'ui/reply-format.ts'] },
   'my-browser': { covers: ['ui/pane.tsx', 'ui/screen-watch.ts', 'shared/my-browser.ts', 'server/mac-browser.ts'], needs: 'chrome' },
   'page-rules': { covers: ['server/frame-server.ts', 'ui/page-src.ts', 'ui/page-tap.ts', 'shared/page-frame.ts'] },

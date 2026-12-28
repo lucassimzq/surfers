@@ -261,7 +261,7 @@ export const plainSaid = (m: Pick<Message, 'news' | 'fromTask'>): boolean => !!m
 export function lastSaid(taskMsgs: Message[]): string {
   for (let i = taskMsgs.length - 1; i >= 0; i--) {
     const m = taskMsgs[i];
-    if (m.role === 'assistant' && !m.progress && m.text.trim()) return m.text.trim();
+    if (m.role === 'assistant' && !m.progress && !m.react && m.text.trim()) return m.text.trim();
   }
   return '';
 }
