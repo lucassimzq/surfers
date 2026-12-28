@@ -198,7 +198,7 @@ describe('one crew, two chat shapes', () => {
     // Opening the plain chat sees its own task (not a group thread's); a work chat's tasks wait to be opened.
     expect(chatSeesTasks(plain, ready).map((t) => t.id)).toEqual(['t']);
     expect(chatSeesTasks(work, ready)).toEqual([]);
-    // Pinhwa V1: you read "On it.", then what the work said came in. That is a new reply, though the bot spoke last.
+    // You read "On it.", then what the work said came in. That is a new reply, though the bot spoke last.
     const msgs = [msg('u', 'user', 'go', { at: 10 }), msg('a', 'assistant', 'On it.', { at: 20 }), msg('n', 'assistant', 'The final plan.', { at: 40, news: { kind: 'said' }, fromTask: { id: 't', title: 't' } })];
     expect(leadUnread(plain, msgs)).toBe(1);
     expect(projectUnread(plain, { messages: msgs, tasks: ready })).toBe(1);

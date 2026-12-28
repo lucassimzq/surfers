@@ -292,7 +292,7 @@ export function ModelsState({ a }: { a: AgentView | undefined }) {
 export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
   const uid = useId().replace(/:/g, '');
   return (
-    <svg className={'ag-mark ag-' + id + (big ? ' big' : '')} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg className={'ag-mark ag-' + id + (big ? ' big' : '')} viewBox={id === 'openrouter' ? '0 .348 24 24' : '0 0 24 24'} aria-hidden="true" focusable="false">
       {id === 'claude' && <path d={CLAUDE_LOGO} fill="#D97757" />}
       {id === 'codex' && <path d={OPENAI_LOGO} fill="currentColor" fillRule="evenodd" />}
       {id === 'grok' && <path d={GROK_LOGO} fill="currentColor" fillRule="evenodd" />}

@@ -27,12 +27,12 @@ struct Glance: Codable, Equatable {
     var needs = 0
     var working = 0
     var ready = 0
-    /// In your order on Home: pinned first, then latest.
+    /// In the sidebar's order: pinned first, then latest.
     var rows: [Row] = []
 
     static let file = "glance.json"
 
-    /// "2 need you · 3 working", the same words as Home's headline and counts. "All clear" with nothing open.
+    /// "2 need you · 3 working". "All clear" with nothing open.
     var line: String {
         var parts: [String] = []
         if needs > 0 { parts.append(needs == 1 ? "1 needs you" : "\(needs) need you") }

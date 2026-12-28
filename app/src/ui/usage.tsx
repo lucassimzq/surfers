@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
+import { Num } from './num';
 
 let nowVal = Date.now();
 const nowSubs = new Set<() => void>();
@@ -98,15 +99,21 @@ export function ModelUsageRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
 /** The tone class for a plan's usage: close to its limit, or at it. */
 export const usageTone = (state: 'ok' | 'warning' | 'limited' | undefined) => (state === 'limited' ? ' u-limit' : state === 'warning' ? ' u-close' : '');
 
-/** A small ring for one AI's fullest limit, toned like the chip's, for the model picker's list of AIs. */
-export function PlanRing({ pct, state }: { pct: number; state: 'ok' | 'warning' | 'limited' }) {
-  const r = 6;
-  return (
-    <svg className={'tm-ring' + usageTone(state)} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle className="tr" cx="8" cy="8" r={r} strokeWidth="2" />
-      <circle className="ar" cx="8" cy="8" r={r} strokeWidth="2" pathLength={100} strokeDasharray="100" strokeDashoffset={100 - Math.max(0, Math.min(100, pct))} />
-    </svg>
-  );
+/**
+ * One AI's plan in the model menu: how full it is (the short bar under its logo; none when nothing limits it), the
+ * short words beside its name, and the words for its tip. Close from 85%, even before the AI warns. Pay-per-use credit
+ * (OpenRouter) says what's left.
+ */
+export function menuUsage(u: PlanUsage | undefined, now: number, agent: AgentId): { pct?: number; state: 'ok' | 'warning' | 'limited'; short: string; words: string } | null {
+  const c = u?.credit;
+  if (c) {
+    const pct = c.limit ? Math.round((c.used / c.limit) * 100) : undefined;
+    const short = c.left !== undefined ? `$${c.left.toFixed(2)} left` : `$${c.used.toFixed(2)} used`;
+    return { pct, state: c.left !== undefined && c.left <= 0 ? 'limited' : (pct ?? 0) >= 85 ? 'warning' : 'ok', short, words: short };
+  }
+  const info = chipUsageInfo(u, now, agent);
+  if (!info) return null;
+  return { pct: info.pct, state: info.state === 'ok' && info.pct >= 85 ? 'warning' : info.state, short: info.pct + '%', words: `${info.pct}% of plan used` };
 }
 
 /** An AI's plan limits inside the model picker: one thin line each, for whichever AI you're looking at. */
@@ -148,7 +155,7 @@ export function PickerUsageCard({ usage, agent }: { usage: PlanUsage | undefined
             <div className="tm-usage-top">
               <span className="tm-usage-n">{r.name}</span>
               <small>{r.sub}</small>
-              <b className={tone}>{r.pct}%</b>
+              <b className={tone}><Num v={r.pct + '%'} /></b>
             </div>
             <div className={'tm-usage-bar' + tone}>
               <i style={{ width: `${Math.max(0, Math.min(100, r.pct))}%` }} />

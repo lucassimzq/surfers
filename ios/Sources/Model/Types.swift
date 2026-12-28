@@ -246,7 +246,7 @@ struct Project: Decodable, Identifiable, Hashable {
     var dataRev: Int?
     /// When this bot was pinned to the top of the list (ms since 1970). Missing means unpinned.
     @Lenient var pinnedAt: Double? = nil
-    /// Hidden from the sidebar on Mac and Home's Chats list on iPhone.
+    /// Hidden from the sidebar, on the Mac and iPhone.
     @Lenient var hiddenFromSidebar: Bool? = nil
     /// Notifications muted for this bot.
     @Lenient var muted: Bool? = nil

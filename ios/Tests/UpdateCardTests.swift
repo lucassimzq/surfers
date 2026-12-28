@@ -30,7 +30,7 @@ final class UpdateCardTests: XCTestCase {
         XCTAssertNil(s.updateCard)
     }
 
-    /// Shots of each kind of card on Home. Only with TEST_RUNNER_SURFERS_SHOTS=<folder> (see HomePinsShotsTests).
+    /// Shots of each kind of card on Home. Only with TEST_RUNNER_SURFERS_SHOTS=<folder> (see SideShotsTests).
     func testUpdateCardShots() async throws {
         guard let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"], !dir.isEmpty else { return }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -45,7 +45,7 @@ final class UpdateCardTests: XCTestCase {
         ]
         for style in [UIUserInterfaceStyle.dark, .light] {
             for (name, card) in cards {
-                var state = HomePinsShotsTests.state()
+                var state = SideShotsTests.crew()
                 state["updateCard"] = card
                 let store = AppStore()
                 store.preview(BigChat.snapshot(state))

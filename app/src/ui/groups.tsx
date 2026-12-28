@@ -26,7 +26,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Badge, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -40,6 +40,7 @@ import { ChecklistCard, NextCard } from './task-cards';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
+import { Num } from './num';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -113,8 +114,8 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
             ) : (
               <span>{replyText(group.lastLine)}</span>
             )}
-            {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}>{live.workingCount}</span>}
-            {fresh > 0 ? <span className="nb">{fresh > 99 ? '99+' : fresh}</span> : group.unread && <span className="nb">New</span>}
+            {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}><Num v={live.workingCount} /></span>}
+            {fresh > 0 ? <Badge n={fresh} /> : group.unread && <span className="nb">New</span>}
             {needs && <NeedMark />}
           </span>
         </span>
@@ -308,19 +309,14 @@ function ReplyModel({ ctx, m, bot, task, latest, chat }: { ctx: Ctx; m: Message;
       setPinned(false);
       setChanging(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPinned(false);
-        setChanging(false);
-      }
-    };
     document.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('pointerdown', onDown, true);
   }, [pinned, changing]);
+  // Closes this, not the thread behind it.
+  useEscape(pinned || changing, () => {
+    setPinned(false);
+    setChanging(false);
+  });
   const showPop = !changing && (hovered || pinned);
   const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
   useLayoutEffect(() => {
@@ -430,30 +426,41 @@ function ModelSheet({ ctx, bot, task, chat, onDone }: { ctx: Ctx; bot: Project; 
       body: `${toName} can't read ${fromName}'s memory. It gets a short handover: the brief, the Fixed and left list, changed files and recent messages. Tool output and older details are left out.`,
     };
   // Placed inside the thread panel (which clips): under the reply's logo, or above it when there's more room there,
-  // moved left to fit, and with a shorter model list when neither side has room for all of it.
+  // moved left to fit, and with a shorter model menu when neither side has room for all of it.
   const sheet = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ up: boolean; left: number; top: number; list?: number } | null>(null);
+  const [place, setPlace] = useState<{ up: boolean; left: number; top: number; menu?: number; max: number } | null>(null);
   const fit = () => {
     const el = sheet.current;
     const anchor = el?.parentElement?.getBoundingClientRect();
-    const r = el?.getBoundingClientRect();
-    if (!el || !r || !anchor) return;
+    const frame = el?.querySelector<HTMLElement>('.tm-frame');
+    if (!el || !frame || !anchor) return;
+    // Measured at the menu's full size, whatever it was cut to before.
+    const cut = el.style.getPropertyValue('--tm-room');
+    const max = el.style.maxHeight;
+    el.style.setProperty('--tm-room', '999px');
+    el.style.maxHeight = 'none';
+    // Its laid out size: it grows in as it opens, so its box on screen is still smaller.
+    const r = { width: el.offsetWidth, height: el.offsetHeight };
+    const menuH = frame.offsetHeight;
+    if (cut) el.style.setProperty('--tm-room', cut);
+    else el.style.removeProperty('--tm-room');
+    el.style.maxHeight = max;
     // The thread's scrolling list clips it (the message box sits under it), so that's the room it has.
     const edge = (el.closest('.scroll') || el.closest('.g-panel') || document.body).getBoundingClientRect();
     const below = edge.bottom - anchor.bottom - 16;
     const above = anchor.top - edge.top - 16;
     const up = r.height > below && above > below;
     const room = edge.height - 16;
-    const listEl = el.querySelector('.tm-models') as HTMLElement | null;
-    const list = r.height > room && listEl ? Math.max(120, listEl.offsetHeight - (r.height - room)) : undefined;
+    const menu = r.height > room ? Math.max(220, menuH - (r.height - room)) : undefined;
     const h = Math.min(r.height, room);
     // Kept inside the list: it may cover the reply's name when neither side has room.
     const top = Math.max(edge.top + 8, Math.min(up ? anchor.top - 4 - h : anchor.bottom + 4, edge.bottom - 8 - h)) - anchor.top;
     const left = Math.max(edge.left + 12, Math.min(anchor.left - 4, edge.right - 12 - r.width)) - anchor.left;
-    setPlace({ up, left, top, list });
+    setPlace({ up, left, top, menu, max: room });
   };
-  useLayoutEffect(fit, []);
-  const style: React.CSSProperties = place ? { left: place.left, top: place.top, bottom: 'auto', ...(place.list ? ({ '--tm-max': place.list + 'px' } as React.CSSProperties) : {}) } : { visibility: 'hidden' };
+  // Again when what a move costs shows up under the menu, so the sheet never grows past the thread.
+  useLayoutEffect(fit, [otherAi, warn?.title]);
+  const style: React.CSSProperties = place ? { left: place.left, top: place.top, bottom: 'auto', maxHeight: place.max, overflowY: 'auto', ...(place.menu ? ({ '--tm-room': place.menu + 'px' } as React.CSSProperties) : {}) } : { visibility: 'hidden' };
   return (
     <div ref={sheet} className={'menu g-model-sheet' + (place?.up ? ' up' : '')} style={style} role="dialog" aria-label={`${bot.name}'s model in this thread`}>
       <div>
@@ -469,7 +476,6 @@ function ModelSheet({ ctx, bot, task, chat, onDone }: { ctx: Ctx; bot: Project; 
         onPick={(a, id) => void ctx.run(() => api('PATCH', `/api/tasks/${task.id}`, a === agent ? { model: id } : { agent: a, model: id }))}
         onEffort={(e) => void ctx.run(() => api('PATCH', `/api/tasks/${task.id}`, { effort: e }))}
         onClose={onDone}
-        onResize={fit}
       />
       {otherAi && (
         <div className="g-handover">
@@ -1221,7 +1227,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
           <span className="g-ptitle">
             <b>{bot ? bot.name + "'s computer" : th.title}</b>
             <span className="g-pmeta">
-              <StatusIcon status={status} />
+              <StatusIcon of={th.id} status={status} />
               {STATUS_LABEL[status]}
               {th.steps > 0 && <span title="Crew steps before it asks you"> · {th.steps} of {th.stepLimit} steps</span>}
               {cost > 0 && <span title="What this thread cost so far"> · {costLabel(cost)}</span>}
@@ -1561,7 +1567,7 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
     <>
       <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
         <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
-        <b>{all.filter((x) => x.done).length}/{all.length}</b>
+        <b><Num v={`${all.filter((x) => x.done).length}/${all.length}`} /></b>
         <span className="pill-word">steps</span>
       </button>
       {shown && (

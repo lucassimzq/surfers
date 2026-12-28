@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Plan usage lives in two places, never in the message box (it took half of it, Lucas 2026-11-22) or on the Mac
-/// pill (too busy): a "Plan usage" group in Settings, behind your face on Home, and a "Plan usage" item in each chat's ⋯ menu
+/// pill (too busy): a "Plan usage" group in Settings, behind your face at the foot of the sidebar, and a "Plan usage" item in each chat's ⋯ menu
 /// for the AI that chat runs on. Both open UsageSheet. Same numbers as the Mac's usage.tsx.
 
 /// The ⋯ menu item: "Plan usage · 67%". Hidden when the Mac has no numbers for this AI.
@@ -76,7 +76,7 @@ struct UsageGroupRows: View {
                                 HStack {
                                     Text(b.name).lineLimit(1)
                                     Spacer(minLength: 4)
-                                    Text("\(b.pct)%").fontWeight(.semibold).monospacedDigit()
+                                    RollingText("\(b.pct)%").fontWeight(.semibold)
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Theme.ink2)
@@ -98,6 +98,7 @@ struct UsageGroupRows: View {
 
 /// A plain bar, ink on hover. Never yellow, which only means needs you.
 struct UsageBar: View {
+    @Environment(\.accessibilityReduceMotion) private var calm
     let pct: Int
     var height: CGFloat = 6
 
@@ -106,6 +107,8 @@ struct UsageBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.hover)
                 Capsule().fill(Theme.ink).frame(width: g.size.width * CGFloat(min(100, max(0, pct))) / 100)
+                    // With its number (RollingText).
+                    .animation(Motion.move(calm), value: pct)
             }
         }
         .frame(height: height)
@@ -183,7 +186,7 @@ struct UsageSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.callout)
                 Spacer()
-                Text("\(w.live(now))%").font(.callout.weight(.semibold)).monospacedDigit()
+                RollingText("\(w.live(now))%").font(.callout.weight(.semibold))
             }
             UsageBar(pct: w.live(now))
             Text(sub).font(.footnote).foregroundStyle(Theme.ink2)

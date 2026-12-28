@@ -31,28 +31,6 @@ final class HomeLooksTests: XCTestCase {
         XCTAssertEqual(ComposerWords.thread, "Reply in thread")
     }
 
-    // MARK: Home's compact question card
-
-    func testPermissionPutsAllowAndDenySideBySide() {
-        let plan = QuestionLook.compact(kind: "permission", options: ["Allow", "Always allow npm install", "Deny"])
-        XCTAssertEqual(plan.row, [0, 2], "Allow and Deny, in that order")
-        XCTAssertEqual(plan.small, [1], "Always allow… is words under them")
-        XCTAssertEqual(plan.stack, [])
-        XCTAssertEqual(plan.more, 0)
-        XCTAssertEqual(QuestionLook.compact(kind: "permission", options: ["Allow", "Deny"]), .init(row: [0, 1]))
-    }
-
-    func testShortAnswersSitSideBySideAndLongOnesStackThreeAtMost() {
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: ["Yes", "No"]), .init(row: [0, 1]))
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: ["Go"]), .init(row: [0]))
-        let long = ["Block checkout until it is fixed", "Show a warning", "Ask the customer", "Skip it", "Something else"]
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: Array(long.prefix(3))), .init(stack: [0, 1, 2]))
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: long), .init(stack: [0, 1, 2], more: 2))
-        // Two answers, one of them long: stacked, so neither is squeezed.
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: ["Yes", "Wait until the tests pass"]), .init(stack: [0, 1]))
-        XCTAssertEqual(QuestionLook.compact(kind: "question", options: []), .init())
-    }
-
     // MARK: Pull request words
 
     func testChangesRowLeavesOutZeroNotCommitted() {

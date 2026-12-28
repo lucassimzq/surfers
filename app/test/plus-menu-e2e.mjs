@@ -127,15 +127,9 @@ async function run(mode) {
     await pickerUsage.waitFor();
     assert.match((await pickerUsage.innerText()).replace(/\s+/g, ' '), /This session.*34%.*This week.*61%/, 'picker usage card shows session and weekly bars');
     await shoot('model');
-    // All AIs: one row per connected AI with its plan, without switching; a row opens that AI again.
-    await models.locator('[data-models-all]').click();
-    const claudeRow = models.locator('[data-model-ai="claude"]');
-    await claudeRow.waitFor();
-    assert.equal(await models.locator('.tm-models').count(), 0, 'All AIs shows the AIs, not one AI\'s models');
-    assert.match((await claudeRow.innerText()).replace(/\s+/g, ' '), /Claude.*61%/, 'Claude row shows its model and 61%');
-    await shoot('model-all');
-    await claudeRow.click();
-    await models.locator('[data-picker-usage="claude"]').waitFor();
+    // One AI connected: no column of logos, just its models and a way to connect another.
+    assert.equal(await models.locator('.tm-rail').count(), 0, 'no logos to pick from with one AI');
+    await models.getByRole('button', { name: 'Connect another AI' }).waitFor();
     await page.keyboard.press('Escape');
     await models.waitFor({ state: 'detached' });
 

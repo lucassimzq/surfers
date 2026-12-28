@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// One bot: its chat, thumb-reachable Apps and Board pills above the message box,
-/// and Details + Memory inside the centre glass pill.
+/// One bot: its chat, with its settings and Memory behind the name in the middle, and its Apps and Board in ⋯.
 @MainActor
 struct ProjectView: View {
     @Environment(AppStore.self) private var store
@@ -9,15 +8,21 @@ struct ProjectView: View {
     let id: String
     /// Made under another screen: a notification opens a task on top of its bot's chat, both in one go.
     var covered = false
+    /// The chat you are in, with the sidebar's button at its top left. False when it is pushed on another screen: Back.
+    var root = false
     /// The screen has been built. Covered from the start, it waits until the task on top has slid in: built in the
     /// same frame, the two froze the slide (373 ms against 190 ms for the task alone, in a debug build).
     @State private var built = false
+    /// Built while out of sight, with its first page's replies read (ChatWindow.prime).
+    @State private var primed = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(Side.self) private var side: Side?
     @State private var showSettings = false
+    @State private var showApps = false
     @State private var showUsage = false
     @State private var showBoard = false
     @State private var sandbox = false
-    /// Typing: the pills hide and the queue folds to its count, so a small phone still shows the chat.
+    /// Typing: the queue folds to its count, so a small phone still shows the chat.
     @State private var keyboard = false
 
     var body: some View {
@@ -27,17 +32,39 @@ struct ProjectView: View {
                     content(project)
                 } else {
                     Color.clear.screenBackground().navigationTitle(project.name).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { sideButton }
                 }
             }
             // Back before the wait is over: built as it comes on screen.
-            .onShowing { if $0, !built { built = true } }
-            .task {
-                if covered { try? await Task.sleep(for: .seconds(ChatWindow.covered)) }
-                if !built { built = true }
+            .onShowing(under: covered) { if $0, !built { built = true } }
+            // Not .task: the task on top takes this screen out of the window, and that ends a .task's wait at once. The
+            // chat was then built in the middle of the slide. Nor does the chat's own .task start out of sight, so its
+            // first page is read here: ready when you swipe back.
+            .onAppear {
+                guard !built else { return }
+                guard covered else { return built = true }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(ChatWindow.covered))
+                    guard !built else { return }
+                    // The first ask starts laying the chat out (off the main thread too): it is there a moment later.
+                    var look = store.chatLook("p:" + id)
+                    for _ in 0..<40 where look == nil && !built {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        look = store.chatLook("p:" + id)
+                    }
+                    await ChatWindow.prime(look?.rows ?? [])
+                    guard !built else { return }
+                    primed = true
+                    built = true
+                }
             }
         } else {
-            Gone(what: "This was removed")
+            Gone(what: "This was removed").onAppear { if root { side?.gone(id) } }
         }
+    }
+
+    @ToolbarContentBuilder private var sideButton: some ToolbarContent {
+        if root { ToolbarItem(placement: .topBarLeading) { SideButton(chat: id) } }
     }
 
     private func content(_ project: Project) -> some View {
@@ -49,21 +76,24 @@ struct ProjectView: View {
             .navigationTitle(project.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                sideButton
                 // The avatar and name in the middle open settings and Memory, as the chat title does on the Mac.
                 ToolbarItem(placement: .principal) {
-                    NamePill(title: project.name, dot: unseenNotes > 0) {
+                    NamePill(title: project.name, spoken: "\(project.name), crew member settings and memory\(unseenNotes > 0 ? ", \(unseenNotes) new notes" : "")", dot: unseenNotes > 0, chat: root ? id : nil) {
                         ProjectAvatar(project: project, size: 28, live: true)
                     } action: {
                         showSettings = true
                     }
-                    .accessibilityLabel("\(project.name), crew member settings and memory\(unseenNotes > 0 ? ", \(unseenNotes) new notes" : "")")
                 }
                 .ownBackground()
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Which AI, Board, the sandbox and Stop, in one ⋯ as in a task, so the pill keeps its room.
+                    // Which AI, Apps, Board, the sandbox and Stop, in one ⋯ as in a task, so the pill keeps its room.
                     Menu {
                         AgentChip(project: project, inMenu: true)
                         UsageMenuButton(agent: project.agent ?? "claude") { showUsage = true }
+                        if !store.index.project(id).apps.isEmpty {
+                            Button("Apps", systemImage: "square.grid.2x2") { showApps = true }
+                        }
                         // A plain chat (a bot with no repo) has no board: its work lives in the chat.
                         if CrewChat.chatShape(project) == .work {
                             Button("Board", systemImage: "rectangle.stack") { showBoard = true }
@@ -86,6 +116,7 @@ struct ProjectView: View {
             }
             .navigationDestination(isPresented: $sandbox) { SandboxScreen(projectId: id) }
             .sheet(isPresented: $showUsage) { UsageSheet(agent: project.agent ?? "claude").notices() }
+            .sheet(isPresented: $showApps) { AppsSheet(projectId: id).notices() }
             .sheet(isPresented: $showSettings) {
                 ProjectSettings(project: project) { dismiss() }
             }
@@ -122,6 +153,7 @@ struct ProjectView: View {
         return MessageList(
             look: nil,
             chat: "p:" + id,
+            primed: primed,
             quoteKey: "p:" + id,
             working: working,
             health: project.leadHealth,
@@ -131,8 +163,7 @@ struct ProjectView: View {
             busy: project.leadBusy,
             onContinue: resume,
             onNext: { step, id in offer(step, TapKey.idea(id, step)) },
-            onPick: { pick, id in offer(pick, TapKey.pick(id)) },
-            speaker: BotFace(project)
+            onPick: { pick, id in offer(pick, TapKey.pick(id)) }
         )
             // Your @tags of the other bots show orange, as in a group.
             // From the names alone: the bots themselves change on every step any of them takes.
@@ -144,9 +175,7 @@ struct ProjectView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if !keyboard {
-                        ProjectPills(projectId: id, openBoard: { showBoard = true })
-                    }
+                    AsleepLine()
                     QueueTray(projectId: project.id, busy: project.leadBusy, agent: project.agent, collapsed: keyboard)
                     RunningStrip(jobs: running)
                     // The other bots: tagging one makes this bot ask it (ask_crew).
@@ -171,7 +200,7 @@ struct ProjectView: View {
             .modifier(KeyboardUp(up: $keyboard))
             // Looking at the chat clears its unread count, now and as replies arrive.
             // Not onAppear: under a task a notification opened, this chat "appears" without being seen (onShowing).
-            .onShowing { on in
+            .onShowing(under: covered) { on in
                 if on {
                     store.seen(project: project)
                     store.onScreen = "p:" + id
@@ -185,61 +214,6 @@ struct ProjectView: View {
             // A plain chat's task that turns Ready while you look at it: seen with the chat (Unread.chatSeesTasks).
             .onChange(of: Unread.chatSeesTasks(project, store.index.project(id).ownTasks)) { if store.onScreen == "p:" + id { store.seen(project: project) } }
             .onChange(of: ends?.lastId) { if store.onScreen == "p:" + id { store.seen(project: project) } }
-    }
-}
-
-/// Over the project chat's message box (same slot as PrsPill in a task): quick thumb access to the Board
-/// (with open task counts by status) and the bot's Apps.
-@MainActor
-struct ProjectPills: View {
-    @Environment(AppStore.self) private var store
-    let projectId: String
-    let openBoard: () -> Void
-    @State private var showApps = false
-
-    var body: some View {
-        let slice = store.index.project(projectId)
-        let tasks = slice.ownTasks
-        let apps = slice.apps
-        let counts = TaskSheetLook.counts(tasks)
-        // A plain chat (a bot with no repo) has no board: its work lives in the chat.
-        if (!tasks.isEmpty && !slice.plain) || !apps.isEmpty {
-            HStack(spacing: 8) {
-                if let newest = apps.first {
-                    Button { showApps = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "square.grid.2x2")
-                                .foregroundStyle(Theme.app)
-                                .accessibilityHidden(true)
-                            Text("Apps").foregroundStyle(Theme.ink2)
-                            Text("\(apps.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
-                        }
-                    }
-                    .buttonStyle(GlassPillPress())
-                    .accessibilityLabel("Apps: \(newest.title)\(apps.count > 1 ? ", \(apps.count - 1) more" : "")")
-                    .sheet(isPresented: $showApps) { AppsSheet(projectId: projectId).notices() }
-                }
-                if !tasks.isEmpty, !slice.plain {
-                    Button(action: openBoard) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.ink2).accessibilityHidden(true)
-                            Text("Board").foregroundStyle(Theme.ink2)
-                            if counts.isEmpty {
-                                Text("\(tasks.count)").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                            } else {
-                                ForEach(counts, id: \.kind) { c in StatusCount(count: c) }
-                            }
-                        }
-                        .foregroundStyle(Theme.ink)
-                    }
-                    .buttonStyle(GlassPillPress())
-                    .accessibilityLabel(counts.isEmpty ? "Board, \(tasks.count) resolved" : "Board, \(TaskSheetLook.spoken(counts))")
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-        }
     }
 }
 
@@ -492,7 +466,7 @@ struct NoteEditSheet: View {
                 }
             }
         }
-        // Over the sheet: a Save the Mac refused said why on Home, underneath it, and looked like nothing happened.
+        // Over the sheet: a Save the Mac refused said why underneath it, and looked like nothing happened.
         .notices()
         .presentationDetents([.medium, .large])
         .presentationBackground(Theme.bg)

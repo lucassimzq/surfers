@@ -135,12 +135,12 @@ final class RelayLink {
     /// A relay on your Mac while developing: its test sign-in stands in for Apple and Google.
     static var local: Bool { base.hasPrefix("http://localhost") || base.hasPrefix("http://127.0.0.1") }
 
-    /// Every computer on the account this phone may talk to, by name (Home's avatar menu).
+    /// Every computer on the account this phone may talk to, by name (the menu of your face).
     var macs: [RelayDevice] {
         peers.filter { $0.kind == "mac" }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// The computer picked in Home's avatar menu, kept across launches. Nil until one is picked.
+    /// The computer picked in the menu of your face, kept across launches. Nil until one is picked.
     private(set) var pickedMac: String? = UserDefaults.standard.string(forKey: RelayLink.pickedKey)
     nonisolated static let pickedKey = "pickedMac"
 
@@ -150,7 +150,7 @@ final class RelayLink {
         UserDefaults.standard.set(id, forKey: Self.pickedKey)
     }
 
-    /// The Mac this phone talks to: the one picked in Home's avatar menu while it's still on the account, else a
+    /// The Mac this phone talks to: the one picked in the menu of your face while it's still on the account, else a
     /// connected one, else the one seen last.
     var mac: RelayDevice? { Self.choose(macs, picked: pickedMac, online: online) }
 

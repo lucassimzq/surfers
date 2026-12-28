@@ -1,20 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// The bot's side of its own chat (CrewChat): its face on each burst, the work it started as rows inside its reply,
+/// The bot's side of its own chat (CrewChat): the work it started as rows inside its reply,
 /// its "done" and "needs you" lines (in a work chat, one updates card for the news since your last message), and
 /// routine runs as its own messages, quiet ones in a row in one digest. The same as the Mac's app/src/ui/crew-chat.tsx.
 
 /// What one row of a bot's chat draws besides its message, worked out by the chat from its CrewChat layout.
 struct CrewRow: Equatable {
-    /// It carries the bot's face (the first thing it says after you, or after a time line).
-    var head = false
     /// Tasks drawn inside this reply, and your message it answered (for the Sent and Reopened tags).
     var work: [String] = []
     var host: String?
-    /// After your message: tasks with no reply to sit in, and whether that bubble carries the face.
+    /// After your message: tasks with no reply to sit in.
     var loose: [String] = []
-    var looseHead = false
     /// A routine run card: drawn as the bot's message, or as the digest of a row of quiet runs.
     var run = false
     var digest: [String]?
@@ -34,11 +31,9 @@ struct CrewRow: Equatable {
 
     init(_ m: Message, layout c: CrewChat.Layout, plain: Bool = false) {
         self.plain = plain
-        head = c.heads.contains(m.id)
         work = c.rows[m.id] ?? []
         host = c.hosts[m.id]
         loose = c.loose[m.id] ?? []
-        looseHead = c.heads.contains("work-" + m.id)
         run = c.runCards.contains(m.id)
         digest = c.digest[m.id]
         asking = Set((work + loose).filter { c.asking[$0] != nil })
@@ -48,34 +43,6 @@ struct CrewRow: Equatable {
         }
         updates = c.updates[m.id]
         newsFolded = c.newsFolded.contains(m.id)
-    }
-}
-
-/// The bot's 28pt face in the chat's left gutter, centred on the first line of a one-line bubble.
-struct CrewFace: View {
-    let face: BotFace
-    /// The face and the 8pt between it and the bubbles.
-    static let gutter: CGFloat = 36
-    static let size: CGFloat = 28
-    /// How far down the face sits: a one-line bubble is 8pt padding, a callout line, 8pt padding; the face's centre
-    /// goes on that line's centre, at any text size.
-    static var top: CGFloat { 8 + UIFont.preferredFont(forTextStyle: .callout).lineHeight / 2 - size / 2 }
-
-    var body: some View {
-        AvatarView(id: face.avatarId, accessory: face.accessoryId, size: Self.size, blink: false)
-            .frame(width: Self.size, height: Self.size)
-            .offset(y: Self.top)
-            .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// The bot's side of its chat: in the gutter, with its face when the row starts a burst.
-    func crewSide(_ face: BotFace?, head: Bool) -> some View {
-        padding(.leading, CrewFace.gutter)
-            .overlay(alignment: .topLeading) {
-                if head, let face { CrewFace(face: face) }
-            }
     }
 }
 

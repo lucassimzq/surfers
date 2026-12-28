@@ -6,7 +6,8 @@ import { chatArtifacts } from '../shared/chat-artifacts';
 import { replyText } from '../shared/reply-text';
 import type { Ctx } from './App';
 import { SandboxScreen, clearComputerHandoff, resolveComputer, useComputerHandoff, useComputers, useProjectComputer } from './computers';
-import { Icon, when } from './ui';
+import { Num } from './num';
+import { Badge, Icon, when } from './ui';
 import { recall, remember } from './storage';
 import { Avatar } from './avatar';
 
@@ -73,7 +74,7 @@ export function CountPills({ c, working, onOpen }: { c: Counts; working?: boolea
         onClick={(e) => (e.stopPropagation(), onOpen())}
       >
         <ProgressRing done={c.done} total={c.total} />
-        {c.done}/{c.total}
+        <Num v={`${c.done}/${c.total}`} />
       </button>
     </span>
   );
@@ -103,7 +104,7 @@ export function RepliesLine({ replies, lastAt, fresh, open, onOpen }: { replies:
       data-tip={replies && lastAt > 0 ? `Last ${when(lastAt)}` : undefined}
     >
       <b>{label}</b>
-      {fresh ? <span className="nb" aria-label={fresh === 1 ? '1 new' : `${fresh} new`}>{fresh > 99 ? '99+' : fresh}</span> : null}
+      {fresh ? <Badge n={fresh} /> : null}
     </button>
   );
 }

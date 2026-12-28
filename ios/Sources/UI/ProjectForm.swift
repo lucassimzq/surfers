@@ -753,7 +753,7 @@ struct FolderPicker: View {
 
 // MARK: - Looks
 
-/// Shows the store's failure line on a sheet. Sheets cover the one on Home, so each needs its own.
+/// Shows the store's failure line on a sheet. Sheets cover the one over the chat, so each needs its own.
 @MainActor
 struct Notices: ViewModifier {
     func body(content: Content) -> some View {

@@ -131,7 +131,7 @@ struct FormSheet: View {
                     Gone(what: "This form was removed")
                 }
             }
-            // Over the sheet: the one on Home is underneath it, where a failed Send said nothing you could see.
+            // Over the sheet: the app's own is underneath it, where a failed Send said nothing you could see.
             .notices()
         }
     }
@@ -197,7 +197,7 @@ struct FormSheet: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text(s.title)
-                        Text("\(got)/\(s.questions.count)").monospacedDigit().foregroundStyle(Theme.ink3)
+                        RollingText("\(got)/\(s.questions.count)").foregroundStyle(Theme.ink3)
                     }
                     .font(.footnote.weight(i == step ? .semibold : .medium))
                     .foregroundStyle(i == step ? Theme.ink : Theme.ink2)

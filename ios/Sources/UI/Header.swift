@@ -4,8 +4,17 @@ import UIKit
 /// The pill in the middle of a chat's header, as on the Mac: back on the left, this in the middle, ⋯ on the right.
 /// In a task it holds the task's name and status icon; in a lead or bot chat, the avatar and name. A long name
 /// ends in "…" inside the pill, which never grows past the room between the two sides (HeaderPill.maxWidth).
+///
+/// When something elsewhere starts to need you, it says so for a moment, and a tap goes there (Side.arrival).
 struct NamePill<Lead: View>: View {
+    @Environment(AppStore.self) private var store: AppStore?
+    @Environment(Side.self) private var side: Side?
+    @Environment(\.accessibilityReduceMotion) private var calm
     let title: String
+    /// What VoiceOver reads for the name. Given here, not put on the pill from outside: there it would also cover the
+    /// words for who needs you.
+    var spoken: String?
+    var hint = ""
     var status: String?
     /// The task's own mark, over its plain status: an old or a stopped one looks like it (TaskSections).
     var mark: TaskMark?
@@ -13,20 +22,64 @@ struct NamePill<Lead: View>: View {
     var dot = false
     /// The back button beside it is wider than usual (it shows a count): the pill gives up that room.
     var crowded = false
+    /// The chat it names, with the sidebar's button beside it: that one shows what waits elsewhere, and is wider then.
+    /// Asked here, not by the chat's screen: that would draw it all again for a reply in another chat.
+    var chat: String?
     @ViewBuilder var lead: Lead
     /// Nil: a title only, not a button (the thread's pill was a button that did nothing, P25).
     let action: (() -> Void)?
 
     var body: some View {
-        if let action {
-            Button(action: action) { pill }
-                .buttonStyle(.plain)
-        } else {
-            pill.accessibilityAddTraits(.isHeader)
+        let arrival = side?.arrival
+        Group {
+            if let arrival {
+                Button { go(arrival) } label: { shape { news(arrival) } }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(arrival.name) needs you")
+                    .accessibilityHint("Opens it")
+                    .transition(calm ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+            } else if let action {
+                Button(action: action) { pill }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(spoken ?? title)
+                    .accessibilityHint(hint)
+                    .transition(.opacity)
+            } else {
+                pill
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken ?? title)
+                    .accessibilityAddTraits(.isHeader)
+                    .transition(.opacity)
+            }
         }
+        .animation(Motion.move(calm), value: arrival)
     }
 
-    private var pill: some View {
+    private var beside: Bool {
+        guard let chat, let store else { return false }
+        return store.newsElsewhere(than: chat).shows
+    }
+
+    private func go(_ arrival: Arrival) {
+        side?.arrival = nil
+        if let t = store?.task(arrival.id) { side?.openTask(t) }
+    }
+
+    private func news(_ arrival: Arrival) -> some View {
+        HStack(spacing: 7) {
+            NeedsDot()
+            Text("\(arrival.name) needs you")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var pill: some View { shape { named } }
+
+    private var named: some View {
         HStack(spacing: 7) {
             lead
             Text(title)
@@ -53,13 +106,17 @@ struct NamePill<Lead: View>: View {
         }
         .padding(.leading, Lead.self == EmptyView.self ? 14 : 6)
         .padding(.trailing, 12)
+    }
+
+    private func shape<Words: View>(@ViewBuilder _ words: () -> Words) -> some View {
+        words()
         // As tall as the back and ⋯ buttons beside it.
         .frame(height: Theme.hit)
         .pillGlass()
         .contentShape(Capsule())
         // As wide as the name up to the limit: asked for its ideal width, the frame clamps it, and the
         // name gets that much room and ends in "…".
-        .frame(maxWidth: HeaderPill.maxWidth(screen: Self.screenWidth, badge: crowded))
+        .frame(maxWidth: HeaderPill.maxWidth(screen: Self.screenWidth, badge: crowded || beside))
         .fixedSize(horizontal: true, vertical: false)
         .chromeTextCap()
     }
@@ -84,8 +141,10 @@ private extension View {
 }
 
 extension NamePill where Lead == EmptyView {
-    init(title: String, status: String?, mark: TaskMark? = nil, crowded: Bool = false, action: (() -> Void)? = nil) {
+    init(title: String, spoken: String? = nil, hint: String = "", status: String?, mark: TaskMark? = nil, crowded: Bool = false, action: (() -> Void)? = nil) {
         self.title = title
+        self.spoken = spoken
+        self.hint = hint
         self.status = status
         self.mark = mark
         self.crowded = crowded
@@ -105,8 +164,8 @@ extension ToolbarContent {
     }
 }
 
-/// A project's board as a sheet: opened from the counts on its row at Home, the Board pill over a project's message
-/// box, or the name pill in a task. Rich BoardCard rows grouped needs you first, then working, then ready;
+/// A project's board as a sheet: opened from "All N tasks" in the sidebar, Board in a chat's ⋯, or the name pill in a
+/// task. Rich BoardCard rows grouped needs you first, then working, then ready;
 /// Resolved folded into one row. In a task, the one you're in is shaded and says "Here".
 @MainActor
 struct TaskSheet: View {
@@ -114,7 +173,7 @@ struct TaskSheet: View {
     let projectId: String
     /// The task on screen, when opened from one.
     var current: String?
-    /// Show the Lead/Bot chat row at the bottom. False when opened from that chat's own Board pill.
+    /// Show the Lead/Bot chat row at the bottom. False when opened from that chat's own Board.
     var showLead = true
     /// A task id, or nil for the lead chat.
     let pick: (String?) -> Void
@@ -153,6 +212,8 @@ struct TaskSheet: View {
                                 ForEach(g.ids, id: \.self) { id in card(id) }
                             }
                         }
+                        let finished = TaskSections.finished(TaskSections.split(tasks)[.idle] ?? []) { store.prs(of: $0.id) }
+                        if !finished.isEmpty { FinishedRow(tasks: finished) }
                         if !resolved.isEmpty {
                             let cut = !allResolved && resolved.count > BoardLook.resolvedLimit
                             VStack(alignment: .leading, spacing: 8) {
@@ -257,7 +318,33 @@ struct TaskSheet: View {
     }
 }
 
-/// The counts on a project's row at Home: needs you, working, ready, each with its status icon.
+/// "Resolve N finished…": work that is over and nobody has written in for two weeks. Asks first, and never touches one
+/// that waits for you.
+@MainActor
+struct FinishedRow: View {
+    @Environment(AppStore.self) private var store
+    let tasks: [AgentTask]
+    @State private var asking = false
+
+    var body: some View {
+        Button("Resolve \(tasks.count) finished…") { asking = true }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Theme.ink2)
+            .frame(minHeight: Theme.hit)
+            .padding(.horizontal, 4)
+            .confirmationDialog(tasks.count == 1 ? "Resolve 1 finished task?" : "Resolve \(tasks.count) finished tasks?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Resolve") {
+                    let all = tasks
+                    Task { for t in all { await store.resolve(task: t) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("They move to Resolved, and writing to one opens it again. Anything still waiting for you stays.")
+            }
+    }
+}
+
+/// The counts on a project's row in Search: needs you, working, ready, each with its status icon.
 /// A 44pt tap target (beyond its drawn edge) that opens the project's task sheet. Nothing shows when nothing is open.
 struct StatusCounts: View {
     let counts: [TaskSheetLook.Count]

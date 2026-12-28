@@ -48,12 +48,12 @@ try {
   // Three crew you chat with, a group, and three projects.
   const movie = await api('POST', '/api/projects', { name: 'Movie' });
   await api('POST', '/api/projects', { name: 'Spending Tracker' });
-  const carddy = await api('POST', '/api/projects', { name: 'Carddy' });
+  const cards = await api('POST', '/api/projects', { name: 'Cards' });
   const planner = await api('POST', '/api/projects', { name: 'Planner' });
-  await api('POST', '/api/groups', { name: 'Family trip', members: [carddy.id, planner.id] });
+  await api('POST', '/api/groups', { name: 'Family trip', members: [cards.id, planner.id] });
   const surfers = await api('POST', '/api/projects', { name: 'Surfers', folders: [repo('surfers')] });
-  const midway = await api('POST', '/api/projects', { name: 'Midway', folders: [repo('midway')] });
-  const kiosk = await api('POST', '/api/projects', { name: 'Kioskuno', folders: [repo('kioskuno')] });
+  const harbour = await api('POST', '/api/projects', { name: 'Harbour', folders: [repo('harbour')] });
+  const lantern = await api('POST', '/api/projects', { name: 'Lantern', folders: [repo('lantern')] });
 
   const page = await (await browser.newContext({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 2, colorScheme: 'light' })).newPage();
   const errors = [];
@@ -61,6 +61,10 @@ try {
   // The scene: more jobs than the fake engine makes, in every status, put on top of the real state. `real` is the job
   // the fake engine really ran (it can be opened); the rest only fill the list.
   let real = null;
+  // Replies that come in that job while you look at the list.
+  let later = 0;
+  // Where a job of the scene is now, once it moved on.
+  const nowAt = {};
   const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, readyAt: status === 'ready' ? at : undefined, seenAt: at + 1, repliedAt: at, settled: undefined, question: undefined, summary: undefined });
   await routeScene(page, (s) => {
     if (!real) return;
@@ -75,13 +79,15 @@ try {
       { ...extra(surfers.id, 'x-merged', 'Smart links', 'ready', t0 - 864e5), settled: { kind: 'merged', at: t0 } },
       { ...extra(surfers.id, 'x-stop', 'Ship to TestFlight', 'needs', t0 - 3.5 * 36e5), question: { id: 'q1', kind: 'error', text: 'The signing profile has expired. Renew it.', options: ['Continue'] } },
       ...Array.from({ length: 24 }, (_, i) => extra(surfers.id, 'x-done' + i, 'Resolved job ' + (i + 1), 'done', t0 - 100 - i)),
-      extra(midway.id, 'm-work', 'Wallet limits', 'working', t0 - 50),
-      extra(midway.id, 'm-ready', 'Lobby reconnect', 'ready', t0 - 60),
-      extra(kiosk.id, 'k-need', 'Receipt printer', 'needs', t0 - 70),
+      extra(harbour.id, 'm-work', 'Map zoom', 'working', t0 - 50),
+      extra(harbour.id, 'm-ready', 'Login reconnect', 'ready', t0 - 60),
+      extra(lantern.id, 'k-need', 'Label printer', 'needs', t0 - 70),
     ];
     // Two replies in one job since you last looked at it, and a progress note, which never counts.
     const say = (n, role, more = {}) => ({ id: 'xw' + n, projectId: surfers.id, taskId: 'x-work1', role, text: 'Words ' + n, at: t0 - 18 + n, ...more });
     s.messages.push(say(1, 'assistant'), say(2, 'user'), say(3, 'assistant', { progress: true }), say(4, 'assistant'));
+    for (const t of s.tasks) if (nowAt[t.id]) t.status = nowAt[t.id];
+    for (let i = 0; i < later; i++) s.messages.push(say(5 + i * 2, 'user'), say(6 + i * 2, 'assistant'));
   });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const shoot = async (name) => {
@@ -149,7 +155,7 @@ try {
   await go('projects');
   assert.equal(await title(), 'Projects');
   assert.equal(await rail('projects').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual((await names('.side-scroll .proj-head .prow-name')).sort(), ['Kioskuno', 'Midway', 'Surfers']);
+  assert.deepEqual((await names('.side-scroll .proj-head .prow-name')).sort(), ['Harbour', 'Lantern', 'Surfers']);
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.waitFor();
@@ -220,6 +226,78 @@ try {
   near((await box('.srow.job[data-job="x-work1"] .nb')).r, 241, 'counts sit just before the time');
   assert.equal(await job('x-work1').locator('.srow-name').evaluate((el) => getComputedStyle(el).fontWeight), '600');
   assert.equal(await job('x-work2').locator('.nb').count(), 0, 'nothing new, no count');
+  // Another reply: only the digit rolls. The badge stays where it is at the size it had, and at rest it is plain text.
+  const count = job('x-work1').locator('.nb');
+  const oneMore = async () => {
+    await page.evaluate(() => {
+      const nb = document.querySelector('.srow.job[data-job="x-work1"] .nb');
+      const seen = (window.rolled = []);
+      const t0 = performance.now();
+      const look = () => {
+        const r = nb.getBoundingClientRect();
+        const digit = nb.querySelector('.num em > em');
+        seen.push({ text: nb.innerText.trim(), l: r.left, w: r.width, y: digit ? new DOMMatrix(getComputedStyle(digit).transform).f : null, same: nb.isConnected });
+        if (performance.now() - t0 < 4000 && !(window.enough && performance.now() - window.enough > 500)) requestAnimationFrame(look);
+      };
+      window.enough = 0;
+      look();
+    });
+    later++;
+    // Anything that makes the server say its state changed.
+    await api('PATCH', '/api/projects/' + planner.id, { job: 'Plans trips ' + later });
+    await count.filter({ hasText: String(2 + later) }).waitFor();
+    await page.evaluate(() => (window.enough = performance.now()));
+    await wait(700);
+    return page.evaluate(() => window.rolled);
+  };
+  const seen = await oneMore();
+  const moved = seen.filter((f) => f.y !== null);
+  assert.ok(moved.length > 2 && Math.max(...moved.map((f) => f.y)) > 1, 'the new digit comes up from below: ' + JSON.stringify(moved.slice(0, 4)));
+  for (const f of seen) (near(f.w, seen[0].w, 'the badge keeps its size'), near(f.l, seen[0].l, 'and its place'), assert.ok(f.same && ['2', '3'].includes(f.text), 'one badge, read as one number: ' + f.text));
+  assert.equal(await count.locator('em').count(), 0, 'plain text once it is over');
+  assert.equal(await count.getAttribute('aria-label'), '3 new');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await oneMore()).filter((f) => f.y !== null).length, 0, 'with Reduce motion it just changes');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  later = 0;
+  await api('PATCH', '/api/projects/' + planner.id, { job: 'Plans trips' });
+  await count.filter({ hasText: '2' }).waitFor();
+  // A job moves on: its row is in another section now, and its mark turns from the one it had, in a box that never
+  // changes. When it is over the drawing is the plain one every other mark has.
+  const turns = async (id, status, mark) => {
+    await page.evaluate(({ id }) => {
+      const seen = (window.turned = []);
+      const t0 = performance.now();
+      window.enough = 0;
+      const look = () => {
+        const el = document.querySelector(`.srow.job[data-job="${id}"] > .sicon`);
+        const b = el?.getBoundingClientRect();
+        const line = el?.querySelector('.run');
+        if (el) seen.push({ mark: /mk-(\w+)/.exec(el.className)[1], from: el.querySelector('.was') ? true : false, line: line ? parseFloat(getComputedStyle(line).strokeDasharray) : null, w: b.width, h: b.height, x: b.left });
+        if (performance.now() - t0 < 4000 && !(window.enough && performance.now() - window.enough > 700)) requestAnimationFrame(look);
+      };
+      look();
+    }, { id });
+    nowAt[id] = status;
+    await api('PATCH', '/api/projects/' + planner.id, { job: `Plans trips, ${id} ${status}` });
+    await job(id).locator(`.mk-${mark}`).waitFor();
+    await page.evaluate(() => (window.enough = performance.now()));
+    await wait(900);
+    return page.evaluate(() => window.turned);
+  };
+  const plain = (id) => job(id).locator('.sicon svg').evaluate((el) => el.innerHTML);
+  const ready = await turns('x-work2', 'ready', 'ready');
+  const way = ready.filter((f) => f.from);
+  assert.ok(way.length > 2 && way.every((f) => f.mark === 'ready'), 'the mark turns: ' + JSON.stringify(ready.slice(0, 3)));
+  assert.ok(way.some((f) => f.line > 11.5 && f.line <= 44), 'its line closes into a ring: ' + way.map((f) => f.line));
+  for (const f of ready) (near(f.w, ready[0].w, 'the mark keeps its size'), near(f.h, ready[0].h, 'its height'), near(f.x, ready[0].x, 'and its place'));
+  assert.equal(await plain('x-work2'), await plain('x-ready'), 'at rest it is the plain drawing');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal((await turns('x-work2', 'needs', 'needs')).filter((f) => f.from).length, 0, 'with Reduce motion it just changes');
+  assert.equal(await plain('x-work2'), await plain('x-need'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await turns('x-work2', 'working', 'working');
+  assert.equal(await plain('x-work2'), await plain('x-work1'));
   // No tabs anywhere.
   assert.equal(await page.locator('.job-strip, .job-tab, .job-more').count(), 0, 'no job tabs in the project\'s chat');
   await noSideways('Projects');
@@ -285,18 +363,18 @@ try {
 
   // ---- Another project shows only its heading, which speaks for its tasks; its fold opens them beside yours. ----
   const tasksIn = (name) => page.locator(`.pgroup.proj[data-project="${name}"] .srow.job[data-job]`);
-  assert.equal(await tasksIn('Midway').count(), 0);
-  assert.equal(await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head .need-mark').count(), 1, 'a folded project shows that a task of its needs you');
-  assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .proj-head .need-mark').count(), 0);
+  assert.equal(await tasksIn('Harbour').count(), 0);
+  assert.equal(await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head .need-mark').count(), 1, 'a folded project shows that a task of its needs you');
+  assert.equal(await page.locator('.pgroup.proj[data-project="Harbour"] .proj-head .need-mark').count(), 0);
   await shoot('projects-folded');
-  await foldOf('Midway');
-  assert.equal(await tasksIn('Midway').count(), 2);
+  await foldOf('Harbour');
+  assert.equal(await tasksIn('Harbour').count(), 2);
   assert.equal(await page.locator('.task-panel').count(), 1, 'opening its list does not open the project');
   await page.reload();
-  await tasksIn('Midway').first().waitFor();
+  await tasksIn('Harbour').first().waitFor();
   assert.equal(await title(), 'Projects', 'kept across a restart, and the list is the open task\'s');
-  await foldOf('Midway');
-  assert.equal(await tasksIn('Midway').count(), 0);
+  await foldOf('Harbour');
+  assert.equal(await tasksIn('Harbour').count(), 0);
   // The one you are in folds too.
   await foldOf('Surfers');
   assert.equal(await tasksIn('Surfers').count(), 0);
@@ -312,11 +390,11 @@ try {
 
   // ---- Hiding the open project keeps you in Projects, on the next project (not thrown into Crews). ----
   await go('projects');
-  await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head').click();
-  await page.getByRole('textbox', { name: 'Message Kioskuno' }).waitFor();
-  await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head').click({ button: 'right' });
+  await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head').click();
+  await page.getByRole('textbox', { name: 'Message Lantern' }).waitFor();
+  await page.locator('.pgroup.proj[data-project="Lantern"] .proj-head').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Hide from sidebar' }).click();
-  await page.locator('.pgroup.proj[data-project="Kioskuno"]').waitFor({ state: 'detached' });
+  await page.locator('.pgroup.proj[data-project="Lantern"]').waitFor({ state: 'detached' });
   assert.equal(await title(), 'Projects', 'still in Projects after hiding the open project');
   assert.equal(await rail('projects').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.side .proj-head[aria-current="page"], .side .srow.job[aria-current="page"]').count(), 1, 'another project is open');

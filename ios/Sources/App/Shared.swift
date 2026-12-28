@@ -7,7 +7,7 @@ extension AppStore {
     /// The widget's kind, as its target names it (WidgetExtension/SurfersWidget.swift).
     nonisolated static let widgetKind = "SurfersGlance"
 
-    /// The counts on Home and the chats in your order, as the widget and the Share extension read them.
+    /// The counts and the chats in your order, as the widget and the Share extension read them.
     func glance() -> Glance {
         Glance(
             needs: index.needsYou.count,

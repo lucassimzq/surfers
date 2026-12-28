@@ -10,7 +10,7 @@ import XCTest
 final class ButtonCentreTests: XCTestCase {
     /// A made-up Mac with something on every screen: a dark cat with unread work, a group with a thread, a pull request.
     static func state(now: Double = Date().timeIntervalSince1970 * 1000) -> [String: Any] {
-        var s = SpacesShotsTests.state(now: now)
+        var s = SideShotsTests.state(now: now)
         var projects = s["projects"] as! [[String: Any]]
         projects.append(["id": "p_night", "kind": "bot", "name": "Night Shift", "face": "k", "avatar": "bombay", "avatarAccessory": "none", "leadBusy": false,
                          "lastActivity": now, "lastLine": "Rendered", "seenAt": now, "folders": [["path": "/code/night", "name": "night", "isGit": true]]])
@@ -41,30 +41,73 @@ final class ButtonCentreTests: XCTestCase {
         guard #available(iOS 26, *) else { throw XCTSkip("no glass circles before iOS 26") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let snap = BigChat.snapshot(Self.state())
+        // Nothing waiting anywhere: a mark on the two lines' corner is ink of its own, and not what is centred.
+        let quiet = BigChat.snapshot(Self.state().merging(["tasks": [[String: Any]](), "prs": [[String: Any]]()]) { $1 })
         spoken(true)
         defer { spoken(false) }
         var log: [String] = []
         for style in [UIUserInterfaceStyle.dark, .light] {
-            for (name, view) in try Self.screens(snap) where ["home", "task", "chat", "group", "thread", "pr", "file"].contains(name) {
-                let w = show(view, snap, style, scene)
+            for (name, view) in try Self.screens(snap) where ["home", "side", "task", "chat", "group", "thread", "pr", "file"].contains(name) {
+                let w = show(view, name == "home" ? quiet : snap, style, scene)
                 try await Task.sleep(for: .seconds(1))
-                let label = name == "home" ? "New" : "More"
-                let button = try XCTUnwrap(elements(w).first { $0.accessibilityLabel == label }, "\(name): no \(label) button")
+                let label = name == "home" ? "Chats" : name == "side" ? "New" : "More"
+                let button = try await button(label, in: w, name)
                 let at = CGPoint(x: button.accessibilityFrame.midX, y: button.accessibilityFrame.midY)
-                let circle = try XCTUnwrap(circles(in: w).first { $0.contains(at) }, "\(name): no glass circle around \(label)")
+                // The nearest: iOS 26.5 keeps a hidden 44pt view at the very edge of the bar, which can hold the point too.
+                let near = circles(in: w).filter { $0.contains(at) }.min { hypot($0.midX - at.x, $0.midY - at.y) < hypot($1.midX - at.x, $1.midY - at.y) }
+                let circle = try XCTUnwrap(near, "\(name): no glass circle around \(label)")
                 let o = try offset(in: circle, of: draw(w))
                 log.append("\(name) \(style == .dark ? "dark" : "light"): dx \(o.dx) dy \(o.dy)")
                 XCTAssertLessThanOrEqual(abs(o.dx), 0.5, "\(name) \(label) is \(o.dx) px (3x) off centre across")
                 XCTAssertLessThanOrEqual(abs(o.dy), 0.5, "\(name) \(label) is \(o.dy) px (3x) off centre down")
-                // Home's two circles are as far from their edges, wherever this phone puts them on one line.
-                if name == "home", let you = elements(w).first(where: { ($0.accessibilityLabel ?? "").hasPrefix("You, ") })?.accessibilityFrame, abs(you.midY - at.y) < 1 {
-                    let face = try XCTUnwrap(circles(in: w).first { $0.contains(CGPoint(x: you.midX, y: you.midY)) }, "home: no glass circle around your face")
-                    XCTAssertEqual(face.minX, w.bounds.width - circle.maxX, accuracy: 0.5, "your face and + are as far from their edges")
+                // The sidebar's foot: your face and + on one line, as far from the sidebar's two edges.
+                if name == "side" {
+                    let you = try XCTUnwrap(elements(w).first { ($0.accessibilityLabel ?? "").hasPrefix("You, ") }?.accessibilityFrame, "side: no You")
+                    XCTAssertEqual(you.midY, at.y, accuracy: 0.5, "your face and + are on one line")
+                    let room = w.bounds.inset(by: w.safeAreaInsets)
+                    XCTAssertEqual(you.midX - room.minX, room.minX + SideLook.width(room.width) - at.x, accuracy: 0.5, "your face and + are as far from their edges")
                 }
                 w.isHidden = true
             }
         }
         print("TOPBAR " + log.joined(separator: " | "))
+    }
+
+    /// The two lines keep their place when a mark comes in beside them: the glass grows, they don't move.
+    func testTheTwoLinesStayWhereTheyAre() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("no glass before iOS 26") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        spoken(true)
+        defer { spoken(false) }
+        var left: [Int] = []
+        var bar: CGFloat = 0
+        for snap in [BigChat.snapshot(Self.state().merging(["tasks": [[String: Any]]()]) { $1 }), BigChat.snapshot(Self.state())] {
+            let w = show(AnyView(HomeView(side: Side(recent: ["p_night"]))), snap, .light, scene)
+            try await Task.sleep(for: .seconds(1))
+            let button = try await button("Chats", in: w, "home").accessibilityFrame
+            if left.isEmpty { bar = try XCTUnwrap(circles(in: w).first { $0.contains(CGPoint(x: button.midX, y: button.midY)) }, "a glass circle").height }
+            // One row of pixels through the upper line, from the edge of the screen to the button's middle.
+            let y = button.midY - SideLines.apart / 2
+            let cg = try XCTUnwrap(draw(w).cgImage?.cropping(to: CGRect(x: 0, y: (y * 3).rounded(), width: (button.minX + 24) * 3, height: 1)))
+            let n = cg.width
+            var px = [UInt8](repeating: 0, count: n)
+            let ctx = try XCTUnwrap(CGContext(data: &px, width: n, height: 1, bitsPerComponent: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: 1))
+            left.append(try XCTUnwrap(px.firstIndex { $0 < 90 }, "the line, in \(button)"))
+            w.isHidden = true
+        }
+        // An iPhone Duo's bar is 48pt tall, not 44: its circle has 2pt more on each side of the lines, and the wide one not.
+        XCTAssertEqual(left[0] - left[1], bar > 46 ? 6 : 0, "pixels at 3x from the edge of the screen, without a mark and with one")
+    }
+
+    /// Asked again until it is there: right after the switch, a slow simulator has nothing to read out yet.
+    private func button(_ label: String, in w: UIWindow, _ screen: String) async throws -> NSObject {
+        var found: NSObject?
+        await Wait.until(10) {
+            found = elements(w).first { $0.accessibilityLabel == label }
+            return found != nil
+        }
+        return try XCTUnwrap(found, "\(screen): no \(label) button")
     }
 
     private func show(_ view: AnyView, _ snap: Snapshot, _ style: UIUserInterfaceStyle, _ scene: UIWindowScene, artifact: Message? = nil, draft: String? = nil) -> UIWindow {
@@ -157,7 +200,8 @@ final class ButtonCentreTests: XCTestCase {
         let pr = try XCTUnwrap(snap.prs.first)
         let report = try JSONDecoder().decode(ReportFile.self, from: Data(#"{"path":"notes/plan.md","size":1200}"#.utf8))
         return [
-            ("home", AnyView(HomeView())),
+            ("home", AnyView(HomeView(side: Side(recent: ["p_night"])))),
+            ("side", AnyView(HomeView(side: Side(recent: ["p_night"], open: true)))),
             ("task", pushed(TaskView(id: "t_render"))),
             ("task-typing", pushed(TaskView(id: "t_render"))),
             ("task-needs", pushed(TaskView(id: "t_search"))),
@@ -176,7 +220,7 @@ final class ButtonCentreTests: XCTestCase {
         ]
     }
 
-    /// SwiftUI only builds what VoiceOver reads once something asks for it (see HomeRowsTests).
+    /// SwiftUI only builds what VoiceOver reads once something asks for it (see SideViewTests).
     private func spoken(_ on: Bool) {
         guard let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW), let sym = dlsym(lib, "_AXSSetAutomationEnabled") else { return }
         typealias Set = @convention(c) (Int32) -> Void
