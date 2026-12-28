@@ -1992,9 +1992,12 @@ export function App() {
         <AddRemoteAccountDialog
           onClose={() => setAddRemoteOpen(false)}
           onAdded={(added) => {
-            setAddRemoteOpen(false);
-            // In the list before the switch, which draws at once: an account that isn't in it counts as removed.
-            flushSync(() => upsertRemoteAccount(added));
+            // Before the switch, which draws at once: the dialog would still be over it, and an account that isn't in
+            // the list yet counts as removed.
+            flushSync(() => {
+              setAddRemoteOpen(false);
+              upsertRemoteAccount(added);
+            });
             switchAccount(added.id);
             void refreshRemoteAccounts();
           }}

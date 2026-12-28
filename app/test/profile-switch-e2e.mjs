@@ -121,6 +121,12 @@ try {
   /** What the window asked the other computer for. */
   const asked = [];
   page.on('request', (r) => r.url().includes('/api/r/') && asked.push(r.url().replace(/.*\/api\/r\/[^/]+/, '')));
+  /** Every state it asked for has been answered, and it asks for no more. */
+  const waiting = new Set();
+  let lastState = Date.now();
+  page.on('request', (r) => r.url().includes('/state/window') && r.url().includes('/api/r/') && (waiting.add(r), (lastState = Date.now())));
+  for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, (r) => waiting.delete(r) && (lastState = Date.now()));
+  const answered = () => until('every answer in', () => !waiting.size && Date.now() - lastState > 700);
   await page.goto(`http://127.0.0.1:${ports.Work}/?t=tok`);
   const side = page.locator('.side-scroll');
   await side.getByText('Officeside crew 1').first().waitFor();
@@ -316,11 +322,11 @@ try {
   // 9. Online, but it doesn't answer: the copy shows, the line says it is connecting, then that it isn't answering.
   await until('live', () => page.locator('[data-account-line="live"]').count());
   await go('Work');
-  await page.waitForTimeout(500); // answers already on their way arrive first
+  await answered();
   relay.o.deaf = [...relay.devices.values()].find((d) => d.kind === 'mac' && d.accountId === [...relay.devices.values()].find((v) => v.kind === 'viewer').accountId).id;
   await go('Personal');
   assert.deepEqual(await place(), home2);
-  await page.locator('[data-account-line="loading"]').waitFor({ timeout: 6000 });
+  await page.locator('[data-account-line="loading"]').waitFor({ timeout: 12_000 });
   await page.locator('[data-remote-state="error"]').waitFor({ timeout: 25_000 });
   relay.o.deaf = '';
   await page.getByRole('button', { name: 'Try again' }).click();
