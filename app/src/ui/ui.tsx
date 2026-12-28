@@ -450,7 +450,7 @@ function yesterday(now: number): Date {
   return y;
 }
 
-/** A time line between chat messages: "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM". */
+/** When exactly something was said: "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM". */
 export function stampLabel(ts: number): string {
   const now = Date.now();
   const time = timeOf(ts);
@@ -460,10 +460,15 @@ export function stampLabel(ts: number): string {
   return dayMonthOf(ts) + ', ' + time;
 }
 
-/** Where a time line goes: before the first message, and before any message an hour or more after the one above it. */
-export function stampBefore<T extends { at: number }>(msgs: T[], i: number): string {
-  if (i > 0 && msgs[i].at - msgs[i - 1].at < 3600e3) return '';
-  return stampLabel(msgs[i].at);
+/** The day a message was written on, for the line between days: "Today", "Yesterday", "Tuesday", "18 Nov". */
+export function dayLabel(ts: number): string {
+  const now = Date.now();
+  return sameDay(ts, now) ? 'Today' : when(ts);
+}
+
+/** Where a day's line goes: before the first message, and before the first one of each new day. */
+export function dayBefore<T extends { at: number }>(msgs: T[], i: number): string {
+  return i > 0 && sameDay(msgs[i].at, msgs[i - 1].at) ? '' : dayLabel(msgs[i].at);
 }
 
 import { boxOpened } from './box-focus';

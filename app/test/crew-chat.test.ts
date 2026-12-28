@@ -7,7 +7,7 @@ import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { botThreads } from '../src/shared/bot-threads';
-import { chatShape, crewChat, crewHeads, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras } from '../src/shared/crew-chat';
+import { chatShape, crewChat, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras, workLine } from '../src/shared/crew-chat';
 import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread, taskNew } from '../src/shared/unread';
 import { thingsOf } from '../src/server/notify';
 import type { Message, Project, Task } from '../src/shared/types';
@@ -64,57 +64,27 @@ describe('a crew chat that talks like a friend', () => {
     expect(out.asking.get('t1')).toBe('n2');
   });
 
-  it('shows the face on the first thing the crew says after you or after a break', () => {
-    const msgs = [msg('u1', 'user'), msg('r1', 'run'), msg('a1', 'assistant', 'one'), msg('a2', 'assistant', 'two'), msg('m1', 'memory'), msg('a3', 'assistant', 'three'), msg('u2', 'user'), msg('c1', 'card', '', { cardTaskId: 't1' }), msg('a4', 'assistant', 'later')];
-    const tasks = [task('t1', { fromMessageId: 'u2' })];
-    const threads = botThreads(msgs, tasks);
-    const crew = crewChat(msgs, tasks, threads);
-    const heads = crewHeads(msgs, crew, tasks, threads.hidden, (m) => m.id === 'a3');
-    expect([...heads]).toEqual(['a1', 'a3', 'a4']);
-  });
-
-  it('leaves a job off the updates card when its own card is right above, under the message that began the burst', () => {
-    const news = (id: string, t: string, at: number, kind: 'done' | 'ask' = 'done') => msg(id, 'assistant', 'Words of ' + t, { at, news: { kind, ...(kind === 'ask' ? { ask: 'pick' } : {}) }, fromTask: { id: t, title: t } } as never);
-    const jobs = [task('t1', { status: 'ready', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u0' })];
-    const msgs = [msg('u0', 'user', 'first', { at: 1 }), msg('c2', 'card', '', { at: 1, cardTaskId: 't2' }), msg('a0', 'assistant', 'On it.', { at: 2 }), msg('u1', 'user', 'second', { at: 3 }), msg('c1', 'card', '', { at: 3, cardTaskId: 't1' }), msg('a1', 'assistant', 'On it.', { at: 4 }), news('n1', 't1', 5)];
-    // Only its own work: no second card at all, and the message still folds away.
-    const alone = layout(msgs, jobs);
-    expect(alone.updates.size).toBe(0);
-    expect(alone.newsFolded.has('n1')).toBe(true);
-    // Older work finished too: the card says that one only.
-    const both = layout([...msgs, news('n2', 't2', 6), news('n3', 't1', 7)], jobs);
-    expect(both.updates.get('n3')!.map((l) => l.task.id)).toEqual(['t2']);
-    // You wrote again since: the job's card is further up now, so the card says it.
-    const later = layout([...msgs, msg('u2', 'user', 'and?', { at: 8 }), news('n4', 't1', 9)], jobs);
-    expect(later.updates.get('n4')!.map((l) => l.task.id)).toEqual(['t1']);
-  });
-
-  it('folds a work chat\'s news between your messages into one updates card, one line per job at its latest state', () => {
+  it("leaves a work chat's news to the Work column, and keeps it as a plain crew's own words", () => {
     const news = (id: string, t: string, kind: 'ask' | 'done', at: number, ask?: string) => msg(id, 'assistant', `${id} text`, { at, news: { kind, ...(ask ? { ask } : {}) }, fromTask: { id: t, title: t } });
-    const msgs = [
-      msg('u1', 'user', 'go', { at: 1 }), msg('a1', 'assistant', 'On it.', { at: 2 }),
-      news('n1', 't1', 'ask', 3, 'pick'), news('n2', 't2', 'done', 4), news('n3', 't1', 'ask', 5, 'pick'), news('n4', 't3', 'done', 6),
-      msg('u2', 'user', 'and this', { at: 7 }), news('n5', 't2', 'done', 8),
-    ];
-    const tasks = [task('t1', { status: 'needs', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u1' }), task('t3', { status: 'done', fromMessageId: 'u1' })];
-    const out = layout(msgs, tasks);
-    // Every news message folds; each burst draws once, where its newest news is.
-    expect([...out.newsFolded]).toEqual(['n1', 'n2', 'n3', 'n4', 'n5']);
-    expect([...out.updates.keys()]).toEqual(['n4', 'n5']);
-    // What waits on you first, then ready, then over; a job is one line, with its newest words and its live ask.
-    const first = out.updates.get('n4')!;
-    expect(first.map((l) => l.task.id)).toEqual(['t1', 't2', 't3']);
-    expect(first[0]).toMatchObject({ text: 'n3 text', ask: 'n3', at: 5 });
-    expect(first[1].ask).toBeUndefined();
-    // Your next message starts a fresh card.
-    expect(out.updates.get('n5')!.map((l) => l.task.id)).toEqual(['t2']);
-    // The face goes on the first thing said after you: the card when it is, never news folded into it.
-    const heads = crewHeads(msgs, out, tasks, new Set(), () => false);
-    expect([...heads]).toEqual(['a1', 'n5']);
-    expect([...crewHeads(msgs.filter((m) => m.id !== 'a1'), out, tasks, new Set(), () => false)]).toEqual(['n4', 'n5']);
-    // A plain chat keeps its news as the crew's own words.
-    const plain = crewChat(msgs, tasks, botThreads(msgs, tasks), 'plain');
-    expect(plain.updates.size + plain.newsFolded.size).toBe(0);
+    const msgs = [msg('u1', 'user', 'go', { at: 1 }), msg('a1', 'assistant', 'On it.', { at: 2 }), news('n1', 't1', 'ask', 3, 'pick'), news('n2', 't2', 'done', 4), msg('u2', 'user', 'and this', { at: 7 }), news('n3', 't2', 'done', 8)];
+    const tasks = [task('t1', { status: 'needs', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u1' })];
+    expect([...layout(msgs, tasks).newsFolded]).toEqual(['n1', 'n2', 'n3']);
+    expect(crewChat(msgs, tasks, botThreads(msgs, tasks), 'plain').newsFolded.size).toBe(0);
+  });
+
+  it('ends a project chat with one line: what needs you, and what became ready since you wrote', () => {
+    const now = 1_000_000;
+    const asks = (id: string, extra: Partial<Task> = {}) => task(id, { status: 'needs', updatedAt: now - 10, repliedAt: now - 10, question: { id: 'q', kind: 'question', text: 'Which?', options: [] }, ...extra });
+    const ready = (id: string, at: number) => task(id, { status: 'ready', updatedAt: at, repliedAt: at });
+    const says = (tasks: Task[], since: number, merge: string[] = []) => workLine(tasks, since, now, (t) => merge.includes(t.id)).map((x) => `${x.what} ${x.says}`);
+    expect(says([asks('Chart'), ready('Routes', 500), ready('Icons', 600), task('Photos')], 400, ['Routes'])).toEqual(['Chart needs an answer', 'Routes is ready to merge', 'Icons is ready']);
+    // What was ready when you last wrote isn't news; what still needs you is, however old.
+    expect(says([asks('Chart'), ready('Routes', 500)], 700, ['Routes'])).toEqual(['Chart needs an answer']);
+    // Several of one kind count, and the line opens the first.
+    expect(workLine([ready('Routes', 500), ready('Icons', 600)], 0, now, () => true)).toEqual([{ id: 'Routes', what: '2 tasks', says: 'are ready to merge' }]);
+    // An error or a permission is not a question to answer, and a group thread's work is said in the thread.
+    expect(says([asks('Chart', { question: { id: 'q', kind: 'error', text: 'Stopped', options: [] } }), asks('Other', { threadId: 'th' })], 0)).toEqual(['Chart needs you']);
+    expect(says([task('Photos')], 0)).toEqual([]);
   });
 
   it('keeps a quiet turn reply but not its run row or notes', () => {

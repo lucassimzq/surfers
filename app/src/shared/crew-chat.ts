@@ -1,18 +1,18 @@
 import type { BotThreads } from './bot-threads.js';
+import { lastReply, needsNow, sectionOf } from './task-sections.js';
 import type { Message, Project, Task } from './types.js';
 
 /*
- * A crew's own chat reads like a friend talking to you (owner's pick 2026-12-07, "B + C mix"):
- * - The crew's reply to you always shows, with its face, and the work it started sits inside that reply as rows that
- *   change in place (status, live step, question, done). Your bubble carries no thread stubs any more.
- * - It writes again only when that work is done or waits on you: Message.news, posted by the server. In a work chat
- *   (a crew with a repo) the news between two messages of yours folds into one updates card (owner's pick 2026-12-21,
- *   "the lead carries high-level information only"): one line per job at its latest state, drawn where the newest news
- *   is. A job whose own card sits right above, under that message of yours, isn't said twice (2026-12-22). What the job asked or did in full lives in the job.
+ * A crew's own chat reads like a friend talking to you:
+ * - A project's chat (a crew with a repo) is only talk (owner's pick 2026-12-28): its tasks, their questions and their
+ *   pull requests are in the Work column beside it, so what they report never lands between the words. One quiet line at
+ *   the end says what waits there (workLine). A request the crew answered with no word at all leaves "Started …" behind.
+ * - A plain chat (no repo) has no column: a piece of work is one quiet line inside the crew's reply, and what the work
+ *   says and asks lands in the chat (Message.news, posted by the server).
  * - Routine runs speak as the crew: a run with news is a message of its own, quiet ones say nothing and fold into one
  *   digest for as long as nothing else is said in between (days of "nothing new" are one line, 2026-12-21), drawn
  *   where the last of them is.
- * Mirrored on the phone in Sources/Model/CrewChat.swift: keep both in step.
+ * The iPhone's Sources/Model/CrewChat.swift still draws a project's news as an updates card; it follows in its own step.
  */
 export interface CrewChat {
   /** The crew's reply → the tasks drawn inside it, oldest first: the work it started from your message. */
@@ -25,25 +25,9 @@ export interface CrewChat {
   folded: Set<string>;
   /** Task id → its 'ask' news message that still waits on you. The task's row points down to it instead of asking twice. */
   asking: Map<string, string>;
-  /** Work chats: the newest news message of a burst (the news after one message of yours) → that burst's updates card. */
-  updates: Map<string, UpdateLine[]>;
-  /** Work chats: news folded into an updates card. Only the card's own message draws, as the card. */
+  /** Work chats: news messages, which the Work column shows instead of the chat. */
   newsFolded: Set<string>;
 }
-
-/** One job on an updates card: the newest thing it said in the burst, and its ask while that still waits on you. */
-export interface UpdateLine {
-  task: Task;
-  /** When it last spoke in the burst. */
-  at: number;
-  /** What it last said (a question, or a summary the job itself keeps in full). */
-  text: string;
-  /** Its 'ask' news message, while the job still waits on that question. */
-  ask?: string;
-}
-
-/** Where a job's line sits on an updates card: what waits on you first, then work, then what's ready, then what's over. */
-const UPDATE_ORDER: Record<string, number> = { needs: 0, working: 1, ready: 2, done: 3 };
 
 /** What ends a row of quiet routine runs: anything said or shown in between, not the app's own quiet bookkeeping. */
 const breaksQuiet = (m: Message): boolean => !hushed(m) && m.role !== 'memory' && m.role !== 'data';
@@ -71,7 +55,7 @@ export function stillAsks(m: Message, t: Task | undefined): boolean {
  * threads: botThreads for the same list.
  */
 export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, shape: ChatShape = 'work'): CrewChat {
-  const out: CrewChat = { rows: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map(), updates: new Map(), newsFolded: new Set() };
+  const out: CrewChat = { rows: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map(), newsFolded: new Set() };
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // The crew's last reply to each message of yours, before your next one. News and replies to a task's request aren't
   // that reply: they are about other work.
@@ -106,41 +90,36 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, sh
     if (stillAsks(m, t)) out.asking.set(t!.id, m.id);
     else out.asking.delete(m.fromTask.id);
   }
-  // A work chat's news, a burst at a time: one card where the burst's newest news is, one line per job.
-  if (shape === 'work') {
-    let burst: Message[] = [];
-    // The jobs already on a card under the message that began this burst: that card is live, so they say it there.
-    let shown = new Set<string>();
-    const flush = () => {
-      if (!burst.length) return;
-      const jobs = new Map<string, UpdateLine>();
-      for (const m of burst) {
-        out.newsFolded.add(m.id);
-        const t = byId.get(m.fromTask!.id);
-        if (!t || shown.has(t.id)) continue;
-        const line: UpdateLine = { task: t, at: m.at, text: m.text };
-        const ask = m.news!.kind === 'ask' ? m.id : jobs.get(t.id)?.ask;
-        if (ask && out.asking.get(t.id) === ask) line.ask = ask;
-        jobs.set(t.id, line);
-      }
-      const lines = [...jobs.values()].sort((a, b) => (UPDATE_ORDER[a.task.status] ?? 9) - (UPDATE_ORDER[b.task.status] ?? 9) || a.at - b.at);
-      if (lines.length) out.updates.set(burst[burst.length - 1].id, lines);
-      burst = [];
-    };
-    for (const m of msgs) {
-      if (m.role === 'user' && !m.taskId) {
-        flush();
-        shown = new Set((threads.under.get(m.id) || []).map((t) => t.id));
-      }
-      if (m.news && m.fromTask) burst.push(m);
-    }
-    flush();
-  }
+  if (shape === 'work') for (const m of msgs) if (m.news && m.fromTask) out.newsFolded.add(m.id);
   return out;
 }
 
-/** What an updates card says on top: "Updates · 3 jobs". */
-export const updatesTitle = (lines: UpdateLine[]): string => `Updates · ${lines.length} ${lines.length === 1 ? 'job' : 'jobs'}`;
+/** One thing the line at the end of a project's chat says, and the task it opens (the first, when it counts several). */
+export interface WorkSaid {
+  id: string;
+  /** The task's own name, or "3 tasks". */
+  what: string;
+  /** "needs an answer", "are ready to merge". */
+  says: string;
+}
+
+/**
+ * The one quiet line at the end of a project's chat: what waits on you in the Work column, and what became ready since
+ * you last wrote here. canMerge: its pull request can go in now.
+ */
+export function workLine(tasks: Task[], since: number, now: number, canMerge: (t: Task) => boolean): WorkSaid[] {
+  const mine = tasks.filter((t) => !t.threadId);
+  const needs = mine.filter((t) => needsNow(t, now));
+  const ready = mine.filter((t) => sectionOf(t, now) === 'ready' && lastReply(t) > since);
+  const say = (list: Task[], one: string, many: string): WorkSaid[] =>
+    list.length ? [{ id: list[0].id, what: list.length === 1 ? list[0].title : `${list.length} tasks`, says: list.length === 1 ? one : many }] : [];
+  const asks = needs.every((t) => t.question?.kind === 'question' || t.question?.kind === 'form');
+  return [
+    ...say(needs, asks ? 'needs an answer' : 'needs you', asks ? 'need an answer' : 'need you'),
+    ...say(ready.filter(canMerge), 'is ready to merge', 'are ready to merge'),
+    ...say(ready.filter((t) => !canMerge(t)), 'is ready', 'are ready'),
+  ];
+}
 
 /**
  * What a quiet routine digest says on top: "4 quiet checks, nothing new". One routine says its own name, as a
@@ -177,42 +156,13 @@ export function stripBlocks(text: string): string {
 /** Rows of a quiet turn (Message.quiet) that stay out of the chat: its "Worked for …" row and notes. Its reply shows. */
 export const hushed = (m: Message): boolean => !!m.quiet && (m.role === 'run' || !!m.progress);
 
-/**
- * Where the crew's face goes: on the first thing it says after you, or after a break (a time stamp, the "N new" line).
- * What it says: its replies and news, routine runs and the day's digest, and work rows of their own. A run's steps,
- * memory and data lines, cards and artifacts neither carry the face nor end the burst.
- * order: the chat as drawn; hidden: cards it leaves out (botThreads.hidden). Returns message ids, and 'work-<your message id>' for work drawn after your message.
- */
-export function crewHeads(order: Message[], crew: CrewChat, tasks: Task[], hidden: Set<string>, breakBefore: (m: Message, i: number) => boolean): Set<string> {
-  const heads = new Set<string>();
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  let open = true;
-  order.forEach((m, i) => {
-    if (breakBefore(m, i)) open = true;
-    if (m.role === 'user') {
-      open = true;
-      if (crew.loose.has(m.id)) ((heads.add('work-' + m.id), (open = false)));
-      return;
-    }
-    const t = m.cardTaskId ? byId.get(m.cardTaskId) : undefined;
-    if (hidden.has(m.id)) return;
-    // News folded into an updates card says nothing by itself: the card does, where it draws.
-    if (crew.newsFolded.has(m.id) && !crew.updates.has(m.id)) return;
-    const says = (m.role === 'assistant' && !m.progress && !!m.text.trim()) || (isRunCard(m, t) && (!crew.folded.has(m.id) || crew.digest.has(m.id)));
-    if (!says) return;
-    if (open) heads.add(m.id);
-    open = false;
-  });
-  return heads;
-}
-
 /*
  * One crew, two chat shapes (owner's pick 2026-12-07, after studying Qoder's Projects and Bots): crew stay one kind,
  * and the app picks how a crew's own chat reads from its folders.
  * - 'plain', a crew with no repo: just replies. The work it started is one quiet line inside its reply, what that work
  *   says lands in the chat in full (Message.news 'said', posted by the server), and what it made (pages, images,
  *   forms) shows there too. No task to open, no task rows in the sidebar.
- * - 'work', a crew with a repo: rows that open the task in the chat's place, pull requests and the board.
+ * - 'work', a crew with a repo: only talk, with its tasks and pull requests in the Work column beside it.
  * Give a crew a repo and it gets tasks; take it away and its chat is plain again. Nobody picks a kind.
  * Mirrored on the phone in Sources/Model/CrewChat.swift: keep both in step.
  */

@@ -1,10 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import type { Message, Project, Run, RunPhase } from '../shared/types';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { Message, Run, RunPhase } from '../shared/types';
 import { updatesLabel } from '../shared/progress';
 import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
 export { runShowsAtEnd } from '../shared/run-at-end';
-import { ProjectAvatar } from './avatar';
 import { JobReports, JobsBit } from './app-sent';
 import { jobsTitle } from '../shared/app-sent';
 import { Icon, Text } from './ui';
@@ -79,20 +78,68 @@ export function liveRunTitle(run: Run, liveNote?: string): string {
   return 'Thinking';
 }
 
+/** The finished turns you opened, by their message: the reply under one opens it, and it draws above that reply. */
+const opened = new Set<string>();
+const openSubs = new Set<() => void>();
+const subOpened = (f: () => void) => (openSubs.add(f), () => void openSubs.delete(f));
+function flipRun(id: string) {
+  if (!opened.delete(id)) opened.add(id);
+  openSubs.forEach((f) => f());
+}
+const useRunOpen = (id: string) => useSyncExternalStore(subOpened, () => opened.has(id), () => false);
+
+/** The last reply of each finished turn, by its message, with the turn's own message: that reply says how long it took. */
+export function runsUnder(msgs: Message[]): Map<string, Message> {
+  const out = new Map<string, Message>();
+  let run: Message | undefined;
+  let reply = '';
+  const end = () => {
+    if (run && reply) out.set(reply, run);
+    run = undefined;
+    reply = '';
+  };
+  for (const m of msgs) {
+    if (m.role === 'user') end();
+    else if (m.role === 'run') ((end(), (run = m.run?.live ? undefined : m)));
+    else if (run && m.role === 'assistant' && !m.progress && !m.news && !m.fromTask && m.text.trim()) reply = m.id;
+  }
+  end();
+  return out;
+}
+
+const tookOf = (run: Run) => `${run.cut ? 'Stopped after' : 'Worked for'} ${duration((run.endedAt || Date.now()) - run.startedAt)}`;
+
+/** Under a message while you point at it: how long the turn took (a click shows what it did), and when it was said. */
+export function Under({ at, run }: { at: number; run?: Message }) {
+  const open = useRunOpen(run?.id || '');
+  return (
+    <span className="under">
+      {run?.run && (run.run.phases.length > 0 || !!run.run.endedAt) && (
+        <button type="button" aria-expanded={open} disabled={!run.run.phases.length} onClick={() => flipRun(run.id)}>{tookOf(run.run)}</button>
+      )}
+      <time dateTime={new Date(at).toISOString()}>{clock(at)}</time>
+    </span>
+  );
+}
+
 /**
- * What the agent did during one turn: while live, a single calm crew-avatar + shimmer status line
- * that expands on click to show full phases, technical steps and thinking. Once the turn ends it
- * folds into the quiet duration toggle ("27m 0s · 3") that opens the same details.
+ * What the agent did during one turn: while live, one calm line that expands on click to show full phases, technical
+ * steps and thinking. Once the turn ends its reply says how long it took, under it while you point at it (Under), and
+ * this draws nothing until you open it there. A turn with no reply, one that was cut short, or one a background job
+ * reported in keeps one quiet line.
  */
-export function RunBlock({ run, fresh, notes = [], jobs: reports = [], project, liveNote, waiting }: { run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; project?: Project; liveNote?: string; /** The turn is paused on a question to the owner: the line says so and stands still. */ waiting?: boolean }) {
+export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], under, liveNote, waiting }: { /** Its message, which its reply opens it by. */ id?: string; run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; /** A reply under it says how long it took. */ under?: boolean; liveNote?: string; /** It stands still, waiting for you. */ waiting?: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
-  const [folded, setFolded] = useState(true);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const doneOpen = useRunOpen(id);
   // Collapse when the turn transitions from live to finished.
   useEffect(() => {
-    if (!run.live) setFolded(true);
+    if (!run.live) setLiveOpen(false);
   }, [run.live]);
+  const folded = !(run.live ? liveOpen : doneOpen);
   const jobs = reports.flatMap((m) => (m.app?.job ? [m.app.job] : []));
   if (!run.phases.length && !notes.length && (run.live || !jobs.length)) return null;
+  if (!run.live && folded && under && !jobs.length && !run.cut) return null;
   const toggle = (i: number) =>
     setOpen((o) => {
       const n = new Set(o);
@@ -109,11 +156,8 @@ export function RunBlock({ run, fresh, notes = [], jobs: reports = [], project, 
           className="shimmer-row"
           aria-expanded={!folded}
           aria-label={`${title}. ${folded ? 'Show' : 'Hide'} technical details`}
-          onClick={() => setFolded((f) => !f)}
+          onClick={() => setLiveOpen((f) => !f)}
         >
-          <span className="shimmer-av" aria-hidden="true">
-            {project ? <ProjectAvatar project={project} size={22} /> : <span className="shimmer-dot" />}
-          </span>
           <span className={'shimmer-text' + (waiting ? ' waiting' : '')} key={title}>{title}</span>
           <Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />
         </button>
@@ -121,17 +165,12 @@ export function RunBlock({ run, fresh, notes = [], jobs: reports = [], project, 
         <button
           className="run-sum"
           aria-expanded={!folded}
-          onClick={() => setFolded((f) => !f)}
-          aria-label={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${jobs.length ? ', ' + jobsTitle(jobs) : ''}${notes.length ? ', ' + updatesLabel(notes.length) : ''}`}
-          data-tip={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${notes.length ? ' · ' + updatesLabel(notes.length) : ''}`}
+          onClick={() => flipRun(id)}
+          aria-label={`${tookOf(run)}${jobs.length ? ', ' + jobsTitle(jobs) : ''}${notes.length ? ', ' + updatesLabel(notes.length) : ''}`}
         >
-          <Icon name="chev" size={14} sw={1.6} />
-          <Icon name={run.cut ? 'circle-stop' : 'timer'} size={13} className="run-ic" />
-          <span>{duration(total)}</span>
+          <span>{jobs.length ? duration(total) : tookOf(run)}</span>
           {jobs.length > 0 && <JobsBit jobs={jobs} />}
-          {notes.length > 0 && !jobs.length && (
-            <span className="run-count"><span aria-hidden="true">·</span><Icon name="message-square-text" size={13} className="run-ic" />{notes.length}</span>
-          )}
+          <Icon name="chev" size={12} sw={1.8} />
         </button>
       )}
       {!folded && (

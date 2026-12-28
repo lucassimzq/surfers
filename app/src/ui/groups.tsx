@@ -27,7 +27,7 @@ import { forgetIn, onForgetProfile, scoped } from './active-remote';
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, stampBefore, stampLabel, useOutside, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, dayBefore, stampLabel, useOutside, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -1115,7 +1115,7 @@ function Feed({ ctx, group, members, threads, open, onThread }: { ctx: Ctx; grou
           )}
           {list.slice(from).flatMap((th, j) => {
             const i = from + j;
-            const stamp = stampBefore(list.map((x) => ({ at: x.createdAt })), i);
+            const stamp = dayBefore(list.map((x) => ({ at: x.createdAt })), i);
             return [stamp ? <div key={'at-' + th.id} className="stamp">{stamp}</div> : null, <Post key={th.id} ctx={ctx} th={th} names={names} open={open === th.id} onOpen={() => onThread(th.id)} />];
           })}
           {posting.map((p) => (
@@ -1366,7 +1366,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           <StillFaces>
           {msgs.slice(shownFrom).flatMap((m, j) => {
             const i = shownFrom + j;
-            const stamp = stampBefore(msgs, i);
+            const stamp = dayBefore(msgs, i);
             if (stamp) prevBot = null;
             let showHead = true;
             if (m.role === 'assistant') {

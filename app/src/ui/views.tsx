@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
-import type { AgentId, AgentsView, AgentView, BackgroundJob, CardSent, Effort, Message, Project, RunHealth, Task } from '../shared/types';
+import type { AgentId, AgentsView, AgentView, BackgroundJob, Effort, Message, Project, RunHealth, Task } from '../shared/types';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { accountLine, needsNewKey } from '../shared/ai-account';
@@ -12,13 +12,13 @@ import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, chipUsageInfo, menuUsage, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Badge, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, effortLabel, stampBefore, useOutside } from './ui';
+import { AppStepLine, Badge, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, effortLabel, dayBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
-import { reduced, useAutoHeight, usePresence } from './motion';
+import { reduced, usePresence } from './motion';
 import { Num } from './num';
-import { RunBlock, runShowsAtEnd } from './runs';
+import { RunBlock, Under, runShowsAtEnd, runsUnder } from './runs';
 import { AppLine, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
 import { jobLayout, steers, yoursToSee } from '../shared/app-sent';
 import { leadUnread } from '../shared/unread';
@@ -29,30 +29,27 @@ import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
-import { OverlapLine } from './copy-ui';
 import { PrsListPill, PrsPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
 import { PrWorkspaceHost } from './pr-workspace';
 import { NotesTray, mergeable } from './job';
-import { setReplyTo, useReplyTo } from './job-state';
 import { ChecklistCard, IdeaRow, NextCard } from './task-cards';
 import { TapButton, TapLand, TapStatus, type Tap } from './tap';
 import { lastOfYours, mergeTap, prTap, staleStep } from './offers';
 import { nextCardPlace, stepAction, takesSteps, tapKey } from '../shared/next-steps';
 import { LIVE_AGENTS } from '../shared/live';
 import { shimmerTitle, taskMeta } from '../shared/task-meta';
-import { StepBars, TaskSteps, stepLine } from './workflows';
+import { TaskSteps } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { waitAlts, waitCopy } from '../shared/handoff-wait';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
-import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComputerExpiry } from './threads';
+import { ComputerCard, PanelComputer, useComputerExpiry } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
-import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
-import { chatShape, crewHeads, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
-import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, UpdatesCard, WorkRows } from './crew-chat';
+import { chatShape, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
+import { LooseWork, NewsReply, PlainRows, RunDigest, RunMessage, StartedLine, WorkLine } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
@@ -123,10 +120,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   countDraw('chat:' + project.id);
   // Your messages on their way show at the end at once (pending-send.ts).
   const chatKey = 'lead:' + project.id;
-  // Reply on a work card: this box writes to that job until you send or cancel (job-state.ts).
-  const replyId = useReplyTo(project.id);
-  const replyTask = replyId ? ctx.snap.tasks.find((x) => x.id === replyId) : undefined;
-  useEscape(!!replyTask, () => (setReplyTo(project.id, ''), true));
   const sending = usePendingSends(chatKey, ctx.snap);
   // A turn that only started tasks keeps its reply (the crew answering you, with the work's rows in it), but not its
   // "Worked for …" row or notes (Message.quiet, shared/crew-chat.ts).
@@ -178,11 +171,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // Like a group: work the bot started hangs under the message of yours that asked for it, as a thread.
   const mineTasks = ctx.snap.tasks.filter((t) => t.projectId === project.id);
   const threads = botThreads(msgs, mineTasks);
-  // Like a friend talking: the work sits in the crew's reply, its news and routine runs speak as the crew (crew-chat.ts).
+  // A project's chat is only talk; a plain crew's work is quiet lines in its reply (crew-chat.ts).
   const crew = crewChat(msgs, mineTasks, threads, plain ? 'plain' : 'work');
   const sentOf = (userId: string) => (t: Task) => threads.sent.get(sentKey(userId, t.id));
-  // The crew's face goes on the first thing it says after you (or after a gap in time), as in a chat with a friend.
-  const heads = crewHeads(arts.order.slice(from), crew, mineTasks, threads.hidden, (m, i) => !!stampBefore(arts.order, from + i) || m.id === lineBefore);
+  // The last reply of each turn says how long it took, under it while you point at it.
+  const ranFor = runsUnder(msgs);
+  const saysTook = new Set([...ranFor.values()].map((m) => m.id));
   const newsLatest = new Map<string, string>();
   for (const m of msgs) if ((m.news?.kind === 'done' || m.news?.kind === 'said') && m.fromTask) newsLatest.set(m.fromTask.id, m.id);
   const startThread = (id: string) => void ctx.run(async () => ctx.openTask((await api<Task>('POST', `/api/messages/${id}/thread`)).id));
@@ -193,6 +187,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (!from || threads.under.has(from.id)) return undefined;
     return { label: m.role === 'user' ? 'Reply in thread' : 'Move to a thread', run: () => startThread(m.id) };
   };
+  const lastSaidAt = [...own].reverse().find((m) => m.role === 'user')?.at ?? 0;
   // Your @tags of the other bots show orange, as in a group.
   const crewNames = ctx.snap.projects.filter((p) => p.id !== project.id).map((p) => p.name);
   // Offers waiting in the queue above the box: they stand there, so not under the reply too, until you take one out.
@@ -202,12 +197,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'user') {
       const loose = crew.loose.get(m.id);
       const you = <UserMessage key={m.id} m={m} agent={agent} className={fresh(m.id) + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames} />;
-      return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} project={project} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} face={heads.has('work-' + m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
+      return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
-    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} project={project} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} />) : null;
+    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -221,14 +216,14 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       // A routine run speaks as the crew; a quiet one folds into the day's digest.
       if (isRunCard(m, t)) {
-        if (crew.folded.has(m.id)) return crew.digest.has(m.id) ? <RunDigest key={m.id} ctx={ctx} project={project} runs={crew.digest.get(m.id)!} face={heads.has(m.id)} fresh={!!fresh(m.id)} plain={plain} /> : null;
-        return <RunMessage key={m.id} ctx={ctx} project={project} t={t!} face={heads.has(m.id)} fresh={!!fresh(m.id)} plain={plain} />;
+        if (crew.folded.has(m.id)) return crew.digest.has(m.id) ? <RunDigest key={m.id} ctx={ctx} runs={crew.digest.get(m.id)!} fresh={!!fresh(m.id)} plain={plain} /> : null;
+        return <RunMessage key={m.id} ctx={ctx} t={t!} fresh={!!fresh(m.id)} plain={plain} />;
       }
       // Older Macs put a card here for a group thread's task too: that work shows in the thread only.
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
-      // Always a pair, so the card isn't rebuilt when its tip comes or goes.
-      return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} sent={m.cardSent} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
+      // Always a pair, so the line isn't rebuilt when its tip comes or goes.
+      return [<StartedLine key={m.id} ctx={ctx} tasks={[t]} sent={() => m.cardSent} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
     const pick = offer(tapKey.pick(m.id));
     const idea = (label: string) => offer(tapKey.idea(m.id, label))(label);
@@ -238,38 +233,32 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
       const steps = t && takesSteps(t) && newsLatest.get(t.id) === m.id && m.id === lastReply ? plainSteps(t.nextSteps) : [];
       return (
-        <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
-          {heads.has(m.id) && <CrewFace project={project} />}
+        <div key={m.id} className={'reply said' + fresh(m.id)} data-msg={m.id} data-said>
           <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />
-          {steps.length > 0 && <IdeaRow className="news-next" steps={steps} tap={idea} queued={queuedKeys} />}
+          {steps.length > 0 && <IdeaRow steps={steps} tap={idea} queued={queuedKeys} />}
+          <Under at={m.at} />
         </div>
       );
     }
-    // A work chat's news is one updates card per burst, drawn where its newest news is; the rest draw nothing.
-    if (m.news && m.fromTask && crew.newsFolded.has(m.id)) {
-      const lines = crew.updates.get(m.id);
-      return lines ? <UpdatesCard key={m.id} ctx={ctx} project={project} m={m} lines={lines} face={heads.has(m.id)} fresh={!!fresh(m.id)} /> : null;
-    }
-    if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
-    const work = crew.rows.get(m.id);
-    const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
+    // A project's tasks report in the Work column, not here.
+    if (crew.newsFolded.has(m.id)) return null;
+    if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} m={m} live={crew.asking.get(m.fromTask.id) === m.id} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
+    const work = plain ? crew.rows.get(m.id) : undefined;
+    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
   const tasksOf = (list: Task[] | undefined) => (list?.length ? [...list.flatMap((t) => { const tm = taskMessages(ctx.snap.messages, t.id); const prs = taskPrs(ctx.snap, t.id); return [t, tm.length, tm[tm.length - 1], prs.length, ...prs]; })] : []);
-  // The crew member's own face and name (task threads, tips) and everyone's (crew talk cards).
-  const ownFace = [project.name, project.avatar, project.face].join('\n');
+  // Everyone's face and name (crew talk cards).
   const crewFaces = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc, plain];
-    const head = heads.has(m.id) || heads.has('work-' + m.id);
     const asks = (list: Task[] | undefined) => (list || []).map((t) => crew.asking.get(t.id));
-    if (m.role === 'user') return [...base, agent, !!threadAction(m), crewNames.join('\n'), ownFace, head, ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
+    if (m.role === 'user') return [...base, agent, !!threadAction(m), crewNames.join('\n'), ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       const day = crew.digest.get(m.id);
-      return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', ownFace, head, crew.folded.has(m.id), ...tasksOf(day || (t ? [t] : [])), t?.routineId ? (ctx.snap.routines || []).find((r) => r.id === t.routineId)?.name : ''];
+      return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', crew.folded.has(m.id), ...tasksOf(day || (t ? [t] : [])), t?.routineId ? (ctx.snap.routines || []).find((r) => r.id === t.routineId)?.name : ''];
     }
     if (m.role === 'routine') return [...base, (ctx.snap.routines || []).find((r) => r.id === m.routine?.routineId)];
     if (m.role === 'memory') return [...base, ctx.snap.notes.some((n) => n.id === m.memory?.noteId)];
@@ -277,16 +266,14 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', saysTook.has(m.id)];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') {
-      const work = crew.rows.get(m.id);
-      const host = work ? askedBy(msgs, m.id)?.id || '' : '';
+      const work = plain ? crew.rows.get(m.id) : undefined;
       const about = m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : undefined;
-      const card = crew.updates.get(m.id);
-      const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, crew.newsFolded.has(m.id), ...tasksOf(about ? [about] : []), ...(card ? [card.map((l) => [l.task.id, l.at, l.ask || ''].join(':')).join('|'), ...tasksOf(card.map((l) => l.task))] : [])] : [];
-      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, head, ownFace, ...tasksOf(work), ...asks(work), ...(work || []).map((t) => threads.sent.get(sentKey(host, t.id))), ...news];
+      const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, crew.newsFolded.has(m.id), ...tasksOf(about ? [about] : [])] : [];
+      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, ranFor.get(m.id), ...tasksOf(work), ...asks(work), ...news];
     }
     // System lines read the crew member only for Continue; the cards that show it (blocked, access) take it whole.
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
@@ -310,14 +297,14 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           {msgs.length === 0 && <Starters ctx={ctx} project={project} />}
           {/* One flat keyed list, so an artifact moving to the end of its turn keeps its state (an open viewer stays open). */}
           {(() => {
-            // A time stamp over something that draws nothing (news folded into a card, a quiet run in a digest) moves
+            // A day's line over something that draws nothing (a project's news, a quiet run in a digest) moves
             // down to the next thing that draws, unless that one has its own.
             let carry = '';
             return arts.order.slice(from).flatMap((m, j) => {
               const i = from + j;
               const line = m.id === lineBefore ? <div key={'new-' + m.id} className="newline" role="separator">{newCount} new</div> : null;
               const item = msgItem(m);
-              const own = stampBefore(arts.order, i);
+              const own = dayBefore(arts.order, i);
               if (!item) return ((carry = own || carry), [line]);
               const stamp = own || carry;
               carry = '';
@@ -339,6 +326,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
               onSwitch={(a) => void switchTo(ctx, project, a)}
             />
           )}
+          {!plain && !project.leadBusy && <WorkLine ctx={ctx} tasks={mineTasks} since={lastSaidAt} />}
           </StillFaces>
         </div>
       </div>
@@ -356,29 +344,18 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           onResume={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/queue/resume`))}
         />
         <RunningStrip jobs={running} onStop={(id) => void ctx.run(() => api('POST', `/api/jobs/${id}/stop`))} />
-        {replyTask && (
-          <div className="reply-chip" role="status">
-            <Icon name="corner-down-right" size={13} sw={1.8} />
-            <span>Replying to <b>{replyTask.title}</b></span>
-            <button type="button" className="iconbtn" aria-label="Stop replying" data-tip="Stop replying  Esc" onClick={() => setReplyTo(project.id, '')}><Icon name="close" size={13} /></button>
-          </div>
-        )}
         <Composer
-          placeholder={replyTask ? 'Reply to ' + replyTask.title : project.leadBusy && !takesNow ? 'Type a follow-up (queues next)' : 'Message ' + project.name}
+          placeholder={project.leadBusy && !takesNow ? 'Type a follow-up (queues next)' : 'Message ' + project.name}
           draftKey={'lead:' + project.id}
           projectId={project.id}
           mentions={crewMentionables(ctx, project.id)}
           busy={project.leadBusy}
           live={takesNow}
-          onLater={!replyTask && (project.leadBusy ? takesNow : running.length > 0) ? (text, attachments) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text, attachments, mode: 'after' })) : undefined}
+          onLater={(project.leadBusy ? takesNow : running.length > 0) ? (text, attachments) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text, attachments, mode: 'after' })) : undefined}
           openTasks={ctx.snap.tasks.filter((x) => x.projectId === project.id && x.status !== 'done' && x.status !== 'ready')}
           onStop={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/stop`))}
           next={leadNext(ctx, project)}
           onSend={(text, attachments) => {
-            if (replyTask) {
-              setReplyTo(project.id, '');
-              return ctx.run(() => api('POST', `/api/tasks/${replyTask.id}/messages`, { text, attachments })).then((ok) => (ok && toast('Sent to ' + replyTask.title), ok));
-            }
             const go = () => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text, attachments }));
             // An AI that can't read while it works has it wait over the box instead, so nothing shows in the chat yet.
             return project.leadBusy && !takesNow ? go() : sendShown(ctx.snap, chatKey, text, attachments, go);
@@ -691,7 +668,7 @@ function waitDuration(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`;
 }
 
-/** An agent at work: crew avatar + clean human shimmer title, plus live retry/slow/stalled health. */
+/** An agent at work: one clean human line that shimmers, plus live retry/slow/stalled health. */
 function Activity({
   project,
   label,
@@ -735,7 +712,6 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      <span className="shimmer-av" aria-hidden="true"><ProjectAvatar project={project} size={22} /></span>
       <span className={special ? 'activity-label is-health' : 'shimmer-text'} key={special ? health!.phase : growing ? 'growing' : shown}>{shown}</span>
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
@@ -1497,44 +1473,6 @@ export function lastSentId(msgs: Message[]): string {
  * for what it made, and a replies line. A click opens it in the chat's place.
  */
 /** The tag on a task the lead sent a message to rather than started (Message.cardSent). */
-function SentTag({ sent }: { sent: CardSent }) {
-  return sent === 'reopened' ? <span className="sent-tag reopened"><Icon name="reload" size={11} sw={1.8} />Reopened</span> : <span className="sent-tag">Sent</span>;
-}
-
-export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fresh?: boolean; sent?: CardSent }) {
-  const open = ctx.taskId === task.id;
-  // The card eases to its new height when a question opens or closes.
-  const ref = useAutoHeight<HTMLDivElement>();
-  const mine = taskMessages(ctx.snap.messages, task.id);
-  const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
-  const openIt = () => ctx.openTask(task.id);
-  return (
-    <div className={'tthread' + (fresh ? ' fresh' : '')}>
-      <div ref={ref} className={'card tap task-card tcard' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} onClick={() => !window.getSelection()?.toString() && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
-        <span className="tcard-top">
-          {sent && <SentTag sent={sent} />}
-          <button className="card-title" onClick={(e) => (e.stopPropagation(), openIt())}>{task.title}</button>
-          <Chip status={task.status} />
-        </span>
-        {task.status === 'needs' && task.question && !open ? (
-          <QuestionBody ctx={ctx} task={task} />
-        ) : stepLine(task) ? (
-          <span className="card-line wf-card-line"><StepBars t={task} /><span className="card-live" title={stepLine(task)}>{stepLine(task)}</span></span>
-        ) : task.appStep ? (
-          <span className="card-line"><AppStepLine step={task.appStep} /></span>
-        ) : task.line ? (
-          // What it is doing now changes every few seconds: one line, so the card keeps its height and the chat stays still.
-          <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}>{task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}</span>
-        ) : null}
-        <OverlapLine ctx={ctx} task={task} />
-        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
-      </div>
-      <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
-    </div>
-  );
-}
-
 /** You wrote to the task after it finished. Its report belongs to that finish, so it doesn't follow the newer answer down. */
 const answeredSince = (t: Task, msgs: Message[]) => !!t.readyAt && msgs.some((m) => steers(m) && m.at > t.readyAt!);
 
@@ -1722,7 +1660,7 @@ export function UserMessage({ m, className = '', names, onLink, thread, mentions
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
   const bubble = m.text ? <div ref={words} className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /><Reactions m={m} names={names} /></div> : null;
   const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
-  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{agent && <WaitLine m={m} agent={agent} />}<LaterLine m={m} />{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
+  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{agent && <WaitLine m={m} agent={agent} />}<LaterLine m={m} />{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} />{!isPendingId(m.id) && <Under at={m.at} />}</div>;
 }
 
 // ---------- task ----------
@@ -1792,10 +1730,12 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} tap={step} /> : null;
   // Handoff and crew-talk rows show other crew members' names and faces, not what they are doing.
   const crewKey = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
+  const ranFor = runsUnder(msgs);
+  const saysTook = new Set([...ranFor.values()].map((m) => m.id));
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1827,8 +1767,8 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 ))}
               </div>
             )}
-            {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} project={project} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} />) : null
+            {arts.order.slice(from).flatMap((m, j) => withStamp(m, dayBefore(arts.order, from + j), m.role === 'run' ? (
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1847,7 +1787,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}</div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}<Under at={m.at} run={ranFor.get(m.id)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -2118,12 +2058,11 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The inline model chip inside the message box: the AI's mark, model name, effort, and crisp 14px plan usage ring. */
+/** The model's name inside the message box, and nothing else until its plan runs short: then a small ring says so. */
 function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
-      <AgentMark id={agent} />
       <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
       <ModelUsageRing ctx={ctx} agent={agent} />
     </>

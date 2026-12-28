@@ -80,7 +80,7 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
         onClick={onPill}
         onContextMenu={onMenu(menu)}
       >
-        {!task && <ProjectAvatar project={project} size={26} bump={`${avatarOf(project)}:${accessoryOf(project)}`} />}
+        {!task && <ProjectAvatar project={project} size={24} bump={`${avatarOf(project)}:${accessoryOf(project)}`} />}
         {task ? <h2>{task.title}</h2> : <h1>{project.name}</h1>}
         {task ? <JobMark t={task} usage={ctx.snap.usage} /> : at && <span className="head-at">{'· ' + at}</span>}
         {!task && <Icon name="chev" size={12} className="head-chev" />}
