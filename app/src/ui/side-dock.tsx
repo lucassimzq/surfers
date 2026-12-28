@@ -3,7 +3,9 @@ import type { Ctx } from './App';
 import { CaptainAvatar } from './avatar';
 import { YOU_NAME } from './threads';
 import { useAgents } from './agents';
-import { SettingsGear } from './app-update';
+import { useUpdatedNote } from './app-update';
+import { Icon } from './ui';
+import { keys as shortcut } from './platform';
 import { UpdateCard } from './update-card';
 
 /**
@@ -27,14 +29,18 @@ export function ConnLost({ down, alone }: { down: boolean; alone?: boolean }) {
 }
 
 /**
- * Bottom left is you: your face and name, or the account you are in once there are several (AccountSwitcher), and
- * Settings. No plan usage here (owner, 2026-12-22): every crew member and job can run on another AI, so each chat's own
- * ring sits by its model name, and all plans are in Settings, Usage.
+ * The sidebar's foot (owner's pick 2026-12-28, after the iPhone's): you at the left, then Search and New. You is your
+ * face and name, a click from Settings; with several accounts it is the one you are in, and its menu has the others and
+ * Settings (AccountSwitcher). No plan usage here (owner, 2026-12-22): every crew member and job can run on another AI,
+ * so each chat's own ring sits by its model name, and all plans are in Settings, Usage.
  */
 export function SideDock({
   ctx,
   down,
   onSettings,
+  onSearch,
+  onNew,
+  off,
   account,
   top,
 }: {
@@ -45,8 +51,15 @@ export function SideDock({
   account?: ReactNode;
   down: boolean;
   onSettings: () => void;
+  onSearch: () => void;
+  /** Opens the New menu from its button. */
+  onNew: (button: HTMLElement) => void;
+  /** Another account that isn't live yet: nothing to search or add to. */
+  off?: boolean;
 }) {
   const { view } = useAgents();
+  // About this computer's own app, not the one of another account you look at.
+  useUpdatedNote(ctx.remoteAccount ? undefined : ctx.snap.appUpdate);
   const none = !!view && !view.agents.some((a) => a.ready);
   const connect = (
     <button className="side-status need" onClick={() => ctx.openSettings('models')} data-connect-ai>
@@ -65,12 +78,17 @@ export function SideDock({
           (none ? (
             connect
           ) : (
-            <span className="me">
+            <button type="button" className="me-btn" aria-label={`${YOU_NAME}, open Settings`} data-tip={`Settings  ${shortcut('⌘,')}`} data-open-settings onClick={onSettings}>
               <CaptainAvatar size={28} />
-              <b>{YOU_NAME}</b>
-            </span>
+              <span className="me-t"><b>{YOU_NAME}</b></span>
+            </button>
           ))}
-        <SettingsGear ctx={ctx} onSettings={onSettings} />
+        <button type="button" className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={off} onClick={onSearch}>
+          <Icon name="search" />
+        </button>
+        <button type="button" className="iconbtn" aria-label="New" aria-haspopup="menu" data-tip="New" disabled={off} onClick={(e) => onNew(e.currentTarget)}>
+          <Icon name="plus" />
+        </button>
       </div>
     </div>
   );

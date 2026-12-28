@@ -1,7 +1,7 @@
 // Switching between two profiles (this computer's own, "Work", and another computer's account, "Personal"): two real
 // servers, a small stand-in relay between them, one window on Work. The hard case throughout: both hold the same ids, as
 // when one Mac's data was moved to the other, so nothing but the profile itself tells them apart.
-// Checks: no loading screen for an account that had time to load; you come back to the same chat, side, panel, message
+// Checks: no loading screen for an account that had time to load; you come back to the same chat, sidebar, panel, message
 // and unsent text, and only what is new is fetched; switching as fast as the keys go, switching while a message is
 // sent, while a reply is written and right after hiding a crew; a crew deleted, a computer gone offline or not answering,
 // and an account removed while you were away; no painted frame shows one profile's words in the other, and none of the
@@ -152,13 +152,13 @@ try {
     await page.keyboard.press(keys[who]);
     await page.waitForFunction((who) => window.__watch.who === who, who, { polling: 'raf' });
   };
-  /** Where you are: the side, the chat, the message at the top of it and how far down it sits, the panel, the text. */
+  /** Where you are: the sidebar's folded sections, the chat, the message at the top of it and how far down it sits, the panel, the text. */
   const place = () => page.evaluate(() => {
     const box = document.querySelector('.g-panel .scroll') || document.querySelector('.main .chatbody .scroll');
     const top = box.getBoundingClientRect().top;
     const row = [...box.querySelectorAll('[data-msg]')].find((r) => r.getBoundingClientRect().bottom > top + 1);
     return {
-      side: document.querySelector('.rail-tabs')?.getAttribute('data-space'),
+      side: [...document.querySelectorAll('.side-h-fold[aria-expanded="false"]')].map((x) => x.textContent).join(),
       chat: (document.querySelector('.g-panel .task-pill') || document.querySelector('.main .head-pill'))?.textContent,
       at: `${row.dataset.msg} ${Math.round(row.getBoundingClientRect().top - top)}`,
       end: Math.round(box.scrollHeight - box.clientHeight - box.scrollTop) < 3,
@@ -185,7 +185,7 @@ try {
   ok(true, 'the first switch shows Personal with no loading screen');
 
   // 2. A place in each: Personal in a crew's chat, scrolled up, with unsent text; Work in a task of a project, scrolled
-  // up, with the side panel open and unsent text.
+  // up, with Crews folded in the sidebar, the side panel open and unsent text.
   await side.getByText('Homeside crew 2').first().click();
   await calm(page);
   await box().click();
@@ -193,7 +193,8 @@ try {
   await scrollUp('.main .chatbody .scroll', 900);
   const home1 = await place();
   await go('Work');
-  await page.locator('.rail-btn[data-space=projects]').click();
+  const crews = page.locator('.side-h[data-section=crews] .side-h-fold');
+  await crews.click();
   await side.getByText('Officeside project 2').first().click();
   await side.getByText('Officeside task 2.2').first().click();
   await page.locator('.g-panel [data-msg]').first().waitFor();
@@ -205,7 +206,7 @@ try {
   await scrollUp('.g-panel .scroll', 700);
   const work1 = await place();
   assert.notEqual(home1.chat, work1.chat);
-  assert.ok(!home1.end && !work1.end && home1.text && work1.text && work1.side === 'projects', JSON.stringify([home1, work1]));
+  assert.ok(!home1.end && !work1.end && home1.text && work1.text && work1.side === 'Crews' && !home1.side, JSON.stringify([home1, work1]));
   asked.length = 0;
   await go('Personal');
   assert.deepEqual(await place(), home1);
@@ -213,7 +214,7 @@ try {
   // The very first frame: nothing slides or fades in.
   assert.deepEqual(await place(), work1);
   await shot('work-back');
-  ok(true, 'both come back to the same side, chat, message, panel and unsent text');
+  ok(true, 'both come back to the same sidebar, chat, message, panel and unsent text');
   await until('it asked what is new', () => asked.some((u) => u.startsWith('/state/window')));
   assert.deepEqual(asked.filter((u) => u.startsWith('/state/window') && !u.includes('since=')), []);
   ok(true, 'and only what is new is fetched');
@@ -254,7 +255,7 @@ try {
   await page.keyboard.press('Enter');
   await page.locator('.live-reply').waitFor();
   await go('Work');
-  await page.locator('.rail-btn[data-space=crews]').click();
+  await crews.click();
   await side.getByText('Officeside crew 2').first().click();
   await page.locator('.main .head-pill').filter({ hasText: 'Officeside crew 2' }).waitFor();
   const same = () => page.evaluate(() => document.body.innerText.includes('This is the fake engine, so this long answer'));
@@ -283,7 +284,7 @@ try {
 
   // 7. While you are in Work: a new message there, and the crew you had open is deleted.
   await go('Personal');
-  await side.getByText('Homeside project 1').first().waitFor({ state: 'hidden' });
+  await side.getByText('Homeside crew 1').first().waitFor({ state: 'hidden' });
   await go('Work');
   await personal.api('DELETE', `/api/projects/${id.crew2}`);
   await personal.api('POST', `/api/projects/${id.project1}/messages`, { text: 'Homeside news from the phone' });

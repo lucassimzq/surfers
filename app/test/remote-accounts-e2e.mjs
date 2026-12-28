@@ -153,7 +153,7 @@ try {
   await workDark.locator('.side-scroll').getByText('Work Crew').waitFor();
 
   // 1. Sign Work Mac into Personal via the UI email + 6-digit OTP flow -> enters Waiting for Allow.
-  await workPage.locator('button[aria-label="Settings"]').click();
+  await workPage.locator('.side-foot [data-open-settings]').click();
   await workPage.getByRole('button', { name: 'Account' }).click();
   await workPage.locator('[data-add-remote-btn]').click();
   await workPage.locator('#ra-email').fill('personal@example.com');

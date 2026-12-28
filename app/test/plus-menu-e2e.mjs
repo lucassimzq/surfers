@@ -134,7 +134,7 @@ async function run(mode) {
     await models.waitFor({ state: 'detached' });
 
     // Every plan is in Settings, Usage.
-    await page.locator('.side-gear').click();
+    await page.locator('.side-foot [data-open-settings]').click();
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Usage' }).click();
     await page.locator('[data-usage-card="claude"]').waitFor();
     await page.keyboard.press('Escape');

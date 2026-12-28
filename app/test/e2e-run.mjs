@@ -1,7 +1,7 @@
 // Runs the browser tests a change needs, side by side, and says in a few lines what broke. `make e2e` calls it.
 //
 //   node test/e2e-run.mjs                 the tests for the screens changed since main (e2e-list.mjs picks them)
-//   node test/e2e-run.mjs pins spaces     these ones
+//   node test/e2e-run.mjs pins side       these ones
 //   node test/e2e-run.mjs --all           every one (the nightly run)
 //   node test/e2e-run.mjs --list          only say which it would run, and why
 //   … --build                             build the app first, unless there is nothing to run (`make e2e` does)

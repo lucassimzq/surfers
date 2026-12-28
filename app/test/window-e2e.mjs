@@ -25,8 +25,7 @@ const res = {};
   try {
     await page.keyboard.press('Meta+n');
     await page.waitForTimeout(600);
-    // The open crew has a repo, so the window is in Projects and ⌘N offers a new project.
-    res.newWhileSlow = await page.locator('[role=dialog][aria-label="New project"]').count();
+    res.newWhileSlow = await page.locator('[role=dialog][aria-label="New crew member"]').count();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
     // The failed answer is asked again by itself.
