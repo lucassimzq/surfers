@@ -5,5 +5,5 @@ import type { Snapshot } from '../shared/types';
  * after the toast showed). Saves downloading the whole state again to read one item.
  */
 let latest: Snapshot | null = null;
-export const keepSnap = (s: Snapshot) => void (latest = s);
+export const keepSnap = (s: Snapshot | null) => void (latest = s);
 export const snapNow = (): Snapshot | null => latest;

@@ -1,218 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import WebSocket, { WebSocketServer } from 'ws';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { newKeyPair } from '../src/server/relay-crypto';
 import { isHostTooOld } from '../src/server/remote-accounts';
 import { resolveRemoteStatus } from '../src/shared/remote-status';
-
-interface FakeRelayDevice {
-  id: string;
-  accountId: string;
-  name: string;
-  kind: string;
-  publicKey: string;
-  token: string;
-  createdAt: number;
-  lastSeenAt: number;
-  state: 'approved' | 'waiting' | 'denied';
-  appVersion?: string | null;
-  osVersion?: string | null;
-  model?: string | null;
-  waitUntil?: number;
-}
-
-/** Minimal in-process relay supporting email OTP, /v1/me, /v1/devices/:id, /v1/signout, and Room WebSockets. */
-async function startFakeRelay() {
-  const devices = new Map<string, FakeRelayDevice>();
-  const byToken = new Map<string, FakeRelayDevice>();
-  const codes = new Map<string, string>();
-  const sockets = new Map<string, WebSocket>();
-  const accountFor = (email: string) => 'acc_' + crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12);
-  const emails = new Map<string, string>();
-  const o = { waits: false };
-
-  const onlineFor = (accountId: string) =>
-    [...sockets.keys()].filter((id) => devices.get(id)?.accountId === accountId && sockets.get(id)?.readyState === WebSocket.OPEN).sort();
-
-  const broadcast = (accountId: string, msg: unknown, except?: string) => {
-    const raw = JSON.stringify(msg);
-    for (const [id, ws] of sockets) {
-      if (id !== except && devices.get(id)?.accountId === accountId && ws.readyState === WebSocket.OPEN) ws.send(raw);
-    }
-  };
-
-  const readJson = (req: http.IncomingMessage) =>
-    new Promise<Record<string, unknown>>((resolve) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (c) => chunks.push(c));
-      req.on('end', () => {
-        try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
-        } catch {
-          resolve({});
-        }
-      });
-    });
-
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
-    const json = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(body));
-    };
-    const auth = () => {
-      const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-      return m ? byToken.get(m[1]) || null : null;
-    };
-    if (url.pathname === '/' && req.method === 'GET') return json(200, { service: 'surfers-relay', signIn: ['email', 'test'] });
-    if (url.pathname === '/v1/auth/email/start' && req.method === 'POST') {
-      const b = await readJson(req);
-      const email = String(b.email || '').trim().toLowerCase();
-      const code = '482916';
-      codes.set(email, code);
-      return json(200, { sent: true, expiresAt: Date.now() + 600_000, testCode: code });
-    }
-    if (url.pathname === '/v1/auth/email/verify' && req.method === 'POST') {
-      const b = await readJson(req);
-      const email = String(b.email || '').trim().toLowerCase();
-      const code = String(b.code || '');
-      if (codes.get(email) !== code) return json(400, { error: 'wrong_code', message: 'That code isn’t right.' });
-      codes.delete(email);
-      const dev = b.device as { name: string; kind: string; publicKey: string; appVersion?: string; osVersion?: string; model?: string };
-      const accountId = accountFor(email);
-      emails.set(accountId, email);
-      const id = 'dev_' + crypto.randomBytes(6).toString('hex');
-      const tok = `${id}.${crypto.randomBytes(12).toString('base64url')}`;
-      const row: FakeRelayDevice = {
-        id,
-        accountId,
-        name: dev.name,
-        kind: dev.kind,
-        publicKey: dev.publicKey,
-        token: tok,
-        createdAt: Date.now(),
-        lastSeenAt: Date.now(),
-        state: o.waits ? 'waiting' : 'approved',
-        appVersion: dev.appVersion ?? null,
-        osVersion: dev.osVersion ?? null,
-        model: dev.model ?? null,
-      };
-      devices.set(id, row);
-      byToken.set(tok, row);
-      broadcast(accountId, { t: 'devices' }, id);
-      return json(200, {
-        status: o.waits ? 'waiting_for_approval' : 'signed_in',
-        token: tok,
-        account: { id: accountId, email, name: 'Personal' },
-        device: { id, name: row.name, kind: row.kind, publicKey: row.publicKey },
-      });
-    }
-    const me = auth();
-    if (!me) return json(401, { error: 'signed_out' });
-    if (url.pathname === '/v1/me/wait' && req.method === 'POST') return json(200, { waitUntil: (me.waitUntil ??= Date.now() + 86_400_000) });
-    if (url.pathname === '/v1/me' && req.method === 'GET' && me.state !== 'approved') return json(200, { status: me.state, device: { id: me.id, waitUntil: me.waitUntil ?? null } });
-    if (url.pathname === '/v1/me' && req.method === 'GET') {
-      const list = [...devices.values()]
-        .filter((d) => d.accountId === me.accountId && d.state !== 'denied')
-        .map((d) => ({
-          id: d.id,
-          name: d.name,
-          kind: d.kind,
-          publicKey: d.publicKey,
-          createdAt: d.createdAt,
-          lastSeenAt: d.lastSeenAt,
-          state: d.state,
-          appVersion: d.appVersion ?? null,
-          osVersion: d.osVersion,
-          model: d.model,
-        }));
-      return json(200, {
-        status: 'approved',
-        account: { id: me.accountId, email: emails.get(me.accountId) || null, name: 'Personal' },
-        device: { id: me.id, name: me.name, kind: me.kind, publicKey: me.publicKey },
-        devices: list,
-      });
-    }
-    if (url.pathname === '/v1/me' && req.method === 'PUT') {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (url.pathname === '/v1/signout' && req.method === 'POST') {
-      devices.delete(me.id);
-      byToken.delete(me.token);
-      sockets.get(me.id)?.close(4001, 'removed');
-      sockets.delete(me.id);
-      broadcast(me.accountId, { t: 'devices' });
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    const delM = /^\/v1\/devices\/([\w-]+)$/.exec(url.pathname);
-    if (delM && req.method === 'DELETE') {
-      const target = devices.get(delM[1]);
-      if (!target || target.accountId !== me.accountId) return json(404, { error: 'no_such_device' });
-      devices.delete(target.id);
-      byToken.delete(target.token);
-      sockets.get(target.id)?.close(4001, 'removed');
-      sockets.delete(target.id);
-      broadcast(me.accountId, { t: 'devices' });
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    json(404, { error: 'not_found' });
-  });
-
-  const wss = new WebSocketServer({ noServer: true });
-  server.on('upgrade', (req, socket, head) => {
-    const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-    const me = m ? byToken.get(m[1]) : null;
-    if (!me) return socket.destroy();
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      sockets.set(me.id, ws);
-      const online = onlineFor(me.accountId);
-      ws.send(JSON.stringify({ t: 'hello', you: me.id, online }));
-      broadcast(me.accountId, { t: 'presence', online }, me.id);
-      ws.on('message', (raw) => {
-        const msg = JSON.parse(String(raw)) as { t?: string; to?: string; id?: string; data?: string };
-        if (msg.t === 'ping') return ws.send(JSON.stringify({ t: 'pong' }));
-        if (msg.t === 'send' && msg.to && typeof msg.data === 'string') {
-          const target = sockets.get(msg.to);
-          if (!target || target.readyState !== WebSocket.OPEN) {
-            return ws.send(JSON.stringify({ t: 'offline', to: msg.to, id: msg.id }));
-          }
-          target.send(JSON.stringify({ t: 'msg', from: me.id, id: msg.id, data: msg.data }));
-        }
-      });
-      ws.on('close', () => {
-        if (sockets.get(me.id) === ws) sockets.delete(me.id);
-        broadcast(me.accountId, { t: 'presence', online: onlineFor(me.accountId) }, me.id);
-      });
-    });
-  });
-
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    devices,
-    o,
-    close: async () => {
-      for (const ws of sockets.values()) ws.close();
-      wss.close();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-    },
-  };
-}
+import { startFakeRelay } from './fake-relay.mjs';
 
 async function waitFor<T>(fn: () => Promise<T | false | null | undefined>, timeoutMs = 5000): Promise<T> {
   const start = Date.now();
@@ -504,6 +300,49 @@ describe('remote desktop accounts (two computers)', () => {
     await reading;
     expect(got).toContain('data: changed data: made-up\n\n');
     expect(got).not.toContain('\ndata: made-up');
+  });
+
+  /** The lines of this computer's own event stream. */
+  const listen = async (app: { port: number; token: string }) => {
+    const ctl = new AbortController();
+    const r = await fetch(`http://127.0.0.1:${app.port}/api/events?t=${app.token}`, { signal: ctl.signal });
+    const got: string[] = [];
+    const reading = (async () => {
+      for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) got.push(...Buffer.from(chunk).toString('utf8').split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6)));
+    })().catch(() => undefined);
+    return { got, stop: () => (ctl.abort(), reading) };
+  };
+
+  it('tells a window that isn’t in an account that something changed there, not what, and not for every change', async () => {
+    const id = await join();
+    const work1 = await listen(work);
+    // A window that opens hears of every account once: it may have missed something.
+    await waitFor(async () => work1.got.includes('remote-changed ' + id));
+    await new Promise((r) => setTimeout(r, 1300));
+    work1.got.length = 0;
+    for (let i = 0; i < 10; i++) await callApp(home, 'POST', '/api/projects', { name: 'Secret plan ' + i });
+    await waitFor(async () => work1.got.includes('remote-changed ' + id));
+    await new Promise((r) => setTimeout(r, 1300));
+    const news = work1.got.filter((l) => l.startsWith('remote-changed'));
+    expect(news.length).toBeLessThanOrEqual(3);
+    expect(news.every((l) => l === 'remote-changed ' + id)).toBe(true);
+    expect(work1.got.join('\n')).not.toContain('Secret plan');
+    await work1.stop();
+  });
+
+  it('sends a small first copy to another computer, and everything after it', async () => {
+    const id = await join();
+    const { body: p } = await callApp(home, 'POST', '/api/projects', { name: 'Side Project' });
+    const few = await callApp(work, 'GET', `/api/r/${id}/state/window?recent=60&first=1`);
+    expect(few.body.partial).toBeUndefined();
+    expect(few.body.cursor).toBeTruthy();
+    for (let i = 0; i < 500; i++) home.store.data.messages.push({ id: 'x' + i, projectId: p.id, role: 'assistant', text: 'message ' + i, at: Date.now() });
+    home.store.changed();
+    const first = await callApp(work, 'GET', `/api/r/${id}/state/window?recent=60&first=1`);
+    expect(first.body).toMatchObject({ full: true, partial: true, cursor: '' });
+    expect(first.body.state.messages.map((m: { id: string }) => m.id)).toEqual(Array.from({ length: 30 }, (_, i) => 'x' + (470 + i)));
+    const all = await callApp(work, 'GET', `/api/r/${id}/state/window`);
+    expect(all.body.state.messages.length).toBeGreaterThanOrEqual(500);
   });
 
   it('marks a remote account live only after the host actually answers, flags pre-0.2.0 hosts, and cancels hung proxies on abort', async () => {

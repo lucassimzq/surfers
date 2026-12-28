@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createPortal } from 'react-dom';
 import type { Snapshot } from '../shared/types';
 import { cardFresh, cardWhy, linkState, prAge, prRef, type PrCard, type PrCardAnswer, type PrCardError, type PrLinkState, type PrRef } from '../shared/pr-link';
-import { api } from './api';
+import { api, getActiveRemote } from './api';
 import { copyToast, onLinkMenu } from './menu';
 import { Icon } from './ui';
 
@@ -37,6 +37,12 @@ export function knowPrs(snap: Pick<Snapshot, 'prs' | 'settings'> | null) {
   tracked = next;
   merged = new Set(snap?.settings?.mergedPrs);
   if (!snap) cards.clear();
+  tell();
+}
+
+/** Another profile shows: the cards its own GitHub sign-in may read aren't these. */
+export function forgetPrCards() {
+  cards.clear();
   tell();
 }
 
@@ -109,12 +115,14 @@ export function PrLink({ href, to, onLink, children }: { href: string; to: PrRef
 
 /** Asks the server for a card and keeps it. Undefined when it came, else why it didn't. */
 async function ask(to: PrRef, href: string): Promise<PrCardError | undefined> {
+  const profile = getActiveRemote();
   let a: PrCardAnswer;
   try {
     a = await api<PrCardAnswer>('GET', '/api/pr-card?url=' + encodeURIComponent(href), undefined, { timeoutMs: 20_000 });
   } catch {
     return 'unreachable';
   }
+  if (getActiveRemote() !== profile) return 'unreachable';
   if ('error' in a) return a.error;
   cards.set(to.key, { card: a.card, at: Date.now() - a.age });
   tell();

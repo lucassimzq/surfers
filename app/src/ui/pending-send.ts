@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Attachment, Message, Snapshot } from '../shared/types';
 import { leadMessages, taskMessages, threadMsgs } from './msg-index';
 import { snapNow } from './snap-now';
+import { getActiveRemote, onForgetProfile, runAs, type ProfileId } from './active-remote';
 
 /*
  * Your message shows in the chat the moment you press Enter, marked as sending, instead of after the round trip
@@ -15,6 +16,8 @@ import { snapNow } from './snap-now';
 
 export interface PendingSend {
   id: string;
+  /** The profile it was sent in: it shows there only, and Try again goes there. */
+  profile: ProfileId;
   chat: string;
   text: string;
   attachments?: Attachment[];
@@ -40,6 +43,18 @@ let list: PendingSend[] = [];
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 let n = 0;
+onForgetProfile((id) => {
+  list = list.filter((p) => p.profile !== id);
+  emit();
+});
+
+/** Those of the profile on screen. The same list back while nothing changed, as useSyncExternalStore needs. */
+let shownOf: { all: PendingSend[]; profile: ProfileId; mine: PendingSend[] } = { all: list, profile: null, mine: list };
+function mine(): PendingSend[] {
+  const profile = getActiveRemote();
+  if (shownOf.all !== list || shownOf.profile !== profile) shownOf = { all: list, profile, mine: list.every((p) => p.profile === profile) ? list : list.filter((p) => p.profile === profile) };
+  return shownOf.mine;
+}
 
 /** How many messages of yours the chat has in this snapshot (threads, for a group). */
 export function yoursIn(snap: Pick<Snapshot, 'messages' | 'threads'> & Partial<Pick<Snapshot, 'queued'>>, chat: string): number {
@@ -70,7 +85,7 @@ export function queuedIn(snap: Partial<Pick<Snapshot, 'queued'>>, p: PendingSend
  * threw). On success it stays until a snapshot has it (settleSends).
  */
 export async function sendShown<R>(snap: Pick<Snapshot, 'messages' | 'threads'> & Partial<Pick<Snapshot, 'queued'>>, chat: string, text: string, attachments: Attachment[] | undefined, run: () => Promise<R>): Promise<R> {
-  const p: PendingSend = { id: 'pending-' + ++n, chat, text, attachments: attachments?.length ? attachments : undefined, at: Date.now(), base: yoursIn(snap, chat) + list.filter((x) => x.chat === chat).length };
+  const p: PendingSend = { id: 'pending-' + ++n, profile: getActiveRemote(), chat, text, attachments: attachments?.length ? attachments : undefined, at: Date.now(), base: yoursIn(snap, chat) + mine().filter((x) => x.chat === chat).length };
   list = [...list, p];
   emit();
   const drop = () => {
@@ -87,11 +102,12 @@ export async function sendShown<R>(snap: Pick<Snapshot, 'messages' | 'threads'> 
   }
 }
 
-/** After each new snapshot is drawn: messages whose saved copy is there now leave the store. */
-export function settleSends(snap: Pick<Snapshot, 'messages' | 'threads'> & Partial<Pick<Snapshot, 'queued'>>, now = Date.now()) {
-  if (!list.length) return;
+/** After each new snapshot of a profile is drawn: its messages whose saved copy is there now leave the store. */
+export function settleSends(snap: Pick<Snapshot, 'messages' | 'threads'> & Partial<Pick<Snapshot, 'queued'>>, now = Date.now(), profile: ProfileId = getActiveRemote()) {
+  if (!list.some((p) => p.profile === profile)) return;
   const counts = new Map<string, number>();
   const next = list.filter((p) => {
+    if (p.profile !== profile) return true;
     // A tapped one still waiting for its answer, or not sent, stays however long that takes.
     if (p.key ? !!p.took && !p.failed && now - p.took > SEND_STALE_MS : now - p.at > SEND_STALE_MS) return false;
     if (!counts.has(p.chat)) counts.set(p.chat, yoursIn(snap, p.chat));
@@ -128,7 +144,7 @@ const put = (id: string, change: Partial<PendingSend>) => {
 /** Sends a tapped offer as your message. Resolves to what went wrong, if anything; the message then stays as not sent. */
 export async function sendTapped(tap: { chat: string; key: string; label: string; text: string; run: () => Promise<unknown>; away?: string }, snap: TapSnap | null = snapNow()): Promise<Error | undefined> {
   const from = snap || { messages: [], threads: [] };
-  const p: PendingSend = { id: 'pending-' + ++n, chat: tap.chat, text: tap.text, at: Date.now(), base: yoursIn(from, tap.chat) + list.filter((x) => x.chat === tap.chat).length, key: tap.key, label: tap.label, run: tap.run, hidden: !!tap.away || busyIn(from, tap.chat) };
+  const p: PendingSend = { id: 'pending-' + ++n, profile: getActiveRemote(), chat: tap.chat, text: tap.text, at: Date.now(), base: yoursIn(from, tap.chat) + mine().filter((x) => x.chat === tap.chat).length, key: tap.key, label: tap.label, run: tap.run, hidden: !!tap.away || busyIn(from, tap.chat) };
   list = [...list, p];
   emit();
   const e = await tryTapped(p);
@@ -138,7 +154,7 @@ export async function sendTapped(tap: { chat: string; key: string; label: string
 
 async function tryTapped(p: PendingSend): Promise<Error | undefined> {
   try {
-    await p.run!();
+    await runAs(p.profile, p.run!);
     put(p.id, { took: Date.now() });
     return undefined;
   } catch (e) {
@@ -161,7 +177,7 @@ export function dropPending(id: string): void {
 }
 
 /** The tapped offer a chat has on its way or not sent, if any. */
-export const tapPending = (chat: string): PendingSend | undefined => list.find((p) => p.chat === chat && !!p.key);
+export const tapPending = (chat: string): PendingSend | undefined => mine().find((p) => p.chat === chat && !!p.key);
 
 /** Whether the server's state has a tapped offer: by its key, in the chat or in the queue. */
 export const keyIn = (snap: TapSnap, key: string): boolean => {
@@ -177,7 +193,7 @@ const landedIn = (snap: TapSnap, p: PendingSend, have: number): boolean => (!!p.
 export const SENT_MS = 1600;
 const justSent = new Set<string>();
 
-export const usePendingList = (): PendingSend[] => useSyncExternalStore(subscribe, () => list);
+export const usePendingList = (): PendingSend[] => useSyncExternalStore(subscribe, mine);
 export const usePending = (id: string): PendingSend | undefined => useSyncExternalStore(subscribe, () => (isPendingId(id) ? list.find((p) => p.id === id) : undefined));
 export const useJustSent = (key?: string): boolean => useSyncExternalStore(subscribe, () => !!key && justSent.has(key));
 
@@ -187,7 +203,7 @@ export function clearPendingSends() {
 }
 
 /** The messages of yours still on their way in one chat, oldest first, outside React. */
-export const pendingIn = (chat: string): PendingSend[] => list.filter((p) => p.chat === chat);
+export const pendingIn = (chat: string): PendingSend[] => mine().filter((p) => p.chat === chat);
 
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 
@@ -198,12 +214,12 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
  * without settling in again.
  */
 export function usePendingSends(chat: string, snap: Pick<Snapshot, 'messages' | 'threads'> & Partial<Pick<Snapshot, 'queued'>>): { pending: PendingSend[]; landed: boolean } {
-  const all = useSyncExternalStore(subscribe, () => list);
+  const all = useSyncExternalStore(subscribe, mine);
   if (!all.some((p) => p.chat === chat)) return QUIET;
-  const mine = all.filter((p) => p.chat === chat);
+  const ours = all.filter((p) => p.chat === chat);
   const have = yoursIn(snap, chat);
-  const left = mine.filter((p) => !landedIn(snap, p, have));
-  return { pending: left.filter((p) => !p.hidden), landed: left.length < mine.length };
+  const left = ours.filter((p) => !landedIn(snap, p, have));
+  return { pending: left.filter((p) => !p.hidden), landed: left.length < ours.length };
 }
 const QUIET = { pending: [] as PendingSend[], landed: false };
 

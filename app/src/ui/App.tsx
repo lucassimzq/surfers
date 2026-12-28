@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { knowPrs } from './pr-link';
-import { createPortal } from 'react-dom';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forgetPrCards, knowPrs } from './pr-link';
+import { createPortal, flushSync } from 'react-dom';
 import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
 import { projectRunning } from '../shared/task-meta';
 import { showInSidebar } from '../shared/active-chats';
-import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
+import { api, apiFor, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError, type ProfileId } from './api';
+import { speaksFor } from './active-remote';
+import { ProfileKeeper } from './profiles';
+import { KeepPlaces } from './chat-place';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, NeedMark } from './ui';
@@ -16,7 +19,7 @@ import { appOwner, type BotApp } from '../shared/apps';
 import { TaskRows } from './task-list';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
-import { MenuHost, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
@@ -26,9 +29,10 @@ import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
+import { resetComputersForAccount } from './computers';
 import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
-import { closeArtifact, openArtifact, useOpenArtifact } from './artifact-window';
-import { D, EASE, reduced, usePresence } from './motion';
+import { closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
+import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
 import { spaceOf } from '../shared/spaces';
@@ -156,6 +160,44 @@ function readJson<T>(key: string, empty: T): T {
   }
 }
 
+/** How the window stood in a profile when you left it, so coming back is coming back to it. In memory only. */
+interface Place {
+  /** The profile that was drawn: a switch that came before this one was drawn leaves nothing to note. */
+  profile: ProfileId;
+  pid: string | null;
+  gid: string | null;
+  threadId: string | null;
+  taskId: string | null;
+  view: Exclude<View, 'settings'>;
+  taskComputerFor: string | null;
+  browser: boolean;
+  panel: { open: boolean; tab: PanelTab };
+  groupPanelOpen: boolean;
+  shut: SideSection[];
+  folded: string[];
+  unfolded: string[];
+  memOpen: string;
+  skillOpen: string;
+  newSince: { pid: string; at: number } | null;
+  art: OpenArtifact | null;
+}
+
+/** After a switch, how long new messages may take to come before what is on screen counts as read. */
+const CATCH_UP_MS = 3000;
+
+/** What this computer has going on, for the account switcher while you are in another account. */
+function statsOf(snap: Snapshot): { needs: number; working: number } {
+  let working = 0;
+  let needs = 0;
+  for (const t of snap.tasks) {
+    if (t.status === 'working') working++;
+    else if (needsNow(t, Date.now())) needs++;
+  }
+  for (const p of snap.projects) if (p.leadBusy) working++;
+  for (const m of snap.messages) if ((m.role === 'form' && m.form?.status === 'open') || m.blocked) needs++;
+  return { needs, working };
+}
+
 function clampSideW(w: number): number {
   return Math.max(SIDE_MIN_W, Math.min(SIDE_MAX_W, Math.round(w)));
 }
@@ -178,11 +220,17 @@ export function App() {
   // A group open in the sheet instead of a bot, and the thread open in it (null: its list of threads).
   const [gid, setGid] = useState<string | null>(recall('surfers-group'));
   // The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
-  const opened = useRef<Record<string, string>>(openedOnMac());
-  const [threadId, setThreadId] = useState<string | null>(() => (gid && opened.current[gid]) || null);
+  // Each profile has its own; only this computer's is saved, so another's ids never land in it.
+  const openedIn = useRef<Record<string, Record<string, string>>>({ local: openedOnMac() });
+  const [activeRemoteId, setActiveRemoteId] = useState<ProfileId>(null);
+  const lastKey = activeRemoteId || 'local';
+  const opened = (openedIn.current[lastKey] ||= {});
+  /** remember() for what belongs to this computer's own profile. Another account's lasts while the window is open. */
+  const keep = (key: string, value: string | null) => void (activeRemoteId || remember(key, value));
+  const [threadId, setThreadId] = useState<string | null>(() => (gid && opened[gid]) || null);
   // What fills the sheet besides the chat: Memory or Skills, opened from the side panel.
   const [view, setView] = useState<Exclude<View, 'settings'>>('chat');
-  const [taskId, setTaskId] = useState<string | null>(() => (!gid && pid && opened.current[pid]) || null);
+  const [taskId, setTaskId] = useState<string | null>(() => (!gid && pid && opened[pid]) || null);
   // Task panel showing its crew's computer screen (holds the taskId it was opened for, mirroring GroupMain).
   const [taskComputerFor, setTaskComputerFor] = useState<string | null>(null);
   // The sandbox lives in the side panel's Computer tab; Open large shows it in the chat's place.
@@ -211,7 +259,7 @@ export function App() {
   const foldSection = (x: SideSection) => {
     const next = shut.includes(x) ? shut.filter((y) => y !== x) : [...shut, x];
     setShut(next);
-    remember(SECTIONS_KEY, foldedRaw(next));
+    keep(SECTIONS_KEY, foldedRaw(next));
   };
   // Projects whose tasks you folded away while you were in them, and others whose tasks you opened from the list.
   const [folded, setFolded] = useState<string[]>(() => {
@@ -223,10 +271,10 @@ export function App() {
     return Array.isArray(v) ? v : [];
   });
   useEffect(() => {
-    remember(UNFOLDED_KEY, unfolded.length ? JSON.stringify(unfolded) : null);
+    keep(UNFOLDED_KEY, unfolded.length ? JSON.stringify(unfolded) : null);
   }, [unfolded]);
   useEffect(() => {
-    remember(FOLDED_KEY, folded.length ? JSON.stringify(folded) : null);
+    keep(FOLDED_KEY, folded.length ? JSON.stringify(folded) : null);
   }, [folded]);
   const [sideSnapZone, setSideSnapZone] = useState(false);
   useEffect(() => {
@@ -297,8 +345,8 @@ export function App() {
     }
   }, [artMode]);
   useEffect(() => {
-    remember('surfers-panel', panel.open ? 'open' : 'closed');
-    remember('surfers-panel-tab', panel.tab);
+    keep('surfers-panel', panel.open ? 'open' : 'closed');
+    keep('surfers-panel-tab', panel.tab);
   }, [panel]);
   // A memory file picked in the panel, for Memory to open; and the one it has open, for the panel to mark.
   const [memWant, setMemWant] = useState<{ id: string; n: number } | undefined>(undefined);
@@ -318,12 +366,17 @@ export function App() {
   // Your Surfers account: the welcome covers the window until this Mac is signed in (sign-in.tsx).
   const [relayView, setRelayView, relayError] = useRelay();
   const [remoteAccounts, refreshRemoteAccounts, upsertRemoteAccount] = useRemoteAccounts();
-  const [activeRemoteId, setActiveRemoteId] = useState<string | null>(null);
   const [remoteOffline, setRemoteOffline] = useState(false);
   const [remoteErr, setRemoteErr] = useState<RemoteLoadError | null>(null);
   const [addRemoteOpen, setAddRemoteOpen] = useState(false);
-  const localStats = useRef({ needs: 0, working: 0 });
-  const localCache = useRef<{ snap: Snapshot | null; acc: AccountsView | null }>({ snap: null, acc: null });
+  const [localStats, setLocalStats] = useState({ needs: 0, working: 0 });
+  const localAcc = useRef<AccountsView | null>(null);
+  // Just switched: what is new since you left hasn't come yet.
+  const [catchingUp, setCatchingUp] = useState(false);
+  // What is on screen is the copy kept of another computer, and that one hasn't answered since you came back.
+  const [behind, setBehind] = useState(false);
+  // What went wrong in a profile that wasn't on screen, or was still showing when you left it: said when you are back.
+  const heldErrors = useRef(new Map<ProfileId, string[]>());
   const activeRemote = activeRemoteId ? remoteAccounts.find((a) => a.id === activeRemoteId) || null : null;
   const [signSheet, setSignSheet] = useState(false);
   const closeSignSheet = useCallback(() => setSignSheet(false), []);
@@ -367,6 +420,13 @@ export function App() {
   }, [dismiss]);
   const pause = useCallback((id: number) => window.clearTimeout(timers.current.get(id)), []);
   const showToast = useCallback((text: string, o: ToastOpts = {}) => {
+    // It is about the profile you just left (its answer came after you switched): not over this one.
+    const other = speaksFor();
+    if (other) {
+      if (o.error) heldErrors.current.set(other.id, [...(heldErrors.current.get(other.id) || []), text]);
+      o.gone?.();
+      return 0;
+    }
     const id = ++toastId.current;
     // The same message again replaces the old one, unless either can be undone.
     for (const t of list.current) if (!t.leaving && t.text === text && !t.undo && !o.undo) dismiss(t.id);
@@ -378,6 +438,16 @@ export function App() {
     if (!o.error) arm(id, 6000);
     return id;
   }, [dismiss, arm]);
+  // You switch: every toast goes at once, settled for the profile it is about. Its failures wait there.
+  const putAwayToasts = useCallback((profile: ProfileId) => {
+    const live = list.current.filter((t) => !t.leaving);
+    list.current = [];
+    for (const t of live) window.clearTimeout(timers.current.get(t.id)), timers.current.delete(t.id);
+    const errors = live.filter((t) => t.error).map((t) => t.text);
+    if (errors.length) heldErrors.current.set(profile, errors);
+    live.forEach((t) => t.gone?.());
+    sync();
+  }, []);
   useEffect(() => setToaster({ show: showToast, close: (id) => dismiss(id) }), [showToast, dismiss]);
   // Leaving the app settles every Undo toast still showing.
   useEffect(() => {
@@ -391,22 +461,38 @@ export function App() {
   toastRef.current = showToast;
   const refreshRemoteRef = useRef(refreshRemoteAccounts);
   refreshRemoteRef.current = refreshRemoteAccounts;
-  const feed = useMemo(() => {
+  // Every profile you use keeps its own copy and place (profiles.ts); only the one on screen is drawn.
+  const keeper = useMemo(() => {
     let first = true;
-    return followState(
-      (next) => {
+    return new ProfileKeeper<Place>({
+      follow: (id, onSnap, onError, onAnswer) => followState(onSnap, onError, id, onAnswer),
+      onAnswer: (id) => id === getActiveRemote() && setBehind(false),
+      visible: () => document.visibilityState === 'visible',
+      onSnap: (id, next) => {
+        settleAnswers(openQuestionKeys(next), id);
+        if (!id) {
+          const now = statsOf(next);
+          setLocalStats((was) => (was.needs === now.needs && was.working === now.working ? was : now));
+        }
+        if (id !== getActiveRemote()) return settleSends(next, Date.now(), id);
         if (first) (first = false), preloadScreens();
-        if (!getActiveRemote()) localCache.current.snap = next;
-        settleAnswers(openQuestionKeys(next));
         keepSnap(next);
         setSnap(next);
         setLoadErr(null);
         setRemoteOffline(false);
         setRemoteErr(null);
       },
-      (e) => {
-        if (isAborted(e)) return;
-        if (getActiveRemote()) {
+      onDropped: (id) => {
+        delete openedIn.current[id];
+        heldErrors.current.delete(id);
+        if (id !== getActiveRemote()) return;
+        closeArtifact();
+        keepSnap(null);
+        setSnap(null);
+      },
+      onError: (id, e) => {
+        if (isAborted(e) || id !== getActiveRemote()) return;
+        if (id) {
           const b = (e as ApiError)?.body;
           if (b?.waiting) {
             void refreshRemoteRef.current();
@@ -426,72 +512,99 @@ export function App() {
         setLoadErr(e.message);
         toastRef.current(e.message, { error: true });
       },
-    );
+    });
   }, []);
   // Started here and stopped in the cleanup, so it starts again when React runs the effect again (StrictMode in dev).
   useEffect(() => {
-    feed.start();
-    return () => feed.stop();
-  }, [feed]);
-  const refresh = feed.now;
+    keeper.start();
+    return () => keeper.stop();
+  }, [keeper]);
+  // Before paint: an account that was signed out, or moved to another computer, never shows its old copy.
+  useLayoutEffect(() => keeper.setAccounts(remoteAccounts), [keeper, remoteAccounts]);
+  const refresh = keeper.refresh;
+  /** Does it only while this profile is still the one on screen, for what follows an answer. */
+  const ifStillHere = (fn: () => void) => () => void (getActiveRemote() === activeRemoteId && fn());
   const refreshAcc = useCallback(async () => {
     if (getActiveRemote()) return;
     const next = await localApi<AccountsView>('GET', '/api/accounts');
-    localCache.current.acc = next;
+    localAcc.current = next;
     if (!getActiveRemote()) setAcc(next);
   }, []);
 
+  // How the window stands now, for when you switch (set on every draw, below).
+  const placeNow = useRef<Place | null>(null);
   const switchAccount = useCallback(
-    (nextId: string | null) => {
-      if (nextId === activeRemoteId) return;
-      // What you tapped here goes to the computer you tapped it on.
+    (nextId: ProfileId) => {
+      const from = getActiveRemote();
+      if (nextId === from) return;
+      // What you tapped or undid here goes to the computer you did it on, and nothing of here stays over the other.
       flushTaps();
-      // Abort any hung remote proxy calls synchronously before touching React state, freeing browser connections at once.
+      putAwayToasts(from);
+      closeMenus();
+      // The last draw may still be of the profile before this one, when you switch twice in a blink.
+      const left = placeNow.current?.profile === from ? { ...placeNow.current, art: openNow() } : undefined;
+      // Stop the other computer's reads synchronously before touching React state, freeing browser connections at once.
       setActiveRemote(nextId);
-      setActiveRemoteId(nextId);
-      setRemoteOffline(false);
-      setRemoteErr(null);
-      setLoadErr(null);
-      if (!nextId) {
-        // Restore this computer's last snapshot synchronously so switching back to local never shows a loading screen.
-        if (localCache.current.snap) {
-          keepSnap(localCache.current.snap);
-          setSnap(localCache.current.snap);
-        }
-        if (localCache.current.acc) setAcc(localCache.current.acc);
-      } else {
-        setSnap(null);
-        setAcc(localCache.current.acc ? { ...ACC_PENDING, inApp: localCache.current.acc.inApp } : null);
-      }
-      setPid(nextId ? null : recall('surfers-project'));
-      setGid(nextId ? null : recall('surfers-group'));
-      setTaskId(null);
-      setThreadId(null);
-      setView('chat');
-      setBrowser(false);
-      setModal(null);
-      setPanel((p) => (p.open ? { ...p, open: false } : p));
-      setGroupPanelOpen(false);
-      closeArtifact();
-      feed.reset();
-      resetAgentsForAccount(!nextId);
-      if (!nextId) {
-        feed.poke();
-        refreshAcc().catch(() => {});
-      }
+      const { snap: had, place } = keeper.activate(nextId, left);
+      const back = place || null;
+      keepSnap(had);
+      forgetPrCards();
+      // All in one draw, so no frame ever shows one profile's chat beside the other's list.
+      flushSync(() => {
+        setActiveRemoteId(nextId);
+        setRemoteOffline(false);
+        setRemoteErr(null);
+        setLoadErr(null);
+        setSnap(had);
+        setAcc(nextId ? (localAcc.current ? { ...ACC_PENDING, inApp: localAcc.current.inApp } : null) : localAcc.current);
+        setPid(back ? back.pid : nextId ? null : recall('surfers-project'));
+        setGid(back ? back.gid : nextId ? null : recall('surfers-group'));
+        setTaskId(back ? back.taskId : null);
+        setThreadId(back ? back.threadId : null);
+        setView(back ? back.view : 'chat');
+        setBrowser(!!back?.browser);
+        setTaskComputerFor(back ? back.taskComputerFor : null);
+        setPanel((p) => back?.panel || (p.open ? { ...p, open: false } : p));
+        setGroupPanelOpen(!!back?.groupPanelOpen);
+        setShut(back ? back.shut : foldedSections(nextId ? null : recall(SECTIONS_KEY)));
+        setFolded(back ? back.folded : []);
+        setUnfolded(back ? back.unfolded : []);
+        setNewSince(back ? back.newSince : null);
+        setMemWant((w) => (back?.view === 'memory' && back.memOpen ? { id: back.memOpen, n: (w?.n || 0) + 1 } : undefined));
+        setSkillWant((w) => (back?.view === 'skills' && back.skillOpen ? { id: back.skillOpen, n: (w?.n || 0) + 1 } : undefined));
+        setModal(null);
+        setPalette(false);
+        setRenaming(null);
+        setViewingFile(null);
+        setInspecting(null);
+        setDeleteTarget(null);
+        setCatchingUp(!!had);
+        setBehind(!!nextId && !!had);
+        restoreArtifact(back ? back.art : null);
+        resetAgentsForAccount(false);
+        resetComputersForAccount();
+      });
+      // Coming back is not opening: it stands there, nothing slides or fades in. Again for what effects started.
+      if (had) settleMotion(), requestAnimationFrame(settleMotion);
+      for (const text of heldErrors.current.get(nextId) || []) showToast(text, { error: true });
+      heldErrors.current.delete(nextId);
     },
-    [activeRemoteId, feed, refreshAcc],
+    [keeper, putAwayToasts, showToast],
   );
 
   // If the active remote account was removed or revoked from the home computer, switch cleanly back to local.
   useEffect(() => {
-    if (activeRemoteId && !remoteAccounts.some((a) => a.id === activeRemoteId)) {
+    if (!activeRemoteId || remoteAccounts.some((a) => a.id === activeRemoteId)) return;
+    // After this draw is done: switching draws at once.
+    queueMicrotask(() => {
+      if (getActiveRemote() !== activeRemoteId) return;
       switchAccount(null);
       showToast('Disconnected from remote account');
-    }
+    });
   }, [activeRemoteId, remoteAccounts, switchAccount, showToast]);
 
-  const remoteStatus = activeRemote ? resolveRemoteStatus(activeRemote, { hasSnap: !!snap, offline: remoteOffline, err: remoteErr }) : null;
+  // A kept copy is shown while its computer is asked, but not once that one turns out not to answer.
+  const remoteStatus = activeRemote ? resolveRemoteStatus(activeRemote, { hasSnap: !!snap && !(behind && remoteErr), offline: remoteOffline, err: remoteErr }) : null;
   const remoteReadyKey =
     activeRemote && !activeRemote.waiting && !activeRemote.refused && activeRemote.host?.online && !activeRemote.host?.tooOld
       ? `${activeRemote.id}:${activeRemote.host.id}`
@@ -500,29 +613,36 @@ export function App() {
   // Subscribe to the active remote account's E2E event stream while viewing it.
   useEffect(() => {
     if (!token || !activeRemoteId) return;
-    setActiveRemote(activeRemoteId);
-    const stop = subscribeRemote(
+    return subscribeRemote(
       activeRemoteId,
       () => {
         setRemoteOffline(false);
         setRemoteErr(null);
-        feed.poke();
+        keeper.changed(activeRemoteId);
       },
       (off) => setRemoteOffline(off),
     );
-    return () => {
-      stop();
-    };
-  }, [activeRemoteId, feed]);
+  }, [activeRemoteId, keeper]);
 
-  // Fetch remote state & agents once the selected remote account is allowed and its host is online (and not too old).
+  // You are in a profile whose computer can answer (you switched, or it was allowed or came online): its copy is on
+  // screen already when it was kept, and only what is new is asked for. At launch the event stream asks (below).
+  const switched = useRef(false);
   useEffect(() => {
-    if (!token || !remoteReadyKey) return;
+    if (activeRemoteId) switched.current = true;
+    if (!token || !switched.current || (activeRemoteId && !remoteReadyKey)) return;
     setRemoteOffline(false);
     setRemoteErr(null);
-    feed.poke();
+    let on = true;
+    const done = () => on && setCatchingUp(false);
+    void keeper.refresh().then(done);
+    const t = window.setTimeout(done, CATCH_UP_MS);
     resetAgentsForAccount(true);
-  }, [remoteReadyKey, feed]);
+    if (!activeRemoteId) refreshAcc().catch(() => {});
+    return () => {
+      on = false;
+      clearTimeout(t);
+    };
+  }, [activeRemoteId, remoteReadyKey, keeper, refreshAcc]);
 
   // Safety guard so remote loading can never spin forever even if a transport request fails to settle.
   useEffect(() => {
@@ -535,20 +655,6 @@ export function App() {
     return () => clearTimeout(t);
   }, [remoteStatus, activeRemote?.id, activeRemote?.host?.id, activeRemote?.host?.name, activeRemote?.host?.appVersion, activeRemote?.label]);
 
-  // Track local needs/working counts while on local so the switcher shows them when viewing a remote account.
-  useEffect(() => {
-    if (activeRemoteId || !snap) return;
-    let working = 0;
-    let needs = 0;
-    for (const t of snap.tasks) {
-      if (t.status === 'working') working++;
-      else if (needsNow(t, Date.now())) needs++;
-    }
-    for (const p of snap.projects) if (p.leadBusy) working++;
-    for (const m of snap.messages) if ((m.role === 'form' && m.form?.status === 'open') || m.blocked) needs++;
-    localStats.current = { needs, working };
-  }, [activeRemoteId, snap]);
-
   useEffect(() => {
     if (!token) return;
     // A slow or failed answer is asked again later (the effect below), not a page error.
@@ -556,14 +662,24 @@ export function App() {
     // Every "changed" (and the stream's first message, when it opens or opens again) asks for what changed since
     // the window's cursor; a burst while a request is out is one more request. Coming back to the window checks too,
     // in case a message was missed while it slept. The window doesn't wait for accounts.
-    const look = () => document.visibilityState === 'visible' && feed.poke();
+    // The profiles you aren't in are only marked as changed; they are caught up now and then (profiles.ts).
+    const look = () => {
+      if (document.visibilityState === 'visible') keeper.feed.poke();
+      keeper.looked();
+    };
+    const far = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id !== getActiveRemote()) keeper.changed(id);
+    };
     document.addEventListener('visibilitychange', look);
-    const stop = subscribe(feed.poke, setDown);
+    window.addEventListener('surfers-remote-changed', far);
+    const stop = subscribe(() => keeper.changed(null), setDown);
     return () => {
       stop();
       document.removeEventListener('visibilitychange', look);
+      window.removeEventListener('surfers-remote-changed', far);
     };
-  }, [feed, refreshAcc]);
+  }, [keeper, refreshAcc]);
 
   const [viewingFile, setViewingFile] = useState<{ source: FileSource; file: ViewFile; projectId?: string } | null>(null);
   // In the Mac window, links meant for a new tab open in the default browser instead.
@@ -592,7 +708,8 @@ export function App() {
       dismiss(undefined, (t) => !!t.error);
       return true;
     } catch (e) {
-      showToast((e as Error).message, { error: true });
+      // A read dropped because you switched profiles didn't fail.
+      if (!isAborted(e)) showToast((e as Error).message, { error: true });
       return false;
     }
   }, [dismiss, showToast]);
@@ -610,7 +727,7 @@ export function App() {
     // If no group is open and no direct chat is visible/selected, land on the first group rather than a hidden group-only crew member.
     if (!group && !project && groups.length > 0) {
       setGid(groups[0].id);
-      remember('surfers-group', groups[0].id);
+      keep('surfers-group', groups[0].id);
       return;
     }
     if (project && project.id !== pid) setPid(project.id);
@@ -619,8 +736,8 @@ export function App() {
   // Without a thread, a group opens the thread you had open in it last.
   const pickGroup = (g: Group, th?: string | null) => {
     setGid(g.id);
-    remember('surfers-group', g.id);
-    setThreadId(th === undefined ? opened.current[g.id] || null : th);
+    keep('surfers-group', g.id);
+    setThreadId(th === undefined ? opened[g.id] || null : th);
     setGroupPanelOpen(false);
     setTaskId(null);
     setTaskComputerFor(null);
@@ -630,10 +747,10 @@ export function App() {
   const pick = (p: Project, atTaskId?: string | null) => {
     if (p.id !== pid) setNewSince(null);
     setGid(null);
-    remember('surfers-group', '');
+    keep('surfers-group', '');
     setGroupPanelOpen(false);
     setPid(p.id);
-    remember('surfers-project', p.id);
+    keep('surfers-project', p.id);
     // A crew's name means its chat: coming from elsewhere lands there, not in the task you last had open (its row in
     // the sidebar is one click away). Staying in the same crew keeps the open task unless one (or null) was asked for.
     // A plain chat (a crew with no repo) has no task to open.
@@ -662,11 +779,11 @@ export function App() {
     const at = gid || pid;
     if (!at) return;
     const open = gid ? threadId : taskId;
-    if ((opened.current[at] || null) === open) return;
-    if (open) opened.current[at] = open;
-    else delete opened.current[at];
-    remember(OPENED_KEY, JSON.stringify(opened.current));
-  }, [gid, pid, threadId, taskId]);
+    if ((opened[at] || null) === open) return;
+    if (open) opened[at] = open;
+    else delete opened[at];
+    keep(OPENED_KEY, JSON.stringify(opened));
+  }, [opened, gid, pid, threadId, taskId]);
   // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
   const showPanel = (tab: PanelTab) => {
     if (tab === 'computer') setBrowser(false);
@@ -854,10 +971,12 @@ export function App() {
   const [newSince, setNewSince] = useState<{ pid: string; at: number } | null>(null);
   const arrived = useRef('');
   useEffect(() => {
-    if (!project || !looking || !chatShown) {
+    // Just switched to this profile: once what is new has come, so it counts as new and gets its line.
+    if (!project || !looking || !chatShown || catchingUp) {
       arrived.current = '';
       return;
     }
+    const api = apiFor(activeRemoteId);
     if (arrived.current !== project.id) {
       arrived.current = project.id;
       setNewSince(leadNew ? { pid: project.id, at: project.seenAt ?? 0 } : (n) => (n?.pid === project.id ? n : null));
@@ -865,34 +984,41 @@ export function App() {
       if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
     if (leadNew || chatTasksNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
-  }, [project, looking, chatShown, leadNew, chatTasksNew]);
+  }, [activeRemoteId, catchingUp, project, looking, chatShown, leadNew, chatTasksNew]);
   // An open task counts as seen. That also brings back the chat of one resolved long ago (state-compact.ts).
   useEffect(() => {
-    if (!snap || !looking || !taskId) return;
+    if (!snap || !looking || !taskId || catchingUp) return;
     const t = snap.tasks.find((x) => x.id === taskId);
-    if (t && (t.archived || jobNew(t))) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
-  }, [snap, looking, taskId]);
+    if (t && (t.archived || jobNew(t))) void apiFor(activeRemoteId)('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
+  }, [activeRemoteId, catchingUp, snap, looking, taskId]);
   // Coming back to the window checks open pull requests now (one may have merged meanwhile), at most every 15 seconds.
   const prsChecked = useRef(0);
   useEffect(() => {
     if (!looking || Date.now() - prsChecked.current < 15_000) return;
     prsChecked.current = Date.now();
-    void api('POST', '/api/prs/refresh').catch(() => {});
+    void apiFor(activeRemoteId)('POST', '/api/prs/refresh').catch(() => {});
   }, [looking]);
 
   // Dialogs, Settings and the side panel stay a moment after closing so they can animate out.
   const [shownModal, modalClosing] = usePresence(modal, D.d1);
   const [panelShown] = usePresence(panel.open, D.d3);
-  // Notifications skip the chat you're looking at, so the server hears which one that is.
-  const viewingChat = looking && !modal && (focusTask || (chatShown && pid)) ? `${pid}:${focusTask || ''}` : '';
+  // Notifications skip the chat you're looking at, so the server hears which one that is: none of this computer's
+  // while you are in another account.
+  const viewingChat = !activeRemoteId && looking && !modal && (focusTask || (chatShown && pid)) ? `${pid}:${focusTask || ''}` : '';
   useEffect(() => {
     const [projectId, task] = viewingChat.split(':');
-    void api('POST', '/api/viewing', { looking: !!viewingChat, projectId: projectId || null, taskId: task || null }).catch(() => {});
+    void localApi('POST', '/api/viewing', { looking: !!viewingChat, projectId: projectId || null, taskId: task || null }).catch(() => {});
     // Told again after a reconnect: a restarted server starts out knowing nothing.
   }, [viewingChat, down]);
   // A click on a notification (or its Open or Review button): the app's shell brings the window up, the server says which chat.
+  const openAfter = useRef<Event | null>(null);
   useEffect(() => {
     const open = (e: Event) => {
+      // It is always about this computer's own chats: back to them first, then there.
+      if (activeRemoteId) {
+        openAfter.current = new CustomEvent('surfers-open', { detail: (e as CustomEvent).detail });
+        return switchAccount(null);
+      }
       const { projectId, taskId: task } = (e as CustomEvent<{ projectId: string; taskId?: string }>).detail;
       // A notification about a bot's work for a group thread opens that thread.
       const th = task ? snap?.threads?.find((x) => x.id === snap.tasks.find((t) => t.id === task)?.threadId) : undefined;
@@ -905,20 +1031,25 @@ export function App() {
       if (!snap?.projects.some((p) => p.id === projectId)) return;
       if (projectId !== pid) setNewSince(null);
       setPid(projectId);
-      remember('surfers-project', projectId);
+      keep('surfers-project', projectId);
       setModal(null);
       setView('chat');
       setBrowser(false);
       setTaskId(task && snap.tasks.some((t) => t.id === task) && chatShape(snap.projects.find((p) => p.id === projectId)) !== 'plain' ? task : null);
     };
     window.addEventListener('surfers-open', open);
+    const waiting = openAfter.current;
+    if (waiting && !activeRemoteId && snap) {
+      openAfter.current = null;
+      open(waiting);
+    }
     return () => window.removeEventListener('surfers-open', open);
-  }, [snap, pid]);
+  }, [snap, pid, activeRemoteId, switchAccount]);
   // What the window hands down keeps one identity while only the window's own state changes (the side panel opening,
   // a dialog), so the chats, which are memoised, don't render all their messages again. Its actions call the newest ones.
   // Messages you sent that this snapshot has now leave the store, after the chat drew the saved copies in their place.
   useEffect(() => {
-    if (snap) settleSends(snap);
+    if (snap) settleSends(snap, Date.now(), activeRemoteId);
   }, [snap]);
   // Accounts that haven't answered are asked again, a little later each time; and again when the server says they
   // changed (a GitHub sign-in finished elsewhere).
@@ -952,6 +1083,8 @@ export function App() {
   const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
   // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
   useMinute();
+
+  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, panel, groupPanelOpen, shut, folded, unfolded, memOpen, skillOpen, newSince, art: null };
 
   if (!token) {
     return (
@@ -988,6 +1121,8 @@ export function App() {
     remoteAccount: activeRemote,
     switchAccount,
     openTask: (id, opts) => {
+      // Something you started in a profile you have left since: it doesn't open over this one.
+      if (speaksFor()) return;
       setView('chat');
       setBrowser(false);
       // A bot's work for a group thread stays hidden: opening it opens its thread instead.
@@ -997,9 +1132,9 @@ export function App() {
       if (th && g) return pickGroup(g, th.id);
       if (t && (gid || t.projectId !== pid)) {
         setGid(null);
-        remember('surfers-group', '');
+        keep('surfers-group', '');
         setPid(t.projectId);
-        remember('surfers-project', t.projectId);
+        keep('surfers-project', t.projectId);
       }
       // A plain chat (a crew with no repo) has no task to open: its work shows in the chat, so the chat opens.
       if (t && !opts?.steps && !opts?.computer && plainTask(t, snapNow.projects.find((x) => x.id === t.projectId))) {
@@ -1040,6 +1175,8 @@ export function App() {
         if (tid) q.set('taskId', tid);
         if (groupId) q.set('groupId', groupId);
         const info = await api<{ path: string; size: number }>('GET', `/api/chat-file/info?${q.toString()}`);
+        // Its profile isn't on screen any more: nothing of it opens over this one.
+        if (getActiveRemote() !== activeRemoteId) return;
         if (viewsInApp(info.path)) {
           setViewingFile({ source: chatFileSource(scope), file: { path: info.path, size: info.size }, projectId });
         } else {
@@ -1095,6 +1232,7 @@ export function App() {
       done: `Deleted ${p.name}`,
       run: async () => {
         await api('DELETE', `/api/projects/${p.id}`);
+        if (getActiveRemote() !== activeRemoteId) return;
         if (pid === p.id) {
           setTaskId(null);
           setBrowser(false);
@@ -1115,7 +1253,7 @@ export function App() {
       else if (groups[0]) pickGroup(groups[0]);
       else {
         setPid(null);
-        remember('surfers-project', '');
+        keep('surfers-project', '');
       }
     }
     withUndo(`Hid ${p.name} from sidebar`, {
@@ -1279,7 +1417,7 @@ export function App() {
   };
   // What the closed sidebar's button says: what waits on you anywhere, here or on another account, and how much is new.
   const sideSays = () => {
-    const elsewhere = (activeRemoteId ? localStats.current.needs : 0) + remoteAccounts.reduce((n, a) => n + (a.id === activeRemoteId ? 0 : a.summary?.needs || 0), 0);
+    const elsewhere = (activeRemoteId ? localStats.needs : 0) + remoteAccounts.reduce((n, a) => n + (a.id === activeRemoteId ? 0 : a.summary?.needs || 0), 0);
     return { waiting: sideItems.filter(itemNeeds).length + elsewhere, fresh: sideItems.reduce((n, x) => n + itemNew(x), 0) };
   };
   nav.current = {
@@ -1479,20 +1617,18 @@ export function App() {
             <AccountSwitcher
               accounts={remoteAccounts}
               activeId={activeRemoteId}
-              activeStatus={remoteStatus}
+              activeStatus={remoteStatus === 'live' && behind && !catchingUp ? 'loading' : remoteStatus}
               localLabel={localLabel}
-              localNeeds={localStats.current.needs}
-              localWorking={localStats.current.working}
+              localNeeds={localStats.needs}
+              localWorking={localStats.working}
               onPick={switchAccount}
               onPickHost={(id, hostId) =>
                 void localApi('PATCH', `/api/remote-accounts/${id}`, { pickedHostId: hostId })
                   .then(() => {
-                    setRemoteErr(null);
-                    setRemoteOffline(false);
-                    setSnap(null);
+                    // Another computer has other chats: nothing of the old one's stays.
+                    if (id === getActiveRemote()) setRemoteErr(null), setRemoteOffline(false), keepSnap(null), setSnap(null);
                     void refreshRemoteAccounts();
-                    feed.reset();
-                    feed.poke();
+                    keeper.restart(id);
                   })
                   .catch((e) => showToast((e as Error).message, { error: true }))
               }
@@ -1569,7 +1705,8 @@ export function App() {
           ) : (
             <>
               <div className="side-scroll" ref={sideList}>
-                {sideAll}
+                {/* One per profile, so no row, rename or "Show all" carries over to the other. */}
+                <Fragment key={lastKey}>{sideAll}</Fragment>
               </div>
               <NeedsBelow list={sideScroll} />
             </>
@@ -1600,6 +1737,9 @@ export function App() {
         }}
       />}
 
+      <KeepPlaces profile={activeRemoteId} shown={!remoteNotLive} />
+      {/* One per profile: nothing a screen holds by itself (a menu, half an answer, a request) goes over to the other. */}
+      <Fragment key={lastKey}>
       {remoteNotLive && activeRemote && remoteStatus === 'loading' ? (
         <main className="main ra-loading" data-remote-state="loading">
           <div className="welcome ra-loading-box" style={{ height: '100%', maxWidth: 'none' }}>
@@ -1616,17 +1756,13 @@ export function App() {
           onRetry={() => {
             setRemoteErr(null);
             setRemoteOffline(false);
-            void localApi('POST', `/api/remote-accounts/${activeRemote.id}/reconnect`)
-              .then(() => {
-                void refreshRemoteAccounts();
-                feed.reset();
-                feed.poke();
-              })
-              .catch(() => {
-                void refreshRemoteAccounts();
-                feed.reset();
-                feed.poke();
-              });
+            const again = () => {
+              void refreshRemoteAccounts();
+              // With a copy of it, only what is new; without one, from the start (the first try may still hang).
+              if (keeper.peek(activeRemote.id)?.snap) keeper.changed(activeRemote.id);
+              else keeper.restart(activeRemote.id);
+            };
+            void localApi('POST', `/api/remote-accounts/${activeRemote.id}/reconnect`).then(again, again);
           }}
           onBackLocal={() => switchAccount(null)}
         />
@@ -1736,7 +1872,7 @@ export function App() {
           onClose={() => setModal(null)}
           onCreated={(p) => {
             setModal(null);
-            void refresh().then(() => pick(p));
+            void refresh().then(ifStillHere(() => pick(p)));
           }}
         />
       )}
@@ -1748,7 +1884,7 @@ export function App() {
           onClose={() => setModal(null)}
           onSaved={(g) => {
             setModal(null);
-            void refresh().then(() => pickGroup(g, shownModal === 'groupsettings' ? threadId : null));
+            void refresh().then(ifStillHere(() => pickGroup(g, shownModal === 'groupsettings' ? threadId : null)));
           }}
         />
       )}
@@ -1759,13 +1895,14 @@ export function App() {
           closing={modalClosing}
           onClose={() => setModal(null)}
           onDeleted={() => {
+            if (getActiveRemote() !== activeRemoteId) return;
             const deletedId = deleteTarget.id;
             setModal(null);
             setDeleteTarget(null);
             setGroupPanelOpen(false);
             if (gid === deletedId) {
               setGid(null);
-              remember('surfers-group', '');
+              keep('surfers-group', '');
               setThreadId(null);
             }
             void refresh();
@@ -1776,6 +1913,7 @@ export function App() {
       {shownModal === 'settings' && <Settings ctx={ctx} closing={modalClosing} section={setSec} onSection={setSetSec} onClose={() => setModal(null)} />}
       <ConnectHost ctx={ctx} />
       <FindBar />
+      </Fragment>
       {palette && (
         <Palette
           ctx={ctx}
@@ -1809,14 +1947,18 @@ export function App() {
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => !list.current.find((t) => t.id === id)?.error && arm(id, 3000)} />
       {/* First run: one screen with everything filled in, until Start or Skip (setup.tsx). */}
       {!activeRemote && showSetupScreen(snapNow.settings, projects.length, groups.length) &&
-        (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(() => pick(p))} /> : null)}
+        (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(ifStillHere(() => pick(p)))} /> : null)}
       {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
       {addRemoteOpen && (
         <AddRemoteAccountDialog
           onClose={() => setAddRemoteOpen(false)}
           onAdded={(added) => {
-            setAddRemoteOpen(false);
-            upsertRemoteAccount(added);
+            // Before the switch, which draws at once: the dialog would still be over it, and an account that isn't in
+            // the list yet counts as removed.
+            flushSync(() => {
+              setAddRemoteOpen(false);
+              upsertRemoteAccount(added);
+            });
             switchAccount(added.id);
             void refreshRemoteAccounts();
           }}

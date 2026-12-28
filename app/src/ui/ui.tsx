@@ -15,6 +15,7 @@ import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
 import { lastSent, rememberSent } from './last-sent';
+import { getActiveRemote, scoped } from './active-remote';
 import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import { REACTIONS } from '../shared/reactions';
@@ -1037,7 +1038,7 @@ export function Composer({
   onSchedule,
   openTasks,
   disabled,
-  draftKey,
+  draftKey: chatKey,
   projectId,
   next,
   busy,
@@ -1077,6 +1078,9 @@ export function Composer({
     spans: (text: string) => { from: number; to: number }[];
   };
 }) {
+  // The profile this box was opened in: a send that fails after you switched gives the draft back to its own box.
+  const [profile] = useState(getActiveRemote);
+  const draftKey = scoped(chatKey, profile);
   const { text, files } = useDraft(draftKey);
   const [mq, setMq] = useState<MentionQuery | null>(null);
   const [mhi, setMhi] = useState(0);

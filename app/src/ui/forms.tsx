@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormDraftAnswer, FormQuestion, Message } from '../shared/types';
 import { answerText, answersFrom, draftOf, questionsOf } from '../shared/forms';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, apiFor, getActiveRemote } from './api';
 import { Icon } from './ui';
 import { useAutoHeight } from './motion';
 
@@ -44,6 +44,7 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
   const [draftFails, setDraftFails] = useState(0);
   const edited = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const unsaved = useRef<() => void>();
   const latest = useRef({ draft, step });
   latest.current = { draft, step };
 
@@ -57,16 +58,20 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
 
   const save = (d: Draft, s: number) => {
     clearTimeout(timer.current);
-    timer.current = setTimeout(
-      () =>
-        void api('POST', `/api/forms/${m.id}/draft`, { draft: d, step: s }).then(
-          () => setDraftFails(0),
-          () => setDraftFails((n) => n + 1),
-        ),
-      500,
-    );
+    // The profile it is filled in, for a save that goes as you switch to another.
+    const send = apiFor(getActiveRemote());
+    unsaved.current = () => {
+      unsaved.current = undefined;
+      clearTimeout(timer.current);
+      void send('POST', `/api/forms/${m.id}/draft`, { draft: d, step: s }).then(
+        () => setDraftFails(0),
+        () => setDraftFails((n) => n + 1),
+      );
+    };
+    timer.current = setTimeout(() => unsaved.current?.(), 500);
   };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // Leaving the chat saves what you just filled in, rather than dropping it.
+  useEffect(() => () => unsaved.current?.(), []);
 
   const set = (id: string, a: FormDraftAnswer) => {
     edited.current = Date.now();
@@ -91,6 +96,7 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
   const send = async () => {
     if (sending) return;
     clearTimeout(timer.current);
+    unsaved.current = undefined;
     setSending(true);
     const ok = await ctx.run(() => api('POST', `/api/forms/${m.id}/answer`, { draft }));
     setSending(false);

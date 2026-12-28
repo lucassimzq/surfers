@@ -32,7 +32,7 @@ import { SHOW_IN_FINDER, drag } from './platform';
 
 export type ArtifactMode = 'split' | 'pip' | 'full';
 
-interface OpenArtifact {
+export interface OpenArtifact {
   id: string;
   chat: string;
   mode: ArtifactMode;
@@ -65,6 +65,8 @@ export const openArtifact = (m: Message, chat = chatOf(m), how: 'press' | 'auto'
 };
 
 export const closeArtifact = () => set(null);
+/** Back as it was, when its profile shows again. */
+export const restoreArtifact = (was: OpenArtifact | null) => set(was);
 
 /**
  * The PR workspace (pr-workspace.tsx) opens in the artifact's place, under this id: the same split beside the chat,

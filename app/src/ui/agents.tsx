@@ -4,7 +4,8 @@ import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, isOpencodeAge
 import { accountLine, needsNewKey, sameAccount, signInAgainWords, signOutWords, workingOn, type SignInWords } from '../shared/ai-account';
 import { API_PRESETS, isLocalUrl, modelsAfterTest } from '../shared/api-presets';
 import type { Ctx } from './App';
-import { api, getActiveRemote, isAborted } from './api';
+import { api, getActiveRemote, isAborted, type ProfileId } from './api';
+import { onForgetProfile, speaksFor } from './active-remote';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, onMenu, openMenuUnder, toast, toastError, type MenuItem } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
@@ -51,7 +52,9 @@ const PLAN: Partial<Record<AgentId, { button: string; text: string; label?: stri
  * and goes once more after.
  */
 let agentsView: AgentsView | null = null;
-let localAgentsCache: AgentsView | null = null;
+/** Each profile's own, so switching shows it at once while it is asked again. */
+const agentsKept = new Map<ProfileId, AgentsView>();
+onForgetProfile((id) => agentsKept.delete(id));
 let agentsError: string | null = null;
 let agentUsers = 0;
 let loading: Promise<void> | null = null;
@@ -69,21 +72,17 @@ const agentsChanged = () => {
   if ((!busy || !agentUsers) && pollTimer !== undefined) (clearInterval(pollTimer), (pollTimer = undefined));
 };
 function setAgentsView(v: AgentsView) {
+  // An answer that comes after you switched belongs to the profile it was asked in.
+  const other = speaksFor();
+  agentsKept.set(other ? other.id : getActiveRemote(), v);
+  if (other) return;
   saySignedIn(v);
-  if (!getActiveRemote()) localAgentsCache = v;
   agentsView = v;
   agentsError = null;
   agentsChanged();
 }
 export function resetAgentsForAccount(fetchNow = true): void {
-  if (!getActiveRemote()) {
-    agentsView = localAgentsCache;
-    agentsError = null;
-    agentsChanged();
-    if (fetchNow) void loadAgents();
-    return;
-  }
-  agentsView = null;
+  agentsView = agentsKept.get(getActiveRemote()) || null;
   agentsError = null;
   agentsChanged();
   if (fetchNow) void loadAgents();

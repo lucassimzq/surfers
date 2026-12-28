@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
+import { forgetIn, onForgetProfile, scoped } from './active-remote';
 
 /*
  * An open job (a task) on the Mac: the notes you left on lines of its changes that haven't been sent yet (shared by
- * the diff and the message box), and replying to a job from its crew's chat.
+ * the diff and the message box), and replying to a job from its crew's chat. Kept per profile (scoped()).
  */
 
 /** A note on one line of a job's changes. */
@@ -15,23 +16,25 @@ const EMPTY: LineNote[] = [];
 const changed = () => noteSubs.forEach((f) => f());
 
 export function addNote(taskId: string, n: Omit<LineNote, 'id'>) {
-  const list = notes.get(taskId) || [];
-  notes.set(taskId, [...list, { ...n, id: Math.random().toString(36).slice(2, 10) }]);
+  const key = scoped(taskId);
+  const list = notes.get(key) || [];
+  notes.set(key, [...list, { ...n, id: Math.random().toString(36).slice(2, 10) }]);
   changed();
 }
 
 export function dropNote(taskId: string, id: string) {
-  notes.set(taskId, (notes.get(taskId) || []).filter((n) => n.id !== id));
+  notes.set(scoped(taskId), (notes.get(scoped(taskId)) || []).filter((n) => n.id !== id));
   changed();
 }
 
 export function clearNotes(taskId: string) {
-  notes.delete(taskId);
+  notes.delete(scoped(taskId));
   changed();
 }
 
 export function useNotes(taskId: string | undefined): LineNote[] {
-  return useSyncExternalStore(subNotes, () => (taskId && notes.get(taskId)) || EMPTY);
+  const key = taskId && scoped(taskId);
+  return useSyncExternalStore(subNotes, () => (key && notes.get(key)) || EMPTY);
 }
 
 /** The notes as one message to the crew: each with its file, line and the code it is about. */
@@ -50,11 +53,14 @@ const replySubs = new Set<() => void>();
 const subReplies = (f: () => void) => (replySubs.add(f), () => void replySubs.delete(f));
 
 export function setReplyTo(projectId: string, taskId: string) {
-  if (taskId) replies.set(projectId, taskId);
-  else replies.delete(projectId);
+  if (taskId) replies.set(scoped(projectId), taskId);
+  else replies.delete(scoped(projectId));
   replySubs.forEach((f) => f());
 }
 
 export function useReplyTo(projectId: string): string {
-  return useSyncExternalStore(subReplies, () => replies.get(projectId) || '');
+  const key = scoped(projectId);
+  return useSyncExternalStore(subReplies, () => replies.get(key) || '');
 }
+
+onForgetProfile((id) => (forgetIn(notes, id), forgetIn(replies, id)));

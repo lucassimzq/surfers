@@ -1,3 +1,5 @@
+import { forgetIn, onForgetProfile, scoped, type ProfileId } from './active-remote';
+
 /** Reads a key from localStorage, returning null when unavailable. */
 export function recall(key: string): string | null {
   try {
@@ -13,6 +15,19 @@ export function remember(key: string, value: string | null): void {
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
   } catch {}
+}
+
+/** What another computer's account keeps of these: in memory only, because nothing of it is saved on this computer. */
+const elsewhere = new Map<string, string>();
+onForgetProfile((id) => forgetIn(elsewhere, id));
+
+/** recall() for one profile's own things (which sections you folded): never another's. */
+export const recallFor = (profile: ProfileId, key: string): string | null => (profile ? elsewhere.get(scoped(key, profile)) ?? null : recall(key));
+
+export function rememberFor(profile: ProfileId, key: string, value: string | null): void {
+  if (!profile) return remember(key, value);
+  if (value) elsewhere.set(scoped(key, profile), value);
+  else elsewhere.delete(scoped(key, profile));
 }
 
 /**

@@ -7,7 +7,8 @@ import { Num } from './num';
 import { Badge, Icon, JobMark } from './ui';
 import { deleteTask, taskMenu, useMinute } from './views';
 import { cmd } from './platform';
-import { recall, remember } from './storage';
+import { getActiveRemote } from './active-remote';
+import { recallFor, rememberFor } from './storage';
 import { askOf, taskMeta } from '../shared/task-meta';
 import { replyText } from '../shared/reply-text';
 import { clip, dayMonthOf, timeOf } from '../shared/format';
@@ -25,7 +26,7 @@ const FOLDS_KEY = 'surfers-sections';
 /** The projects whose idle and resolved tasks you opened, as `<id>:rest`: false (not folded). */
 function readFolds(): Record<string, boolean> {
   try {
-    const v = JSON.parse(recall(FOLDS_KEY) || '{}');
+    const v = JSON.parse(recallFor(getActiveRemote(), FOLDS_KEY) || '{}');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
     return {};
@@ -94,7 +95,7 @@ export function TaskRows({ ctx, project, tasks, newIn, only }: { ctx: Ctx; proje
   const foldRest = () => {
     const next = { ...folds, [restKey]: restOpen };
     setFolds(next);
-    remember(FOLDS_KEY, JSON.stringify(next));
+    rememberFor(getActiveRemote(), FOLDS_KEY, JSON.stringify(next));
   };
   const finished = finishedIdle(by.idle, ctx.snap.prs);
   const resolveFinished = () =>
