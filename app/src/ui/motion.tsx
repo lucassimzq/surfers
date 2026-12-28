@@ -16,6 +16,21 @@ export function reduced(): boolean {
 }
 
 /**
+ * Everything on its way in is there at once: for a page you come back to rather than open (another profile, App.tsx).
+ * What loops goes on. Asked for right after drawing, so nothing has moved on screen yet.
+ */
+export function settleMotion() {
+  for (const a of document.getAnimations?.() || []) {
+    if (!Number.isFinite(Number(a.effect?.getComputedTiming().endTime ?? Infinity))) continue;
+    try {
+      a.finish();
+    } catch {
+      // One that can't finish (playing backwards from nowhere) is left alone.
+    }
+  }
+}
+
+/**
  * Keeps something on screen for a moment after it is closed, so it can animate out.
  * Returns the value to render (the last open one while closing) and whether it is closing.
  */

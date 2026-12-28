@@ -7,7 +7,8 @@ import { Num } from './num';
 import { Badge, Icon, JobMark } from './ui';
 import { deleteTask, taskMenu, useMinute } from './views';
 import { cmd } from './platform';
-import { recall, remember } from './storage';
+import { getActiveRemote } from './active-remote';
+import { recallFor, rememberFor } from './storage';
 import { askOf, taskMeta } from '../shared/task-meta';
 import { replyText } from '../shared/reply-text';
 import { dayMonthOf, timeOf } from '../shared/format';
@@ -25,7 +26,7 @@ const FOLDS_KEY = 'surfers-sections';
 /** Which sections you folded or opened, by project; anything not in it is as it starts. */
 function readFolds(): Record<string, boolean> {
   try {
-    const v = JSON.parse(recall(FOLDS_KEY) || '{}');
+    const v = JSON.parse(recallFor(getActiveRemote(), FOLDS_KEY) || '{}');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch {
     return {};
@@ -97,7 +98,7 @@ export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project
   const fold = (s: Section) => {
     const next = { ...folds, [`${project.id}:${s}`]: !isFolded(s) };
     setFolds(next);
-    remember(FOLDS_KEY, JSON.stringify(next));
+    rememberFor(getActiveRemote(), FOLDS_KEY, JSON.stringify(next));
   };
   const finished = finishedIdle(by.idle, ctx.snap.prs);
   const resolveFinished = () =>

@@ -159,6 +159,7 @@ class RemoteAccountLink {
     private onPersist: () => void,
     private onChange: () => void,
     private onRevoked: (id: string) => void,
+    private onNews: (id: string) => void,
   ) {}
 
   private tokenKey(): `remote-relay-token-${string}` {
@@ -307,6 +308,8 @@ class RemoteAccountLink {
   }
 
   private emitSse(line: string): void {
+    // The windows showing this account hear every event; those that only keep a copy of it, that something changed.
+    if (line === 'changed') this.onNews(this.saved.id);
     // One event is one line: a line break from the other computer must not start another event.
     const one = line.replace(/[\r\n]+/g, ' ');
     for (const c of this.sseClients) if (!c.writableEnded) c.write(`data: ${one}\n\n`);
@@ -782,6 +785,8 @@ class RemoteAccountLink {
 export class RemoteAccounts {
   private links = new Map<string, RemoteAccountLink>();
   onChange = () => {};
+  /** Something changed in this account's state, on its own computer. */
+  onNews: (id: string) => void = () => {};
   counts: () => Promise<RelayCounts> = async () => ({});
   excludeDeviceId: () => string | undefined = () => undefined;
 
@@ -832,6 +837,7 @@ export class RemoteAccounts {
         this.save();
         this.onChange();
       },
+      (id) => this.onNews(id),
     );
   }
 

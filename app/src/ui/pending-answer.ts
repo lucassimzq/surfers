@@ -1,10 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { getActiveRemote, profileOf, scoped, type ProfileId } from './active-remote';
 
 /**
  * Answers you tapped that the screen hasn't caught up with yet, keyed by question id. A tapped answer shows as
  * sending right away and stays that way until the question leaves the app's state, so a second tap can't hit
  * "already answered". Only a failed send brings the buttons back. The same question shows in several places
- * (the board, the task, a group thread), so this lives outside any one component.
+ * (the board, the task, a group thread), so this lives outside any one component. Kept per profile (scoped()).
  */
 const pending = new Map<string, { answer: string; at: number }>();
 const listeners = new Set<() => void>();
@@ -18,9 +19,10 @@ const emit = () => {
 };
 
 export function pendingAnswer(questionId: string): string | undefined {
-  const p = pending.get(questionId);
+  const key = scoped(questionId);
+  const p = pending.get(key);
   if (p && Date.now() - p.at > PENDING_STALE_MS) {
-    pending.delete(questionId);
+    pending.delete(key);
     return undefined;
   }
   return p?.answer;
@@ -35,26 +37,27 @@ export const alreadyAnswered = (e: unknown) => /already answered|nothing to answ
  */
 export async function sendAnswer(questionId: string, answer: string, send: () => Promise<unknown>, onError: (e: Error) => void): Promise<boolean> {
   if (pendingAnswer(questionId) !== undefined) return false;
-  pending.set(questionId, { answer, at: Date.now() });
+  const key = scoped(questionId);
+  pending.set(key, { answer, at: Date.now() });
   emit();
   try {
     await send();
     return true;
   } catch (e) {
     if (alreadyAnswered(e)) return true;
-    pending.delete(questionId);
+    pending.delete(key);
     emit();
     onError(e as Error);
     return false;
   }
 }
 
-/** Forgets answers whose question is no longer open, so a new question with buttons starts fresh. */
-export function settleAnswers(openQuestionIds: Iterable<string>): void {
-  const open = new Set(openQuestionIds);
+/** Forgets a profile's answers whose question is no longer open, so a new question with buttons starts fresh. */
+export function settleAnswers(openQuestionIds: Iterable<string>, profile: ProfileId = getActiveRemote()): void {
+  const open = new Set([...openQuestionIds].map((id) => scoped(id, profile)));
   let changed = false;
   for (const id of [...pending.keys()]) {
-    if (!open.has(id)) {
+    if (profileOf(id) === profile && !open.has(id)) {
       pending.delete(id);
       changed = true;
     }
@@ -73,7 +76,7 @@ export function usePendingAnswer(questionId: string | undefined): string | undef
   const answer = questionId ? pendingAnswer(questionId) : undefined;
   useEffect(() => {
     if (!questionId || answer === undefined) return;
-    const p = pending.get(questionId);
+    const p = pending.get(scoped(questionId));
     const left = p ? PENDING_STALE_MS - (Date.now() - p.at) + 50 : 0;
     const id = setTimeout(emit, Math.max(0, left));
     return () => clearTimeout(id);

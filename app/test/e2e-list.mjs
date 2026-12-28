@@ -50,6 +50,7 @@ export const E2E = {
   'plus-menu': { covers: ['ui/usage.tsx', 'ui/side-dock.tsx', 'ui/menu.tsx'], needs: 'chrome' },
   'pr-link': { covers: ['ui/pr-link.tsx', 'ui/task-prs.tsx', 'shared/pr-link.ts', 'shared/links.ts', 'server/pr-cards.ts'] },
   'pr-workspace': { covers: ['ui/pr-workspace.tsx', 'ui/task-prs.tsx', 'ui/pr-ask.ts', 'ui/review-colour.ts', 'shared/pr-*.ts'] },
+  'profile-switch': { covers: ['ui/profiles.ts', 'ui/chat-place.tsx', 'ui/active-remote.ts', 'ui/api.ts', 'ui/remote-accounts.tsx', 'ui/live-text.ts', 'ui/pending-send.ts', 'ui/storage.ts', 'server/state-delta.ts', 'server/remote-accounts.ts'] },
   progress: { covers: ['ui/runs.tsx', 'shared/progress.ts'] },
   relay: { covers: ['server/relay-link.ts'], byName: 'needs `make relay-dev` running (make relay-e2e)' },
   'remote-accounts': { covers: ['ui/remote-accounts.tsx', 'ui/active-remote.ts', 'ui/surf.tsx', 'server/remote-accounts.ts', 'server/relay-link.ts'], needs: 'relay' },

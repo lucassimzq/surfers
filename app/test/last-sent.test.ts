@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getActiveRemote, setActiveRemote } from '../src/ui/active-remote';
+import { scoped, setActiveRemote } from '../src/ui/active-remote';
 import { lastSent, rememberSent } from '../src/ui/last-sent';
 
 const fakeStore = () => {
@@ -50,16 +50,18 @@ describe('typing in a chat on another computer', () => {
     const { setDraft } = await import('../src/ui/attach');
     vi.useFakeTimers();
     setActiveRemote('ra_1');
-    expect(getActiveRemote()).toBe('ra_1');
-    setDraft('lead:theirs', () => ({ text: 'half a personal thought', files: [] }));
-    rememberSent('lead:theirs', 'a personal message');
+    const theirs = scoped('lead:theirs');
+    setDraft(theirs, () => ({ text: 'half a personal thought', files: [] }));
+    rememberSent(theirs, 'a personal message');
     vi.advanceTimersByTime(1000);
     expect(disk.getItem('surfers-drafts')).toBeNull();
     expect(disk.getItem('surfers-last-sent')).toBeNull();
-    expect(lastSent('lead:theirs')).toBe('a personal message');
+    expect(lastSent(theirs)).toBe('a personal message');
 
-    // Back on this computer, its own chats are kept as before.
+    // Back on this computer, its own chats are kept as before. A send that failed there after you left gives its text
+    // back to that chat's box, still in memory only.
     setActiveRemote(null);
+    setDraft(theirs, () => ({ text: 'a personal message that didn’t go', files: [] }));
     setDraft('lead:mine', () => ({ text: 'half a thought', files: [] }));
     rememberSent('lead:mine', 'hello');
     vi.advanceTimersByTime(1000);

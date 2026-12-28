@@ -4,6 +4,7 @@ import type { Attachment, DataStoreSnapshot, Message } from '../shared/types';
 import { readsLiveData } from '../shared/page-frame';
 import { usePageSrc } from './page-src';
 import { api, fileUrl } from './api';
+import { forgetIn, onForgetProfile, scoped } from './active-remote';
 import { KIND_WORD, fileKind } from '../shared/file-kinds';
 import { chatArtifacts } from '../shared/chat-artifacts';
 import { appLetter, appTint, botApps, groupAppList, isApp } from '../shared/apps';
@@ -134,21 +135,23 @@ function useNear(el: RefObject<HTMLElement>): boolean {
 /** The text of a page or document, cached LRU so big HTML artifacts don't accumulate unbounded in RAM. */
 const TEXT_CACHE_MAX = 40;
 const texts = new Map<string, Promise<string>>();
+onForgetProfile((id) => forgetIn(texts, id));
 function textOf(m: Message, a: Attachment): Promise<string> {
-  let p = texts.get(a.id);
+  const key = scoped(a.id);
+  let p = texts.get(key);
   if (p) {
     // Refresh recency for LRU eviction.
-    texts.delete(a.id);
-    texts.set(a.id, p);
+    texts.delete(key);
+    texts.set(key, p);
     return p;
   }
   p = fetch(fileUrl(m.projectId, a)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))));
-  p.catch(() => texts.delete(a.id));
+  p.catch(() => texts.delete(key));
   if (texts.size >= TEXT_CACHE_MAX) {
     const oldest = texts.keys().next().value;
     if (oldest !== undefined) texts.delete(oldest);
   }
-  texts.set(a.id, p);
+  texts.set(key, p);
   return p;
 }
 

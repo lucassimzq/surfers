@@ -22,6 +22,7 @@ import { useEscape } from './escape';
 import { Avatar, StillFaces } from './avatar';
 import { appMessages, taskMessages, threadMsgs } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
+import { forgetIn, onForgetProfile, scoped } from './active-remote';
 
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
@@ -171,13 +172,15 @@ const SHORT_EFFORT: Record<string, string> = { low: 'Low', medium: 'Med', high: 
 
 /** Models you tapped by each bot's name in a message box, by draft, until you send. */
 const tapStore = new Map<string, Record<string, ModelPick>>();
+onForgetProfile((id) => forgetIn(tapStore, id));
 
 /**
  * The model tags after each @mention in a group's message box: your words for a bot ("@Dev on Opus") win, then your
  * tap on its tag, then its own model. A click on a tag opens the model menu for that bot. takeTaps hands the taps for
  * the bots the message names to the post, and clears them.
  */
-function useModelTags(ctx: Ctx, members: Project[], tasks: Task[], draftKey: string) {
+function useModelTags(ctx: Ctx, members: Project[], tasks: Task[], chatKey: string) {
+  const draftKey = scoped(chatKey);
   const agents = useAgents();
   const [, bump] = useState(0);
   const sources = useMemo(() => (agents.view?.agents || []).filter((a) => a.ready).map((a) => ({ agent: a.id, models: a.models || [] })), [agents.view]);

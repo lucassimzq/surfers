@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { backdropRef } from './backdrop';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { api } from './api';
+import { SWITCHED, api, getActiveRemote, runAs } from './api';
 import { useEscape } from './escape';
 import { clip } from '../shared/format';
 import { Glide, usePresence } from './motion';
@@ -76,6 +76,14 @@ export function confirmFirst(c: Confirm) {
   emit();
 }
 
+/** Another profile is about to show: a menu or question of this one goes, with what it would have done. */
+export function closeMenus() {
+  closeMenu();
+  if (!confirm) return;
+  confirm = null;
+  emit();
+}
+
 // ---------- toasts ----------
 
 export type ToastOpts = { error?: boolean; undo?: () => void; gone?: () => void };
@@ -90,7 +98,8 @@ export function toast(text: string) {
 }
 /** A failure: red, stays until closed, and its words can be selected and copied. */
 export function toastError(text: string) {
-  toaster.show(text, { error: true });
+  // A read dropped because you switched profiles didn't fail.
+  if (text !== SWITCHED) toaster.show(text, { error: true });
 }
 /** Copies and says so, so no copy is silent. Says it failed when the clipboard refuses. */
 export async function copyToast(text: string, said = 'Copied') {
@@ -107,6 +116,8 @@ let lastUndo: { id: number; undo: () => void } | null = null;
  * for removals that should only reach the server then.
  */
 export function withUndo(text: string, o: { undo: () => unknown; commit?: () => unknown }) {
+  // Both go to the profile it was done in, whichever shows by then.
+  const profile = getActiveRemote();
   let settled = false;
   const settle = () => {
     if (settled) return false;
@@ -114,8 +125,8 @@ export function withUndo(text: string, o: { undo: () => unknown; commit?: () => 
     if (lastUndo?.undo === undo) lastUndo = null;
     return true;
   };
-  const undo = () => settle() && void o.undo();
-  const id = toaster.show(text, { undo, gone: () => settle() && void o.commit?.() });
+  const undo = () => settle() && void runAs(profile, o.undo);
+  const id = toaster.show(text, { undo, gone: () => settle() && void (o.commit && runAs(profile, o.commit)) });
   lastUndo = { id, undo };
 }
 

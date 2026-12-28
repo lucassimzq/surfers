@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../src/server/store';
 import type { Message, Project, Snapshot } from '../src/shared/types';
-import { StateDeltaTracker, type CollectionDelta, type StateDeltaResponse } from '../src/server/state-delta';
+import { StateDeltaTracker, firstState, type CollectionDelta, type StateDeltaResponse } from '../src/server/state-delta';
 
 function emptySnap(): Snapshot {
   return { projects: [], tasks: [], messages: [], prs: [], notes: [] };
@@ -380,5 +380,58 @@ describe('saving the cursor on quit (review)', () => {
     expect(after.collections?.messages?.upsert?.map((m: any) => [m.id, m.text])).toEqual([['m1', 'one, edited quietly']]);
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('a window that looks in from another computer (switching profiles)', () => {
+  it('still gets only what changed after a long time away, where the phone starts over', () => {
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-away-')));
+    for (let i = 0; i < 200; i++) store.data.messages.push(makeMsg('m' + i, 'text ' + i));
+    store.changed();
+    const trackers = [new StateDeltaTracker('ep_w', { window: true }), new StateDeltaTracker('ep_p')];
+    const [win, phone] = trackers.map((t) => t.response(store.data, store.seq, null).cursor);
+    // Another window follows along meanwhile, so every change is a step of its own.
+    for (let i = 0; i < 500; i++) {
+      store.data.messages[i % 5].text += '+';
+      store.changed();
+      for (const t of trackers) t.response(store.data, store.seq, null);
+    }
+    store.data.messages.push(makeMsg('new', 'while you were away'));
+    store.changed();
+    const back = trackers[0].response(store.data, store.seq, win);
+    expect(back.full).toBe(false);
+    expect(back.collections!.messages!.upsert!.map((m: any) => m.id).sort()).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'new']);
+    expect(trackers[1].response(store.data, store.seq, phone).full).toBe(true);
+    store.close();
+    fs.rmSync(store.dir, { recursive: true, force: true });
+  });
+
+  it('gets the first screen first: the crew, the newest of each chat, the open tasks and those the chats show', () => {
+    const data = emptySnap();
+    data.projects.push(makeProject('p1', 'One'), makeProject('p2', 'Two'));
+    const task = (id: string, status: string) => ({ id, projectId: 'p1', title: id, status }) as any;
+    data.tasks.push(task('t_open', 'ready'), task('t_shown', 'done'), task('t_old', 'done'));
+    data.prs.push({ id: 'pr1', taskId: 't_open' } as any, { id: 'pr2', taskId: 't_old' } as any);
+    data.notes.push({ id: 'n1' } as any);
+    for (let i = 0; i < 100; i++) {
+      for (const p of ['p1', 'p2']) data.messages.push({ ...makeMsg(`${p}_${i}`, 'x'), projectId: p });
+      for (const t of ['t_open', 't_shown', 't_old']) data.messages.push({ ...makeMsg(`${t}_${i}`, 'x'), taskId: t });
+      data.messages.push({ ...makeMsg('th_' + i, 'x'), threadId: 'th1' });
+    }
+    data.messages.push({ ...makeMsg('card', 'x'), cardTaskId: 't_shown' });
+    const first = firstState(data);
+    const of = (prefix: string) => first.messages.filter((m) => m.id.startsWith(prefix)).map((m) => m.id);
+    expect(first.projects).toEqual(data.projects);
+    expect(of('p2_')).toEqual(Array.from({ length: 30 }, (_, i) => `p2_${70 + i}`));
+    expect(of('p1_')).toHaveLength(29);
+    expect(of('th_')).toHaveLength(30);
+    expect(of('t_open_')).toEqual(Array.from({ length: 8 }, (_, i) => `t_open_${92 + i}`));
+    expect([...of('t_shown_'), ...of('t_old_')]).toEqual([]);
+    expect(first.tasks.map((t) => t.id)).toEqual(['t_open', 't_shown']);
+    expect(first.prs.map((p) => p.id)).toEqual(['pr1']);
+    expect(first.notes).toEqual([]);
+    // Nothing of the real state is touched.
+    expect(data.tasks).toHaveLength(3);
+    expect(data.messages).toHaveLength(601);
   });
 });
