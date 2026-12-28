@@ -1,4 +1,6 @@
 import { startToken } from './start-env.js';
+import { chosenPort, homeApp, isDev, macLogDir, mayTakeOver, sawApp } from './channel.js';
+import { claimDataDir, releaseDataDir } from './data-lock.js';
 import type { SendOpts } from './queue-manager.js';
 import { AgentProcesses } from './agent-processes.js';
 import http from 'node:http';
@@ -511,7 +513,7 @@ export async function startApp(opts: AppOptions = {}) {
     store,
     fakeAppUpdate
       ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
-      : pipeShell || persistentDaemon
+      : (pipeShell || persistentDaemon) && !isDev() // Surfers Dev is built from the code: no release may replace it.
         ? (op) => emitShell('Update: ' + JSON.stringify(op))
         : null,
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
@@ -874,7 +876,7 @@ export async function startApp(opts: AppOptions = {}) {
 
   const buildId = opts.buildId ?? readBuildId(path.join(here, '..'));
   let closeApp: () => Promise<void> = async () => undefined;
-  let listenPort = opts.port ?? Number(process.env.SURFERS_PORT || 4317);
+  let listenPort = opts.port ?? chosenPort();
   // Sandbox screens and pages load from their own address, which only the app's window may frame (frame-server.ts).
   // In dev the window comes from Vite.
   const devWindow = process.env.SURFERS_UI_URL ? [new URL(process.env.SURFERS_UI_URL).origin] : [];
@@ -914,6 +916,8 @@ export async function startApp(opts: AppOptions = {}) {
       env.SURFERS_PORT = String(listenPort);
       env.SURFERS_BUILD_ID = target.buildId;
       if (target.version) env.SURFERS_APP_VERSION = target.version;
+      if (homeApp()) env.SURFERS_HOME_APP = homeApp();
+      if (process.platform === 'darwin') env.SURFERS_LOG_DIR = logDir;
       const child = spawn(target.nodePath, [target.serverPath], {
         cwd: dataDir,
         env,
@@ -1506,7 +1510,7 @@ export async function startApp(opts: AppOptions = {}) {
     // Surfers CLI & local MCP bridge info (for Settings > Apps & Tools).
     ['GET', /^\/api\/cli-bridge$/, async () => {
       const addr = server.address() as { port: number } | null;
-      const p = addr?.port || 4317;
+      const p = addr?.port || chosenPort();
       const distDir = path.resolve(here, '..');
       return {
         port: p,
@@ -1925,10 +1929,12 @@ export async function startApp(opts: AppOptions = {}) {
       const version = typeof b?.version === 'string' ? b.version.trim() : undefined;
       if (!nextBuildId || !nodePath || !serverPath) throw new HttpError(400, 'buildId, nodePath, and serverPath are required');
       if (!fs.existsSync(nodePath) || !fs.existsSync(serverPath)) throw new HttpError(400, 'Staged daemon files do not exist');
+      if (!mayTakeOver(b?.from)) throw new HttpError(409, `This server belongs to ${homeApp()}. Only an app in Applications can move it to another build.`);
       return daemon.stage({ buildId: nextBuildId, nodePath, serverPath, version, force: b?.force === true });
     }],
     ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
-    ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+    ['POST', /^\/api\/daemon\/shutdown$/, async (_m, b) => {
+      if (!mayTakeOver(b?.from)) throw new HttpError(409, `This server belongs to ${homeApp()}. Only an app in Applications can stop it.`);
       // Stopped on purpose (`make app-stop`): an open window must not start it again (daemon.rs, start_shell_bridge).
       emitShell('Shutdown: {}');
       setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
@@ -2024,6 +2030,7 @@ export async function startApp(opts: AppOptions = {}) {
       return;
     }
     if (url.pathname === '/api/shell/events') {
+      sawApp(url.searchParams.get('from'));
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(`data: Badge: ${notifier.badge}\n\n`);
       shellClients.add(res);
@@ -2219,7 +2226,7 @@ export async function startApp(opts: AppOptions = {}) {
   await frames.listen();
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
+    server.listen(opts.port ?? chosenPort(), '127.0.0.1', resolve);
   }).catch(async (e) => {
     await frames.close();
     throw e;
@@ -2298,6 +2305,7 @@ export async function startApp(opts: AppOptions = {}) {
       const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
       if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
     } catch {}
+    releaseDataDir(dataDir);
   };
   return {
     port,
@@ -2709,7 +2717,7 @@ function launchBrowser(url: string) {
 }
 
 /** Where the background server's output goes: the Mac app's log folder (daemon.rs), or the data folder. */
-const daemonLogDir = (dataDir: string) => (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac') : dataDir);
+const daemonLogDir = (dataDir: string) => (process.platform === 'darwin' ? macLogDir() : dataDir);
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isMain) {
@@ -2717,13 +2725,21 @@ if (isMain) {
   // login shells) would start there too, and a write inside an app bundle is what macOS reports as "Surfers was
   // prevented from modifying apps". The data folder is ours to write in.
   // Before anything reads it: the data folder of the Agent Orchestrator days moves to the Surfers one.
-  if (!process.env.SURFERS_DATA_DIR) moveDataFolder({ ...dataFolders(), log: (l) => console.log(l) });
+  if (!process.env.SURFERS_DATA_DIR && !isDev()) moveDataFolder({ ...dataFolders(), log: (l) => console.log(l) });
   // Tasks' scratch folders too (scratch.ts), so running tasks keep their temporary files.
-  if (!process.env.SURFERS_SCRATCH_DIR) moveScratchRoot(os.tmpdir());
+  if (!process.env.SURFERS_SCRATCH_DIR && !isDev()) moveScratchRoot(os.tmpdir());
   moveOutOfAppBundle(defaultDataDir());
+  // Before the state is read or anything starts: another server may have this folder (data-lock.ts).
+  const other = claimDataDir(defaultDataDir());
+  if (other !== undefined) {
+    console.error(`${isDev() ? 'Surfers Dev' : 'Surfers'} is already running on ${defaultDataDir()} (process ${other}), so this one stopped before touching it. Quit that one first, or set SURFERS_DATA_DIR and SURFERS_PORT to run a separate one.`);
+    process.exit(1);
+  }
+  process.on('exit', () => releaseDataDir(defaultDataDir()));
+  if (isDev()) console.log(`Surfers Dev: its data is in ${defaultDataDir()}, apart from the app you use.`);
   startApp({ deferChores: true }).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'EADDRINUSE') {
-      console.error(`Port ${process.env.SURFERS_PORT || 4317} is already in use. Surfers is probably running already, as the app or from \`make start\` in a terminal. Quit that one and try again.`);
+      console.error(`Port ${chosenPort()} is already in use. Surfers is probably running already, as the app or from \`make start\` in a terminal. Quit that one and try again.`);
     } else console.error(e);
     process.exit(1);
   }).then((app) => {

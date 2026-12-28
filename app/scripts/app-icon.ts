@@ -2,6 +2,7 @@
 // plain tile. This is the one place every app icon comes from; test/app-icons.test.ts fails if any of them drifts to colour.
 //   npx tsx scripts/app-icon.ts all            writes every icon below (what `make icons` runs)
 //   npx tsx scripts/app-icon.ts mac <folder>   Mac (and the Windows .ico): 32x32, 128x128, 128x128@2x, icon.png (512), icon.icns, icon.ico
+//   npx tsx scripts/app-icon.ts dev <folder>   dev.icns: Surfers Dev (make app-dev), flipped so it can't be mistaken for the real one
 //   npx tsx scripts/app-icon.ts ios <folder>   iPhone AppIcon set: icon-1024.png (light), -dark and -tinted, each 1024 with no transparency
 // Light is a black cat on white; dark flips it; tinted is a white cat on black that iOS recolours with the owner's tint.
 // Needs Playwright (BROWSER=chrome uses the installed Chrome). To change the look, edit the colours and CAT_SIZE below.
@@ -29,10 +30,10 @@ const catCss = `.cat{width:${CAT_SIZE};height:${CAT_SIZE};margin-top:2%}.cat svg
 
 // macOS draws no mask: the icon brings its own rounded square (824 of 1024) and shadow, clear around it.
 // The light tile gets a hairline edge so it doesn't melt into a light Dock or window.
-const macPage = (small: boolean) => `<style>html,body{margin:0;background:transparent}
+const macPage = (small: boolean, dev = false) => `<style>html,body{margin:0;background:transparent}
 .c{width:1024px;height:1024px;display:grid;place-items:center}
-.t{width:824px;height:824px;border-radius:185px;background:${PAPER};box-shadow:0 0 0 2px rgba(0,0,0,.08),0 10px 24px rgba(0,0,0,.28);display:grid;place-items:center}
-${catCss}</style><div class="c"><div class="t">${cat(INK, small)}</div></div>`;
+.t{width:824px;height:824px;border-radius:185px;background:${dev ? INK : PAPER};box-shadow:0 0 0 2px ${dev ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.08)'},0 10px 24px rgba(0,0,0,.28);display:grid;place-items:center}
+${catCss}</style><div class="c"><div class="t">${cat(dev ? PAPER : INK, small)}</div></div>`;
 
 // iOS cuts its own corners, so it gets the whole square.
 type IosLook = 'light' | 'dark' | 'tinted';
@@ -94,19 +95,27 @@ function ico(entries: [number, Buffer][]): Buffer {
   return Buffer.concat([head, ...entries.map(([, png]) => png)]);
 }
 
-async function mac(browser: Browser, out: string) {
-  const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+async function macSizes(browser: Browser, dev = false): Promise<Record<number, Buffer>> {
   // 64 px and under get bolder eyes so they still read in Finder lists and the menu.
   const png: Record<number, Buffer> = {};
-  for (const s of sizes) png[s] = await shoot(browser, macPage(s <= 64), s, true);
+  for (const s of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) png[s] = await shoot(browser, macPage(s <= 64, dev), s, true);
+  return png;
+}
+
+const macIcns = (png: Record<number, Buffer>) => icns([
+  ['icp4', png[16]], ['icp5', png[32]], ['icp6', png[64]], ['ic07', png[128]], ['ic08', png[256]],
+  ['ic09', png[512]], ['ic10', png[1024]], ['ic11', png[32]], ['ic12', png[64]], ['ic13', png[256]], ['ic14', png[512]],
+]);
+
+const dev = async (browser: Browser, out: string) => fs.writeFileSync(path.join(out, 'dev.icns'), macIcns(await macSizes(browser, true)));
+
+async function mac(browser: Browser, out: string) {
+  const png = await macSizes(browser);
   fs.writeFileSync(path.join(out, '32x32.png'), png[32]);
   fs.writeFileSync(path.join(out, '128x128.png'), png[128]);
   fs.writeFileSync(path.join(out, '128x128@2x.png'), png[256]);
   fs.writeFileSync(path.join(out, 'icon.png'), png[512]);
-  fs.writeFileSync(path.join(out, 'icon.icns'), icns([
-    ['icp4', png[16]], ['icp5', png[32]], ['icp6', png[64]], ['ic07', png[128]], ['ic08', png[256]],
-    ['ic09', png[512]], ['ic10', png[1024]], ['ic11', png[32]], ['ic12', png[64]], ['ic13', png[256]], ['ic14', png[512]],
-  ]));
+  fs.writeFileSync(path.join(out, 'icon.icns'), macIcns(png));
   fs.writeFileSync(path.join(out, 'icon.ico'), ico([16, 24, 32, 48, 64, 128, 256].map((s) => [s, png[s]])));
 }
 
@@ -118,16 +127,18 @@ async function ios(browser: Browser, out: string) {
 }
 
 const [kind, out] = process.argv.slice(2);
-if (!['all', 'mac', 'ios'].includes(kind) || (kind !== 'all' && !out)) {
-  console.error('Usage: app-icon.ts all | mac <icons folder> | ios <AppIcon.appiconset folder>');
+if (!['all', 'mac', 'dev', 'ios'].includes(kind) || (kind !== 'all' && !out)) {
+  console.error('Usage: app-icon.ts all | mac <icons folder> | dev <icons folder> | ios <AppIcon.appiconset folder>');
   process.exit(1);
 }
 const browser: Browser = await chromium.launch(process.env.BROWSER === 'chrome' ? { channel: 'chrome' } : {});
 try {
   if (kind === 'mac') await mac(browser, out);
+  if (kind === 'dev') await dev(browser, out);
   if (kind === 'ios') await ios(browser, out);
   if (kind === 'all') {
     await mac(browser, MAC_ICONS);
+    await dev(browser, MAC_ICONS);
     await ios(browser, IOS_ICONS);
     fs.copyFileSync(path.join(IOS_ICONS, 'icon-1024.png'), DESIGN_ICON);
   }

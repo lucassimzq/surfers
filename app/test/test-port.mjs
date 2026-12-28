@@ -20,4 +20,4 @@ export function testPort(base = 5800, span = 400) {
 
 // A test run from an agent's shell gets the running Surfers' own settings, and its server would then act as that one:
 // it wouldn't take the test's key, or would quit at once.
-for (const k of ['SURFERS_DAEMON', 'SURFERS_BUILD_ID', 'SURFERS_APP_VERSION', 'SURFERS_PORT', 'SURFERS_PARENT_PIPE', 'AO_PARENT_PIPE']) delete process.env[k];
+for (const k of ['SURFERS_CHANNEL', 'SURFERS_LOG_DIR', 'SURFERS_HOME_APP', 'SURFERS_DAEMON', 'SURFERS_BUILD_ID', 'SURFERS_APP_VERSION', 'SURFERS_PORT', 'SURFERS_PARENT_PIPE', 'AO_PARENT_PIPE']) delete process.env[k];

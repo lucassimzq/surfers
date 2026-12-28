@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDev } from '../server/channel.js';
 import { dataFolders } from '../server/data-move.js';
+import { defaultDataDir } from '../server/store.js';
 import { alive } from '../server/platform.js';
 
 export interface LocalRuntime {
@@ -16,10 +18,13 @@ export function discoverRuntime(): LocalRuntime {
   }
   const candidates = [
     process.env.SURFERS_DATA_DIR && path.join(path.resolve(process.env.SURFERS_DATA_DIR), 'runtime.json'),
+    // Run by an agent of Surfers Dev: only that one, never the app you use.
+    ...(isDev() ? [path.join(defaultDataDir(), 'runtime.json')] : [
     // Where the app keeps its data on this system: Application Support on a Mac, ~/.surfers on Windows and Linux.
     path.join(dataFolders().to, 'runtime.json'),
     path.join(os.homedir(), 'Library', 'Application Support', 'Surfers', 'runtime.json'),
     path.join(os.homedir(), '.config', 'surfers', 'runtime.json'),
+    ]),
   ].filter((x): x is string => Boolean(x));
 
   for (const file of candidates) {

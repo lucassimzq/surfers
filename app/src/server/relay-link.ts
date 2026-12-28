@@ -12,6 +12,7 @@
  * and only for the routes in PHONE_ROUTES. A remote computer (surfers-node) is never answered: it only answers this
  * Mac. Signing in is optional; nothing listens until you do.
  */
+import { isDev } from './channel.js';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1339,13 +1340,15 @@ export function pairNumber(publicKey: string): string {
 
 /** The name you gave this Mac ("Lucas's MacBook Pro"), as the device list shows it. */
 export function macName(): string {
+  // Surfers Dev signed in too is a computer of its own in the list.
+  const dev = isDev() ? ' (Dev)' : '';
   if (process.platform === 'darwin') {
     try {
       const n = execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2000 }).trim();
-      if (n) return n.slice(0, 80);
+      if (n) return n.slice(0, 74) + dev;
     } catch {
       /* fall through */
     }
   }
-  return os.hostname().replace(/\.local$/, '').slice(0, 80) || `${MAC}`;
+  return (os.hostname().replace(/\.local$/, '').slice(0, 74) || `${MAC}`) + dev;
 }

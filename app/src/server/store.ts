@@ -10,12 +10,13 @@ import { markOldProgress } from '../shared/progress.js';
 import { markOldQuiet } from '../shared/bot-threads.js';
 import { markOldReports } from '../shared/app-sent.js';
 import { pickDataDir } from './data-move.js';
+import { devDataDir, isDev } from './channel.js';
 import { archiveColdTasks, compactOldRuns, deleteTaskArchive, fileOlderNotes, pruneDoneTasks, restoreArchivedTask } from './state-compact.js';
 
-/** Where the app keeps its state, worktrees and (off macOS) secrets: the Surfers folder (data-move.ts moves the old one). */
+/** Where the app keeps its state, worktrees and (off macOS) secrets: the Surfers folder (data-move.ts moves the old one), or Surfers Dev's own (channel.ts). */
 export function defaultDataDir(): string {
   if (process.env.SURFERS_DATA_DIR) return path.resolve(process.env.SURFERS_DATA_DIR);
-  return pickDataDir();
+  return isDev() ? devDataDir() : pickDataDir();
 }
 
 export function newId(prefix: string): string {
