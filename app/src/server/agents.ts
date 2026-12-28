@@ -1132,6 +1132,7 @@ export class MainAgents {
       if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
       got = await this.d.claudeModels.ask();
     } else if (a === 'codex') {
+      await this.d.openai.ready();
       if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
       got.list = await this.d.codex.models();
     } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));

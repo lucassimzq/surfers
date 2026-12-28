@@ -7,7 +7,7 @@
  */
 import { AGENTS, appUpdateMode, type AppSettings, type AppUpdateState, type DaemonState } from './types.js';
 
-/** The AI tools Surfers looks up newer versions of. It doesn't update every one itself (ToolUpdate.canUpdate): Codex's version is fixed in each Surfers release. */
+/** The AI tools Surfers looks up newer versions of. It doesn't update every one itself (ToolUpdate.canUpdate): a copy you installed can be yours to update. */
 export const UPDATE_TOOLS = ['claude', 'codex', 'grok', 'gemini', 'antigravity'] as const;
 export type UpdateToolId = (typeof UPDATE_TOOLS)[number];
 export const isUpdateTool = (x: unknown): x is UpdateToolId => (UPDATE_TOOLS as readonly unknown[]).includes(x);
@@ -20,12 +20,11 @@ export const QUIET_FOR = 7 * DAY;
 
 /**
  * What decides which version you get, when that isn't simply the maker's newest:
- *   surfers    Codex: each Surfers release brings the version it was tried with
  *   homebrew   Homebrew's own version, which can be behind
  *   stable     Claude Code's slower stable releases, picked in Claude Code
  *   self       a copy you installed yourself, so it's yours to update (command)
  */
-export type ToolHow = 'surfers' | 'homebrew' | 'stable' | 'self';
+export type ToolHow = 'homebrew' | 'stable' | 'self';
 
 /** What the last check said about one AI tool on this computer. */
 export interface ToolUpdate {
@@ -37,6 +36,10 @@ export interface ToolUpdate {
   how?: ToolHow;
   /** The maker's newest version, when it's newer than the one you can get (latest). */
   newest?: string;
+  /** Why the newest version isn't used: it didn't pass its test on this computer, or you went back from it (Codex). */
+  held?: string;
+  /** The version before this one, still here to go back to (Codex). */
+  back?: string;
   /** How to update a copy you installed yourself. */
   command?: string;
   /** When its maker last answered. */
@@ -64,8 +67,10 @@ export interface UpdatesState {
   /** Being asked right now. */
   checking?: UpdateToolId[];
   /** Going on now. auto: started by itself, so the card stays away. */
-  run?: { ids: UpdateToolId[]; at: number; waiting?: boolean; auto?: boolean };
+  run?: { ids: UpdateToolId[]; at: number; waiting?: boolean; testing?: boolean; auto?: boolean };
   failed?: { ids: UpdateToolId[]; error: string };
+  /** One thing to know, until you press OK: a version that wasn't taken, or one Surfers went back from. */
+  said?: { id: UpdateToolId; title: string; note: string };
   done?: { items: { id: UpdateToolId; version?: string; notes?: string }[]; auto?: boolean; needed?: boolean };
 }
 
@@ -156,6 +161,7 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
     const n = i.jobs(id);
     if (run.waiting) return { kind: 'waiting', icon: id, title: `${toolName(id)} updates soon`, sub: `It goes in when ${n ? jobsWord(n) + (n === 1 ? ' finishes its' : ' finish their') : 'the work going on finishes its'} turn, so nothing is cut off.`, close: 'Cancel', short: 'Waiting…' };
     if (run.ids.length > 1) return { kind: 'updating', title: `Updating ${run.at + 1} of ${run.ids.length}…`, items: run.ids.map((x, at) => ({ ...row(x), ...(at < run.at ? { state: 'done' as const } : at === run.at ? { state: 'now' as const } : {}) })), progress: Math.round((run.at / run.ids.length) * 100), short: 'Updating…' };
+    if (run.testing) return { kind: 'updating', icon: id, title: `Testing ${toolName(id)} ${tool(id)?.latest || ''}…`.replace(' …', '…'), sub: 'A few seconds, on this computer. Chats use it once it passes.', short: 'Testing…' };
     return { kind: 'updating', icon: id, title: `Updating ${toolName(id)}…`, sub: tool(id)?.needed ? 'Waiting work starts again when it’s done.' : n ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working.` : 'Usually under a minute. You can keep working.', short: 'Updating…' };
   }
   if (app?.shell && app.state === 'installing') return { kind: 'updating', icon: 'surfers', title: 'Restarting Surfers…', sub: 'Back in a few seconds.', short: 'Restarting…' };
@@ -172,6 +178,8 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
   const offered = offeredTools(i);
   const need = offered.find((id) => tool(id)?.needed);
   if (need) return { kind: 'offer', title: `${toolName(need)} needs an update`, note: 'This version stopped working. Waiting work carries on by itself after the update.', tone: 'need', act: 'Update', short: 'Update needed', agent: need };
+
+  if (u?.said) return { kind: 'done', icon: u.said.id, title: u.said.title, note: u.said.note, close: 'OK', short: `${toolName(u.said.id)}: read why` };
 
   if (u?.done) {
     const { items, auto, needed } = u.done;
@@ -205,7 +213,7 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
 // ---------- Settings, AI ----------
 
 export interface ToolLine {
-  state: 'checking' | 'waiting' | 'updating' | 'failed' | 'available' | 'ok' | 'surfers';
+  state: 'checking' | 'waiting' | 'updating' | 'failed' | 'available' | 'ok';
   /** Under the version, in a few words. */
   text: string;
   /** Behind the small i: why, when the words alone don't say. */
@@ -219,12 +227,12 @@ export function toolLine(id: UpdateToolId, u: UpdatesState | undefined): ToolLin
   const t = u?.tools[id];
   if (!t) return undefined;
   const now = u.run?.ids[u.run.at] === id;
-  if (now) return u.run!.waiting ? { state: 'waiting', text: 'Waiting for its turns to end', info: 'It goes in when the work on it now has finished its turn, so nothing is cut off.' } : { state: 'updating', text: `Updating${t.latest ? ' to ' + t.latest : ''}…` };
+  if (now) return u.run!.waiting ? { state: 'waiting', text: 'Waiting for its turns to end', info: 'It goes in when the work on it now has finished its turn, so nothing is cut off.' } : { state: 'updating', text: `${u.run!.testing ? 'Testing' : 'Updating to'} ${t.latest || ''}…`.replace(/( to)? …$/, '…') };
   if (u.checking?.includes(id)) return { state: 'checking', text: 'Checking…' };
   if (u.failed?.ids.includes(id)) return { state: 'failed', text: 'Couldn’t update', info: u.failed.error, act: t.available && t.canUpdate ? 'update' : 'check' };
   if (t.error) return { state: 'failed', text: 'Couldn’t check', info: t.error, act: 'check' };
   const out = t.newest ? `${t.newest} is out. ` : '';
-  if (t.how === 'surfers') return { state: 'surfers', text: 'Updates with Surfers', info: `${out}Surfers comes with the ${toolName(id)} version it was tried with, and a newer one arrives with a Surfers update.`, act: 'check' };
+  if (t.held) return { state: 'ok', text: `Staying on ${t.current}`, info: `${t.held} The next version is tried when it’s out.`, act: 'check' };
   if (t.available) return { state: 'available', text: `${t.latest} available`, info: t.canUpdate ? t.notes : t.command ? `You installed this one yourself. Update it in Terminal with: ${t.command}` : 'Update it the way you installed it.', act: t.canUpdate ? 'update' : 'check' };
   const why = t.newest && t.how === 'homebrew' ? `${out}You have the newest version Homebrew offers.` : t.newest && t.how === 'stable' ? `${out}Claude Code is set to its stable releases, which come later.` : undefined;
   return { state: 'ok', text: 'Up to date', info: why, act: 'check' };
@@ -268,8 +276,9 @@ export function releaseLine(md: string | undefined): string | undefined {
 /**
  * Does this error from an AI's program say it is too old to run? Claude Code: "It looks like your version of Claude Code
  * (2.1.1) needs an update. A newer version (2.1.9 or higher) is required to continue."
+ * Codex: "The 'gpt-…' model requires a newer version of Codex."
  */
 export function isTooOldError(text: string | undefined): boolean {
   if (!text) return false;
-  return /\bversion of (claude code|grok|gemini|antigravity)[^\n]{0,60}\b(needs an update|is too old|is outdated|is no longer supported)|\bnewer version (\([^)]*\) )?(of (claude code|grok|gemini|antigravity)[^\n]{0,40} )?is required\b|\b(claude code|grok build|gemini cli|antigravity cli)\b[^\n]{0,60}\b(needs to be updated|is too old|is no longer supported)/i.test(text);
+  return /\bversion of (claude code|codex|grok|gemini|antigravity)[^\n]{0,60}\b(needs an update|is too old|is outdated|is no longer supported)|\bnewer version (\([^)]*\) )?(of (claude code|codex|grok|gemini|antigravity)[^\n]{0,40} )?is required\b|\brequires a newer version of codex\b|\b(claude code|grok build|gemini cli|antigravity cli)\b[^\n]{0,60}\b(needs to be updated|is too old|is no longer supported)/i.test(text);
 }
