@@ -162,8 +162,9 @@ html.side-closed .side { display: none; }
 /* No divider against a sidebar that isn't there. */
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
-.need-mark.side-need { position: absolute; top: -4px; right: -3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-nb { position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* At the icon's own corner: the button has no ground of its own to sit on. */
+.need-mark.side-need { position: absolute; top: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: 0; right: -1px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
@@ -2082,6 +2083,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-usage-bar.u-limit i { background: var(--del); }
 /* Effort: a slim switch, one button per level the model offers. */
 .tm-eff { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 10px; }
+.tm-eff:has(> .tm-says:empty) { display: none; }
 .tm-eff > span { flex: none; width: 42px; font-size: 12px; color: var(--ink3); }
 .tm-eff > .tm-says { flex: 1; width: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-seg { flex: 1; display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--raised); }
@@ -2089,7 +2091,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-seg button:hover { color: var(--ink); }
 .tm-seg button.on { background: var(--card); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 1px var(--line); }
 .tm-foot { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 4px 0 10px; }
-.tm-note { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.4; }
+.tm-note { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 12px; line-height: 1.4; }
 .tm-plans { flex: none; padding: 0; font-size: 12px; color: var(--ink2); }
 .tm-plans:hover { color: var(--ink); }
 .tm-refresh { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
@@ -2405,12 +2407,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Its name and face, on a page of More settings. */
 .pn-who { display: flex; flex-direction: column; gap: 16px; }
 .pn-who-top { display: flex; align-items: center; gap: 12px; }
-.panel-id { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; padding: 0 0 12px; }
 /* The name is the name setting: plain text, a soft ground on hover, a field on click. */
 .pn-name { display: flex; align-items: center; min-width: 0; margin: 0; max-width: 100%; font-size: 15px; line-height: 22px; font-weight: 600; }
 .pn-name button { min-width: 0; max-width: calc(100% + 8px); margin-left: -8px; border: 0; border-radius: 999px; padding: 0 8px; background: transparent; color: var(--ink); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--d1) var(--e-io); }
 .pn-name button:hover { background: var(--raised); }
-.pn-name-input { margin: 0 0 0 -8px; max-width: 100%; min-width: 80px; border: 0; outline: none; border-radius: 999px; padding: 0 8px; background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.45; text-align: center; }
+.pn-name-input { margin: 0 0 0 -8px; max-width: 100%; min-width: 80px; border: 0; outline: none; border-radius: 999px; padding: 0 8px; background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); color: var(--ink); font-size: 15px; font-weight: 600; line-height: 22px; }
 /* 24px of air on both sides; the scroll bar's 8px are part of the right one. */
 .panel-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; padding: 12px 16px 20px 24px; display: flex; flex-direction: column; gap: 16px; animation: msg-in-soft var(--d2) var(--e-out); }
 
@@ -3553,17 +3554,21 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* Group Details right-hand side panel (#6 Model 1) */
 .g-side-panel .panel-top { justify-content: flex-start; gap: 8px; }
 /* Both are as tall as the close button beside them, so they centre on the top band's line (--top-h). */
-.gp-top-lbl { margin-left: 6px; font-size: 13px; font-weight: 500; line-height: var(--ctl-m); color: var(--ink2); }
+.gp-top-lbl { font-size: 14px; line-height: 20px; font-weight: 500; }
 .gp-back { display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-m); max-width: 240px; border: 0; border-radius: 999px; padding: 0 14px 0 10px; background: var(--raised); color: var(--ink2); font-size: 13px; font-weight: 500; cursor: pointer; }
 .gp-back:hover { background: var(--hover); color: var(--ink); }
 .gp-back span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-body { display: flex; flex-direction: column; gap: 16px; }
-.gp-about-input { width: 100%; max-width: 260px; border: 0; border-radius: 10px; padding: 4px 8px; background: transparent; color: var(--ink2); font-size: 13px; text-align: center; outline: none; transition: background-color var(--d1); }
+.gp-id { display: flex; flex-direction: column; gap: 8px; }
+.gp-about-input { width: calc(100% + 16px); margin: 0 -8px; border: 0; border-radius: 10px; padding: 4px 8px; background: transparent; color: var(--ink2); font-size: 13px; line-height: 20px; outline: none; transition: background-color var(--d1); }
 .gp-about-input:hover, .gp-about-input:focus { background: var(--raised); color: var(--ink); }
 .gp-sec { display: flex; flex-direction: column; }
-.gp-crew-row { padding: 4px 6px 4px 8px !important; gap: 4px !important; }
-.gp-crew-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: transparent; padding: 5px 4px; border-radius: 10px; text-align: left; cursor: pointer; }
-.gp-crew-main:hover { background: color-mix(in srgb, var(--hover) 65%, transparent); }
+.panel .grow.gp-crew-row { padding: 0 4px 0 12px; gap: 0; }
+.panel .grow.gp-crew-row:hover { background: var(--raised); }
+.gp-crew-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: transparent; padding: 8px 0; border-radius: 10px; text-align: left; cursor: pointer; }
+.gp-add { display: flex; align-items: center; gap: 12px; height: var(--ctl-m); padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); font-size: 14px; }
+.gp-add > svg { width: 24px; }
+.gp-add:hover { color: var(--ink); }
 .gp-crew-main .frow-name { min-width: 0; flex-direction: column; align-items: flex-start; gap: 2px; }
 .gp-crew-main .frow-name b, .gp-crew-main .frow-name span { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-dm-btn, .gp-go-btn { width: var(--ctl-s); height: var(--ctl-s); border-radius: 999px; color: var(--ink3); }

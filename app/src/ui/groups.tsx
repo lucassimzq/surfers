@@ -876,8 +876,9 @@ function GroupSidePanel({
           </div>
         ) : (
           <div className="panel-body gp-body" key={group.id}>
-            <div className="panel-id">
-              <GroupFace ctx={ctx} group={group} size={64} />
+            <div className="gp-id">
+              <div className="pn-who-top">
+              <GroupFace ctx={ctx} group={group} size={40} />
               {editingName ? (
                 <input
                   className="pn-name-input"
@@ -905,6 +906,7 @@ function GroupSidePanel({
                   </button>
                 </h2>
               )}
+              </div>
               <input
                 className="gp-about-input"
                 aria-label="What this group is for"
@@ -927,7 +929,6 @@ function GroupSidePanel({
             <div className="gp-sec">
               <div className="gcap">
                 <span>Crew ({members.length})</span>
-                <span>Click to configure</span>
               </div>
               <div className="group">
                 {members.map((b) => (
@@ -948,7 +949,7 @@ function GroupSidePanel({
                       onClick={() => setInspectBotId(b.id)}
                       aria-label={`${b.name}, open settings`}
                     >
-                      <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={30} />
+                      <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={SIDE_FACE} />
                       <span className="frow-name">
                         <b>{b.name}</b>
                         <span>{b.job || agentLabel(b.agent || 'claude')}</span>
@@ -1043,8 +1044,8 @@ function GroupSidePanel({
                   </div>
                 ) : (
                   <div className="grow">
-                    <button type="button" className="linkbtn" onClick={() => setAddingCrew(true)} data-gp-add-crew>
-                      <Icon name="plus" size={15} />
+                    <button type="button" className="gp-add" onClick={() => setAddingCrew(true)} data-gp-add-crew>
+                      <Icon name="plus" size={16} />
                       Add crew
                     </button>
                   </div>
