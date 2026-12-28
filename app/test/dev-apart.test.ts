@@ -33,7 +33,7 @@ describe('Surfers Dev', () => {
     vi.stubEnv('SURFERS_CHANNEL', 'dev');
     const dev = all();
     for (const [i, v] of dev.entries()) expect(v).not.toBe(real[i]);
-    expect(devDataDir('/Users/me', 'darwin')).toBe('/Users/me/Library/Application Support/Surfers Dev');
+    expect(devDataDir('/Users/me', 'darwin')).toBe(path.join('/Users/me', 'Library', 'Application Support', 'Surfers Dev'));
   });
 
   it('is what a server started from a checkout is, but not the app, a test or the CLI', () => {
