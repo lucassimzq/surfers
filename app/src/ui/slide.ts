@@ -9,7 +9,7 @@
  */
 import { D, EASE, reduced } from './motion';
 
-export const SWITCHES = '.set-seg, .seg-bar, .cm-seg, .fm-seg, .tm-seg, .rt-sched-seg, .g-handover .seg';
+export const SWITCHES = '.set-seg, .seg-bar, .cm-seg, .fm-seg, .tm-seg, .rt-sched-seg, .g-handover .seg, .prw-subs';
 const PICKED = ['aria-selected', 'aria-checked', 'aria-pressed'];
 
 interface Box {

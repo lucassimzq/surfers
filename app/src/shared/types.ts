@@ -2220,7 +2220,7 @@ export interface ReviewView {
 
 /*
  * The PR workspace (Mac: pr-workspace.tsx, iPhone: PRViews.swift). Changes are read straight from the task's copy on
- * this Mac (no fetch, no commit, no host call), so they show at once; a file's diff loads when it's opened. What
+ * this Mac (no fetch, no commit, no host call), so they show at once, and every file's diff follows in one go. What
  * only the host knows (checks, reviews, comments) comes from GET /api/prs/:id/details.
  */
 
@@ -2228,6 +2228,11 @@ export interface ReviewView {
 export interface ChangeFile extends ReviewFile {
   status?: 'A' | 'M' | 'D' | 'R';
   from?: string;
+  /** Changes whenever the file's diff may have: a diff loaded for another v is an old one. Missing from the host. */
+  v?: string;
+  binary?: boolean;
+  /** Generated or very long: left out of GET .../diffs, and read when it's opened. */
+  big?: boolean;
 }
 
 /** A task's changes in one repo, from its copy (or its branch once the copy is gone). */
@@ -2260,6 +2265,14 @@ export interface DiffText {
   diff: string;
   binary?: boolean;
   truncated?: boolean;
+}
+
+/**
+ * Every file's diff in one go (GET /api/prs/:id/diffs, GET /api/tasks/:id/changes/diffs), so going from file to file
+ * never waits. Binary and big files are left out, and so is what's past the size limit; those come one at a time.
+ */
+export interface DiffTexts {
+  files: (DiffText & { path: string })[];
 }
 
 /** A CI check on a pull request's latest commit. */

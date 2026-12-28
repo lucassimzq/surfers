@@ -72,11 +72,12 @@ final class FileRowCentreTests: XCTestCase {
             ChangeFile(path: "ios/Sources/UI/ChatParts.swift", added: 48, removed: 7, status: "M"),
             ChangeFile(path: "ios/Tests/RoundIconCentreTests.swift", added: 77, removed: 0, status: "A"),
         ]
-        let load: (ChangeFile) async throws -> DiffText = { DiffText(diff: $0.patch ?? "") }
+        let loaded = PRFiles(.init(list: { RepoChanges(taskId: "t", folderName: "surfers", baseBranch: "main", files: files) }, file: { path in DiffText(diff: files.first { $0.path == path }?.patch ?? "") }, all: { DiffTexts(files: files.map { .init(path: $0.path, diff: $0.patch ?? "") }) }))
+        await loaded.refresh().value
         for style in [UIUserInterfaceStyle.light, .dark] {
             let screens: [(String, AnyView)] = [
-                ("list", AnyView(ScrollView { FilesListView(files: files, comments: [], empty: "", diff: load).padding(.horizontal, 16) }.screenBackground())),
-                ("diff", AnyView(FileDiffView(file: files[1], comments: [], load: load))),
+                ("list", AnyView(ScrollView { FilesListView(files: loaded, comments: [], empty: "").padding(.horizontal, 16) }.screenBackground())),
+                ("diff", AnyView(FileDiffView(files: loaded, path: files[1].path, comments: []))),
             ]
             for (name, view) in screens {
                 let w = UIWindow(windowScene: scene)

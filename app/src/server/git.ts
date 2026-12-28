@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
+import type { ChangeFile, DiffText, DiffTexts, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
+import { generatedFile } from '../shared/pr-view.js';
 import { pathHit } from './mac-privacy.js';
 import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC, gitProgram } from './platform.js';
 
@@ -259,9 +260,9 @@ export async function forkPoint(worktree: string, baseBranch: string, baseCommit
   const refs = baseBranch && baseBranch !== 'HEAD' ? ['refs/heads/' + baseBranch, 'refs/remotes/origin/' + baseBranch, baseCommit] : [baseCommit];
   // The newest of the candidates wins. Your local base can be behind the remote one the task started from
   // (a reopened task starts from origin's base), and then everything merged since would count as the task's work.
+  const bases = await Promise.all(refs.map((ref) => git(worktree, ['merge-base', ref, head]).then((s) => s.trim(), () => '')));
   let best = '';
-  for (const ref of refs) {
-    const mb = (await git(worktree, ['merge-base', ref, head]).catch(() => '')).trim();
+  for (const mb of bases) {
     if (!mb || mb === best) continue;
     if (!best || (await git(worktree, ['merge-base', '--is-ancestor', best, mb]).then(() => true, () => false))) best = mb;
   }
@@ -513,78 +514,176 @@ export function folderMB(dir: string): Promise<number | undefined> {
   });
 }
 
+/** What a file's diff depends on besides its old side: the new side's blob, or the file itself while it is in a copy. */
+async function fileStamp(abs: string): Promise<string> {
+  const st = await fs.promises.lstat(abs).catch(() => undefined);
+  return st ? `${st.mtimeMs}:${st.size}` : 'gone';
+}
+
+/** Longer than this (added and removed lines), a file is read when it's opened instead of with all the others. */
+const BIG_LINES = 5000;
+/** A new file this large isn't read to count its lines. */
+const BIG_BYTES = 4_000_000;
+
 /**
  * What changed since base, for the PR workspace: with head, between two commits (a removed copy's branch); without,
  * the copy as it is now, uncommitted and new files included, so nothing has to be committed first. Local only:
- * three quick git commands, no fetch. Paths come NUL-separated so odd names stay whole.
+ * two quick git commands, no fetch. Paths come NUL-separated so odd names stay whole.
  */
 export async function copyChanges(cwd: string, base: string, head?: string): Promise<{ files: ChangeFile[]; uncommitted: number }> {
   const range = head ? [base, head] : [base];
-  const [num, names, status] = await Promise.all([
-    git(cwd, ['diff', '--numstat', '-z', '--no-renames', ...range, '--']),
-    git(cwd, ['diff', '--name-status', '-z', '--no-renames', ...range, '--']),
+  const [out, status] = await Promise.all([
+    git(cwd, ['diff', '--raw', '--numstat', '-z', '--no-abbrev', '--no-renames', '--no-ext-diff', ...range, '--']),
     head ? Promise.resolve('') : git(cwd, ['status', '--porcelain', '-z', '--untracked-files=all']).catch(() => ''),
   ]);
   const files = new Map<string, ChangeFile>();
-  for (const rec of num.split('\0')) {
-    const m = /^(-|\d+)\t(-|\d+)\t(.+)$/s.exec(rec);
-    if (m) files.set(m[3], { path: m[3], added: m[1] === '-' ? 0 : Number(m[1]), removed: m[2] === '-' ? 0 : Number(m[2]) });
-  }
-  const parts = names.split('\0');
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const f = files.get(parts[i + 1]);
-    const s = parts[i][0];
-    if (f && (s === 'A' || s === 'D' || s === 'M')) f.status = s;
+  const sides = new Map<string, { status: string; old: string; now: string }>();
+  // First every file's ":mode mode old new status" with its path, then every file's "added removed path".
+  const recs = out.split('\0');
+  for (let i = 0; i < recs.length; i++) {
+    const raw = /^\n?:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) ([A-Z])\d*$/.exec(recs[i]);
+    if (raw) {
+      sides.set(recs[++i], { old: raw[1], now: raw[2], status: raw[3] });
+      continue;
+    }
+    const m = /^\n?(-|\d+)\t(-|\d+)\t(.+)$/s.exec(recs[i]);
+    if (!m) continue;
+    const f: ChangeFile = { path: m[3], added: m[1] === '-' ? 0 : Number(m[1]), removed: m[2] === '-' ? 0 : Number(m[2]) };
+    const side = sides.get(f.path);
+    if (side && /[AMDT]/.test(side.status)) f.status = side.status === 'T' ? 'M' : (side.status as 'A' | 'M' | 'D');
+    if (m[1] === '-') f.binary = true;
+    else if (f.added + f.removed > BIG_LINES || generatedFile(f.path)) f.big = true;
+    files.set(f.path, f);
   }
   let uncommitted = 0;
-  const recs = status.split('\0');
-  for (let i = 0; i < recs.length; i++) {
-    const r = recs[i];
+  const stats = status.split('\0');
+  for (let i = 0; i < stats.length; i++) {
+    const r = stats[i];
     if (r.length < 4) continue;
     const p = r.slice(3);
     if (r[0] === 'R' || r[0] === 'C') i++; // its old path comes next
     if (isOurFolder(p)) continue;
     uncommitted++;
-    if (r.startsWith('??') && !files.has(p)) {
-      let n = 0;
-      try {
-        const buf = fs.readFileSync(path.join(cwd, p));
-        n = buf.includes(0) ? 0 : buf.toString('utf8').split('\n').length;
-      } catch {}
-      files.set(p, { path: p, added: n, removed: 0, status: 'A' });
-    }
+    if (r.startsWith('??') && !files.has(p)) files.set(p, { path: p, removed: 0, status: 'A', ...newFileSize(path.join(cwd, p)), ...(generatedFile(p) ? { big: true } : {}) });
   }
+  await Promise.all(
+    [...files.values()].map(async (f) => {
+      const side = sides.get(f.path);
+      f.v = `${side?.old.slice(0, 12) || 'new'}:${head ? side?.now.slice(0, 12) : await fileStamp(path.join(cwd, f.path))}`;
+    }),
+  );
   return { files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), uncommitted };
 }
 
-const MAX_DIFF_CHARS = 160_000;
-
-/**
- * Unified diff for one file in a worktree or repo (for the in-app Diff Quick Look sheet).
- * Falls back to synthesizing a unified diff for brand-new untracked files when diffing against working tree.
- */
-export async function fileDiff(cwd: string, baseCommit: string, relPath: string, head?: string): Promise<{ diff: string; binary?: boolean; truncated?: boolean }> {
-  // Only files inside the copy: the path comes from a request.
-  const inside = path.resolve(cwd, relPath);
-  if (!relPath || path.isAbsolute(relPath) || (inside !== path.resolve(cwd) && !inside.startsWith(path.resolve(cwd) + path.sep))) throw new Error('That file is outside the copy.');
-  const args = ['diff', '--no-color', '-U3', baseCommit, ...(head ? [head] : []), '--', relPath];
-  let out = await git(cwd, args, 15_000).catch(() => '');
-  if (!out.trim() && !head) {
-    const abs = path.join(cwd, relPath);
-    const st = fs.statSync(abs, { throwIfNoEntry: false });
-    if (st && st.isFile()) {
-      const buf = fs.readFileSync(abs).subarray(0, MAX_DIFF_CHARS + 1);
-      if (buf.includes(0)) return { diff: '', binary: true };
-      const truncated = buf.length > MAX_DIFF_CHARS;
-      const text = buf.subarray(0, MAX_DIFF_CHARS).toString('utf8');
-      const lines = text.split('\n');
-      const header = `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n`;
-      return { diff: header + lines.map((l) => '+' + l).join('\n'), ...(truncated ? { truncated: true } : {}) };
-    }
+/** A new file git doesn't know yet: its lines, or that it's binary or too large to count. */
+function newFileSize(abs: string): Pick<ChangeFile, 'added' | 'binary' | 'big'> {
+  try {
+    if (fs.statSync(abs).size > BIG_BYTES) return { added: 0, big: true };
+    const buf = fs.readFileSync(abs);
+    return buf.includes(0) ? { added: 0, binary: true } : { added: buf.toString('utf8').split('\n').length };
+  } catch {
+    return { added: 0 };
   }
+}
+
+const MAX_DIFF_CHARS = 160_000;
+/** All the diffs of one pull request together: past this the rest come when they're opened. */
+const MAX_ALL_CHARS = 8_000_000;
+const MAX_ALL_BYTES = 24 * 1024 * 1024;
+
+/** A diff as the viewer gets it: cut when it's long, or just the word that it's binary. */
+function diffText(out: string): DiffText {
   if (/^Binary files .* differ$/m.test(out) || /^GIT binary patch$/m.test(out)) return { diff: '', binary: true };
   if (out.length > MAX_DIFF_CHARS) return { diff: out.slice(0, MAX_DIFF_CHARS), truncated: true };
   return { diff: out };
+}
+
+/** The diff of a new file git doesn't know yet: all of it added. Undefined when there is no such file. */
+function newFileDiff(cwd: string, relPath: string): DiffText | undefined {
+  const abs = path.join(cwd, relPath);
+  const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (!st?.isFile()) return undefined;
+  const fd = fs.openSync(abs, 'r');
+  let buf = Buffer.alloc(Math.min(st.size, MAX_DIFF_CHARS + 1));
+  try {
+    buf = buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (buf.includes(0)) return { diff: '', binary: true };
+  const truncated = buf.length > MAX_DIFF_CHARS;
+  const lines = buf.subarray(0, MAX_DIFF_CHARS).toString('utf8').split('\n');
+  const header = `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n`;
+  return { diff: header + lines.map((l) => '+' + l).join('\n'), ...(truncated ? { truncated: true } : {}) };
+}
+
+/** Only files inside the copy: the path comes from a request. */
+function insideCopy(cwd: string, relPath: string) {
+  const inside = path.resolve(cwd, relPath);
+  if (!relPath || path.isAbsolute(relPath) || (inside !== path.resolve(cwd) && !inside.startsWith(path.resolve(cwd) + path.sep))) throw new Error('That file is outside the copy.');
+}
+
+/** Options every diff text is made with, so your own git settings (another diff tool, prefixes) never change its shape. */
+const PLAIN_DIFF = ['--no-color', '--no-ext-diff', '--no-renames', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/', '-U3'];
+
+/**
+ * Unified diff for one file in a worktree or repo (the PR workspace, and the in-app Diff Quick Look sheet).
+ * Falls back to synthesizing a unified diff for brand-new untracked files when diffing against working tree.
+ */
+export async function fileDiff(cwd: string, baseCommit: string, relPath: string, head?: string): Promise<DiffText> {
+  insideCopy(cwd, relPath);
+  const out = await git(cwd, ['diff', ...PLAIN_DIFF, baseCommit, ...(head ? [head] : []), '--', `:(literal)${relPath}`], 15_000).catch(() => '');
+  return (!out.trim() && !head && newFileDiff(cwd, relPath)) || diffText(out);
+}
+
+/**
+ * Every changed file's diff from one git command, which takes about as long as asking for a single file. files: from
+ * copyChanges; its binary and big ones are left out. maxChars: the most text to answer with.
+ */
+export async function allDiffs(cwd: string, base: string, files: ChangeFile[], head?: string, maxChars = MAX_ALL_CHARS): Promise<DiffTexts['files']> {
+  const want = files.filter((f) => !f.binary && !f.big);
+  if (!want.length) return [];
+  const skip = files.filter((f) => f.binary || f.big).map((f) => `:(exclude,literal)${f.path}`);
+  const args = ['-c', 'core.quotePath=false', 'diff', '--raw', '-z', '-p', ...PLAIN_DIFF, base, ...(head ? [head] : []), '--', '.', ...skip];
+  const { out, cut } = await gitUpTo(cwd, args, MAX_ALL_BYTES);
+  const at = out.search(/(?:^|\0|\n)diff --git /);
+  const recs = (at < 0 ? out : out.slice(0, at)).split('\0');
+  const paths = recs.flatMap((r, i) => (/^\n?:\d+ \d+ /.test(r) ? [recs[i + 1]] : []));
+  // A line of a file's own text never starts with "diff --git": inside a patch each has a sign or a space first.
+  const texts = at < 0 ? [] : out.slice(out.indexOf('diff --git ', at)).split(/\n(?=diff --git )/);
+  if (cut) texts.pop(); // the last one stops halfway
+  const got = new Map<string, string>();
+  let next = 0;
+  for (const text of texts) {
+    // The patches come in the order of the list before them. A file with nothing to show may have none, so look on
+    // by name; one with a name git writes in quotes is taken in its turn.
+    const named = paths.findIndex((p, i) => i >= next && text.startsWith(`diff --git a/${p} b/${p}\n`));
+    const i = named >= 0 ? named : next;
+    if (i >= paths.length) break;
+    got.set(paths[i], text + '\n');
+    next = i + 1;
+  }
+  const all: DiffTexts['files'] = [];
+  let chars = 0;
+  for (const f of want) {
+    const text = got.get(f.path);
+    const d = text !== undefined ? diffText(text) : head || cut ? undefined : newFileDiff(cwd, f.path);
+    if (!d) continue;
+    if ((chars += d.diff.length) > maxChars) break;
+    all.push({ path: f.path, ...d });
+  }
+  return all;
+}
+
+/** Git's answer up to a size: past it git is stopped and what came so far is used. */
+function gitUpTo(cwd: string, args: string[], maxBytes: number): Promise<{ out: string; cut: boolean }> {
+  return new Promise((resolve, reject) => {
+    execFile(gitProgram(), [...GIT_FIRST, ...args], { cwd, timeout: 30_000, maxBuffer: maxBytes, windowsHide: true, encoding: 'buffer', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } }, (err, stdout, stderr) => {
+      const cut = (err as NodeJS.ErrnoException | null)?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+      if (err && !cut) reject(new Error((stderr?.toString('utf8') || err.message).trim()));
+      else resolve({ out: stdout.toString('utf8'), cut });
+    });
+  });
 }
 
 const SAFE_GIT_URL = /^(?:https?:\/\/|ssh:\/\/|git@[\w.-]+:)[^\s]+$/;

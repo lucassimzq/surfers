@@ -1543,7 +1543,7 @@ button.set-li:hover { background: var(--hover); }
 .set-narrow > .set-note { margin-top: -12px; }
 .set-search { display: flex; align-items: center; gap: 8px; background: var(--raised); border-radius: 10px; padding: 7px 12px; margin-bottom: 8px; color: var(--ink3); }
 .set-search input { flex: 1; border: 0; background: transparent; outline: none; font-size: 14px; color: var(--ink); }
-.set-search:focus-within, .set-field:focus, .aw-note input:focus, .prw-pop-search input:focus { box-shadow: inset 0 0 0 2px var(--focus); outline: none; }
+.set-search:focus-within, .set-field:focus, .aw-note input:focus, .prw-find input:focus { box-shadow: inset 0 0 0 2px var(--focus); outline: none; }
 .set-seg { display: flex; background: var(--raised); border-radius: 10px; padding: 3px; gap: 2px; }
 .set-seg button { flex: 1; border: 0; background: transparent; border-radius: 10px; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--ink2); }
 .set-seg.set-theme { flex: none; }
@@ -3761,207 +3761,221 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* A rare screen whose file didn't load (lazy-screen.tsx): one quiet line with Try again, where the screen would be. */
 .screen-failed { position: fixed; left: 50%; top: 72px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 12px; background: var(--raised); color: var(--ink2); font-size: 14px; box-shadow: var(--shadow); }
-/* The PR workspace (pr-workspace.tsx): every pull request beside the chat, in the artifact's split (.aw.aw-split) or
-   full screen (.aw.aw-full). One tab per pull request on top, then the PR's head, a summary strip, sub tabs, and the body.
-   Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
+/* The PR viewer (pr-workspace.tsx): every pull request beside the chat, in the artifact's split (.aw.aw-split) or full
+   screen (.aw.aw-full). A tab per pull request, one row for its four parts and its one main button, then the page.
+   Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
-.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 4px 8px 3px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { background: var(--sheet); }
-.prw-top .iconbtn { width: var(--ctl-m); height: var(--ctl-m); flex: none; }
-.prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-tabs { flex: 1; min-width: 0; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, var(--mask) calc(100% - 16px), transparent); }
+.aw.aw-full.prw { --bg: var(--sheet); }
+
+/* The tabs sit on the darker ground and the open one joins the page under it. A tab is 44px of the 52px band with its
+   words 8px above its foot, so they centre 26px down like the whole top band. */
+.prw-top { position: relative; flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 8px 0 0; background: var(--ground); user-select: none; -webkit-user-select: none; }
+.prw-top.one { background: var(--bg); }
+.prw-top > .iconbtn { width: var(--ctl-m); height: var(--ctl-m); flex: none; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.prw-top > .iconbtn:hover, .prw-top > .iconbtn.open { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.prw-top > .iconbtn.prw-add { width: var(--ctl-s); height: var(--ctl-s); }
+.prw-grow { flex: 1; }
+.prw-none { flex: 1; padding: 0 20px; font-size: 13px; color: var(--ink3); }
+.prw-tabs { align-self: flex-end; min-width: 0; display: flex; padding: 0 8px; overflow-x: auto; overflow-y: hidden; }
 .prw-tabs::-webkit-scrollbar { display: none; }
-.prw-tab { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; border-radius: 10px; padding: 5px 10px; font-size: 13px; font-weight: 500; color: var(--ink2); white-space: nowrap; }
-.prw-tab.rich { max-width: 210px; padding: 4px 10px; text-align: left; }
-.prw-tab-txt { min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
-.prw-tab-title { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 165px; }
-.prw-tab-sub { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 4px; }
-.prw-host-ic { color: var(--ink3); flex: none; }
-.prw-tab:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); color: var(--ink); }
-.prw-tab.on { background: var(--raised); color: var(--ink); }
-.prw-tab.merged { color: var(--ink3); }
-.prw-sw-wrap { flex: 1; min-width: 0; display: flex; align-items: center; }
-.prw-switcher { max-width: 100%; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); border-radius: 10px; height: var(--ctl-m); padding: 0 14px; font: inherit; font-size: 13px; min-width: 0; cursor: pointer; }
-.prw-switcher:hover, .prw-switcher.open { background: var(--hover); }
-.prw-sw-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-sw-meta { flex: none; font-size: 12px; color: var(--ink3); }
-.prw-pop { position: absolute; top: calc(100% + 4px); left: 10px; width: min(380px, calc(100% - 20px)); max-height: 360px; background: var(--bg); border: 1px solid var(--edge); border-radius: 14px; box-shadow: var(--shadow); z-index: 25; display: flex; flex-direction: column; overflow: hidden; }
-.prw-pop-search { padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.prw-pop-search input { width: 100%; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 13px; outline: none; }
-.prw-pop-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-.prw-pop-glbl { font-size: 11px; font-weight: 600; color: var(--ink3); padding: 6px 8px 3px; }
-.prw-pop-row { width: 100%; border: 0; background: transparent; color: var(--ink); border-radius: 10px; padding: 7px 9px; text-align: left; font: inherit; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
-.prw-pop-row:hover { background: var(--raised); }
-.prw-pop-row.on { background: var(--hover); }
-.prw-pop-row .pr-dot { margin-top: 5px; }
-.prw-pop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.prw-pop-t { font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-pop-m { font-size: 11px; color: var(--ink3); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.prw-pop-empty { padding: 18px 12px; text-align: center; font-size: 13px; color: var(--ink3); }
-.prw-scope { flex: none; display: inline-flex; background: var(--raised); border-radius: 999px; padding: 2px; gap: 2px; }
-.prw-scope button { border: 0; background: transparent; color: var(--ink3); font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
-.prw-scope button:hover { color: var(--ink); }
-.prw-scope button.on { background: var(--hover); color: var(--ink); }
-.prw-none { font-size: 13px; padding: 0 8px; }
+.prw-tabs.cut-l { mask-image: linear-gradient(to right, transparent, var(--mask) 24px); }
+.prw-tabs.cut-r { mask-image: linear-gradient(to left, transparent, var(--mask) 24px); }
+.prw-tabs.cut-l.cut-r { mask-image: linear-gradient(to right, transparent, var(--mask) 24px calc(100% - 24px), transparent); }
+.prw-tab { position: relative; flex: 0 1 232px; min-width: 112px; height: calc(var(--top-h) - 8px); display: flex; border-radius: 12px 12px 0 0; color: var(--ink2); }
+.prw-tab.on { min-width: 176px; background: var(--bg); color: var(--ink); z-index: 1; }
+.prw-tab-b { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 8px; border: 0; background: none; border-radius: inherit; font-size: 13px; font-weight: 500; line-height: 20px; text-align: left; }
+.prw-tab.on .prw-tab-b { font-weight: 600; }
+.prw-tab-b:focus-visible { outline-offset: -3px; }
+.prw-tab-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to left, transparent, var(--mask) 20px); }
+.prw-tab.merged .prw-tab-t { color: var(--ink3); }
+.prw-tab .pr-dot, .prw-tab .pr-spin, .prw-pop .pr-dot, .prw-pop .pr-spin { width: 8px; height: 8px; }
+.pr-dot.ring { background: none; box-shadow: inset 0 0 0 1.5px var(--ink4); }
+/* The curve at each foot of the open tab. */
+.prw-tab.on::before, .prw-tab.on::after { content: ''; position: absolute; bottom: 0; width: 8px; height: 8px; pointer-events: none; }
+.prw-tab.on::before { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--bg) 8px); }
+.prw-tab.on::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--bg) 8px); }
+.prw-tab:not(.on)::before { content: ''; position: absolute; inset: 0 2px 8px; border-radius: 10px; pointer-events: none; }
+.prw-tab:not(.on):hover { color: var(--ink); }
+.prw-tab:not(.on):hover::before { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+/* A thin line between two resting tabs. */
+.prw-tab:not(.on) + .prw-tab:not(.on)::after { content: ''; position: absolute; left: 0; top: 10px; width: 1px; height: 16px; background: var(--edge); }
+.prw-tab:not(.on):hover::after, .prw-tab:not(.on):hover + .prw-tab:not(.on)::after { opacity: 0; }
+.prw-tab.added .prw-tab-b { padding-right: 30px; }
+/* 28px to press, a 20px circle to see. */
+.prw-tab-x { position: absolute; right: 4px; top: 4px; width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; background: none; border-radius: 999px; color: var(--ink3); display: grid; place-items: center; }
+.prw-tab-x::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; }
+.prw-tab-x > svg { position: relative; }
+.prw-tab-x:hover { color: var(--ink); }
+.prw-tab-x:hover::before { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+/* One pull request: no tab shape, just its title. */
+.prw-tabs.one { flex: 0 1 auto; }
+.prw-tabs.one .prw-tab { flex: 0 1 auto; min-width: 0; }
+.prw-tabs.one .prw-tab::before, .prw-tabs.one .prw-tab::after { display: none; }
+.prw-tabs.one .prw-tab-b { font-size: 15px; cursor: default; }
+.prw-tabs.one .prw-tab-t { mask-image: none; text-overflow: ellipsis; }
+.prw-tab-n { flex: none; font-size: 13px; font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prw-count { flex: none; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink2); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.prw-count:hover, .prw-count.open { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.prw-pop { position: absolute; z-index: 5; top: calc(100% - 4px); right: 8px; width: min(400px, calc(100% - 16px)); max-height: min(560px, calc(100vh - 120px)); display: flex; flex-direction: column; padding: 8px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); font-size: 13px; animation: surfers-in var(--d1) var(--e-out); }
+.prw-pop-list { min-height: 0; overflow-y: auto; }
+.prw-pop-glbl { padding: 8px 8px 4px; font-size: 12px; font-weight: 600; color: var(--ink3); }
+.prw-pop-row { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 4px 8px; border: 0; border-radius: 10px; background: none; color: var(--ink); text-align: left; }
+.prw-pop-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.prw-pop-row.on { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.prw-pop-row:focus-visible { outline-offset: -2px; }
+.prw-pop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
+.prw-pop-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prw-pop-m { color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prw-pop-empty { padding: 16px 8px; text-align: center; color: var(--ink3); }
+.prw-find { flex: none; padding-bottom: 4px; }
+.prw-find input { width: 100%; height: var(--ctl-s); padding: 0 12px; border: 0; border-radius: 999px; outline: none; background: var(--raised); color: var(--ink); font-size: 13px; }
+.prw-pop .prw-find input { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+
+/* The one row: the four parts, then the main button and the menu. The menu's button ends 12px in, so its middle is under
+   Close's. */
 .prw-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.prw-head { flex: none; padding: 12px 16px 8px; }
-.prw-title { display: flex; align-items: flex-start; gap: 10px; }
-.prw-title > b { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.3; padding-top: 3px; overflow-wrap: anywhere; }
-.prw-acts { flex: none; display: flex; align-items: center; gap: 6px; }
-.prw-acts .btn { display: inline-flex; align-items: center; gap: 5px; }
-.prw-host-btn { color: var(--ink2); }
-.prw-host-btn:hover { color: var(--ink); }
-.btn.prw-merge { background: var(--add); color: var(--paper); }
-.btn.prw-merge:disabled { opacity: .4; }
-.btn.prw-auto { background: color-mix(in srgb, var(--wait) 18%, var(--raised)); color: var(--waitink); }
-.btn.prw-auto.armed { background: color-mix(in srgb, var(--work) 16%, var(--raised)); color: var(--work); }
-.btn.prw-crew, .prw-mini.crew { background: color-mix(in srgb, var(--work) 12%, transparent); color: var(--work); }
-.prw-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--ink3); }
-.prw-meta .mono { font-size: 12px; }
-.prw-branch-pill { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); border-radius: 10px; padding: 2px 6px 2px 7px; font-size: 11px; line-height: 1.4; cursor: pointer; }
-.prw-branch-pill:hover { background: var(--hover); }
-.prw-branch-pill svg { color: var(--ink2); }
-.prw-branch-src { min-width: 0; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500; }
-.prw-branch-arr { color: var(--ink3); flex: none; }
-.prw-branch-tgt { flex: none; background: color-mix(in srgb, var(--work) 14%, transparent); color: var(--work); border-radius: 10px; padding: 0 5px; font-weight: 600; }
-.prw-chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; font-size: 12px; background: var(--hover); color: var(--ink2); }
-.prw-chip .pr-w { font-size: 12px; }
-.prw-chip.ready { background: color-mix(in srgb, var(--add) 14%, transparent); }
-.prw-chip.fail, .prw-chip.conflicts { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
-.prw-chip.run, .prw-chip.blocked { background: color-mix(in srgb, var(--wait) 16%, transparent); }
-.prw-chip.auto { background: color-mix(in srgb, var(--work) 14%, transparent); color: var(--work); }
-/* Autofix (a crew member fixing failing CI): amber while it works, quiet once a fix is out, red when it stopped. */
-.prw-chip.af-wait { gap: 5px; background: color-mix(in srgb, var(--wait) 16%, transparent); color: var(--waitink); }
-.prw-chip.af-quiet { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.prw-chip.af-fail { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
-.prw-af-spin { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin 1s linear infinite; }
-/* Fixing checks…: it can't be pressed while autofix works, but stays readable (not the faded disabled look). */
-.btn.prw-fixing:disabled { opacity: 1; }
-.prw-fixing .prw-af-spin { margin-right: 1px; }
-.prw-pop-fixing { color: var(--waitink); }
-@media (prefers-reduced-motion: reduce) { .prw-af-spin { animation: none; } }
-.prw-chip.merged { background: color-mix(in srgb, var(--merge) 14%, transparent); }
-.prw-strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 16px 8px; }
-.prw-sp { min-width: 0; max-width: 100%; border: 0; background: var(--raised); border-radius: 10px; padding: 4px 9px; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; color: var(--ink2); cursor: pointer; }
-.prw-sp:hover { background: var(--hover); color: var(--ink); }
-.prw-sp > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-sp > svg { color: var(--ink3); }
-.prw-sp.ok > svg, .prw-sp.ready > svg { color: var(--add); }
-.prw-sp.fail > svg { color: var(--del); }
-.prw-sp.fail { color: var(--del); background: color-mix(in srgb, var(--del) 9%, var(--raised)); }
-.prw-sp.wait > svg { color: var(--waitink); }
-.prw-sp.merged > svg { color: var(--merge); }
-.prw-subs { flex: none; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); }
-.prw-sub { border: 0; background: none; padding: 8px 10px; font-size: 13px; font-weight: 500; color: var(--ink2); border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 6px; align-items: center; }
-.prw-sub > svg { color: var(--ink3); }
-.prw-sub span { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prw-bar { flex: none; height: 40px; display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 12px 0 8px; user-select: none; -webkit-user-select: none; }
+.prw-subs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.prw-sub { flex: none; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--ink2); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 .prw-sub:hover { color: var(--ink); }
-.prw-sub.on { color: var(--ink); border-bottom-color: var(--ink); }
-.prw-sub.on > svg { color: var(--ink); }
+.prw-sub.on { background: var(--raised); color: var(--ink); font-weight: 600; }
+.prw-sub-n { font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prw-sub-bad { font-weight: 500; color: var(--del); font-variant-numeric: tabular-nums; }
+.prw-acts { flex: none; display: flex; align-items: center; gap: var(--ctl-gap); }
+.btn.prw-merge { background: var(--add); color: var(--paper); }
+.prw-af-spin { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: run-spin .9s linear infinite; }
+.btn.prw-fixing:disabled { opacity: 1; color: var(--ink2); }
+
 .prw-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; container-type: inline-size; }
-.prw-note { margin: 10px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--raised); color: var(--ink2); font-size: 13px; }
-.prw-mini { flex: none; border: 0; border-radius: 10px; padding: 3px 9px; font-size: 12px; font-weight: 600; background: var(--raised); color: var(--ink); white-space: nowrap; }
-.prw-mini:hover { background: var(--hover); }
-.prw-mini:disabled { opacity: .5; }
-.prw-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.prw-spin { flex: none; display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--wait) 30%, transparent); border-top-color: var(--wait); animation: run-spin .9s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .prw-spin { animation-duration: 2.4s; } }
-.prw-ck { flex: none; display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; }
+.prw-note { margin: 8px 16px 0; padding: 8px 12px; border-radius: 14px; background: var(--raised); color: var(--ink2); font-size: 13px; }
+.prw-row { display: flex; flex-wrap: wrap; gap: var(--ctl-gap); align-items: center; }
+.prw-spin { display: block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--wait) 30%, transparent); border-top-color: var(--wait); animation: run-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .prw-spin, .prw-af-spin { animation-duration: 3s; } }
+.prw-ck { flex: none; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }
 .prw-ck.ok { color: var(--add); } .prw-ck.bad { color: var(--del); } .prw-ck.wait { color: var(--wait); } .prw-ck.quiet { color: var(--ink3); }
-/* Overview */
-.prw-ov { padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
-.prw-ov h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink2); display: flex; gap: 8px; align-items: baseline; }
-.prw-ov h4 .faint { font-weight: 400; font-size: 12px; }
+/* What waits says so only when it takes a moment, so a quick answer never flashes a word. */
+.prw-late { animation: prw-late .15s .25s backwards; }
+@keyframes prw-late { from { opacity: 0; } }
+.prw-again { margin-top: 12px; }
+
+/* About, Checks and Reviews: plain pages on the same 16px edge. */
+.prw-page { padding: 4px 16px 24px; font-size: 13px; }
+.prw-ov h3 { margin: 4px 0 8px; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.prw-ov h4 { margin: 20px 0 6px; font-size: 13px; font-weight: 600; }
+.prw-ov h4 .faint { font-weight: 400; }
+.prw-ov p { margin: 0; }
 .prw-md { font-size: 14px; }
 .prw-md > :first-child { margin-top: 0; }
-.prw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.prw-list li { display: flex; gap: 8px; align-items: baseline; color: var(--ink); }
-.prw-list li svg { color: var(--ink3); transform: translateY(2px); }
+.prw-ov dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0 12px; margin: 12px 0 0; line-height: 20px; }
+.prw-ov dt { padding: 6px 0; color: var(--ink3); }
+.prw-ov dd { margin: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.prw-branch { padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font-size: 12px; line-height: 20px; text-align: left; overflow-wrap: anywhere; }
+.prw-branch:hover { text-decoration: underline; text-underline-offset: 3px; }
+.prw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; line-height: 20px; }
+.prw-list li { display: flex; gap: 8px; }
+.prw-list .prw-ck { height: 20px; color: var(--ink3); }
 .prw-list li.done { color: var(--ink2); }
-.prw-list li.done svg { color: var(--add); }
-.prw-small { font-size: 12px; margin: 0; }
-.prw-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--wait) 12%, transparent); color: var(--waitink); }
-.prw-banner > span { flex: 1; min-width: 180px; }
-.prw-banner.bad { background: color-mix(in srgb, var(--del) 10%, transparent); color: var(--del); }
-/* Checks */
-.prw-checks { padding: 6px 10px 16px; display: flex; flex-direction: column; }
-.prw-check { border-radius: 10px; }
-.prw-check.fail { background: color-mix(in srgb, var(--del) 5%, transparent); margin: 2px 0; }
-.prw-check-row { display: flex; align-items: center; gap: 9px; padding: 7px 8px; min-height: 36px; }
-.prw-check-name { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-check-name b { font-weight: 600; }
-.prw-took { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.prw-check-more { padding: 0 10px 10px 32px; display: flex; flex-direction: column; gap: 8px; }
-.prw-log { margin: 0; max-height: 280px; overflow: auto; background: var(--raised); border-radius: 10px; padding: 9px 11px; font: 11px/1.5 var(--mono); color: var(--ink2); white-space: pre; }
-/* Reviews */
-.prw-reviews { padding: 10px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
-.prw-review { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
-.prw-review-h { font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
-.prw-review-b { align-self: stretch; background: var(--raised); border-radius: 10px; padding: 8px 11px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.prw-rv { font-weight: 600; }
-.prw-rv.approved { color: var(--add); } .prw-rv.changes { color: var(--del); } .prw-rv.dismissed { color: var(--ink3); }
-.prw-path { font-size: 12px; color: var(--ink2); overflow-wrap: anywhere; }
-/* Files: a tree on the left, the diff on the right; stacked when the panel is narrow. */
-.prw-files { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(170px, 30%) minmax(0, 1fr); }
-.prw-tree { min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); padding: 6px 6px 16px 8px; }
-.prw-tree-note { font-size: 12px; color: var(--waitink); padding: 4px 6px 6px; }
-.prw-dir { font-size: 11px; color: var(--ink3); padding: 8px 6px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.prw-file { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: 10px; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--ink); text-align: left; }
-.prw-file:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.prw-list li.done .prw-ck { color: var(--add); }
+
+.prw-check-row { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 6px 0; line-height: 20px; }
+.prw-line { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 13px; line-height: 20px; text-align: left; overflow-wrap: anywhere; }
+.prw-line b { font-weight: 600; }
+.prw-took { flex: none; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prw-fold { border: 0; background: none; text-align: left; }
+.prw-fold .prw-line { flex: none; color: var(--ink2); }
+.prw-chev { display: inline-flex; color: var(--ink3); transform: rotate(-90deg); transition: transform var(--d1) var(--e-out); }
+.prw-chev.open { transform: none; }
+/* Running a check again that passed is rare: its button comes with the pointer or the keyboard. */
+.prw-hv { opacity: 0; }
+.prw-check:hover .prw-hv, .prw-hv:focus-visible { opacity: 1; }
+.prw-check-more { padding: 2px 0 12px 26px; display: flex; flex-direction: column; gap: 10px; }
+.prw-log { margin: 0; max-height: 280px; overflow: auto; background: var(--raised); border-radius: 14px; padding: 10px 12px; font: 11px/1.6 var(--mono); color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.prw-reviews { display: flex; flex-direction: column; gap: 8px; }
+.prw-review, .prw-cmt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 14px; background: var(--raised); font-size: 13px; line-height: 20px; }
+
+
+.prw-review-b, .prw-cmt-b { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prw-review .prw-row, .prw-cmt > .btn { margin-top: 4px; }
+.prw-review .btn.quiet, .prw-cmt .btn.quiet { background: var(--hover); }
+.prw-rv.approved { color: var(--add); } .prw-rv.changes { color: var(--del); } .prw-rv.commented, .prw-rv.dismissed { color: var(--ink3); }
+
+/* Files: the list, then the open one. */
+.prw-files { flex: 1; min-height: 0; display: grid; grid-template-columns: 212px minmax(0, 1fr); }
+.prw-side { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--divider); }
+.prw-side .prw-find { padding: 4px 8px 6px; }
+.prw-tree { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 16px; outline: none; }
+.prw-tree-note { padding: 0 16px; font-size: 12px; line-height: 24px; color: var(--ink3); }
+/* Folders out of sight aren't laid out, so a list of hundreds is as quick as one of ten. */
+.prw-group { padding: 0 8px; content-visibility: auto; }
+.prw-dir { height: 30px; padding: 6px 8px 0; font-size: 12px; line-height: 24px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prw-file { width: 100%; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 13px; line-height: 20px; text-align: left; }
+.prw-file:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .prw-file.on { background: var(--raised); font-weight: 600; }
-/* File status: just the coloured letter, like the phone (owner's pick 2026-12-06: no badge background). A fixed 14px
-   column keeps file names lined up; the row's flex centring puts the capital mid-row (measured within 0.25px both
-   ways in WebKit), and text-box trims to the capital where the engine supports it. */
-.prw-st { flex: none; width: 14px; display: flex; justify-content: center; font-size: 11px; font-weight: 600; line-height: 1; text-box: trim-both cap alphabetic; color: var(--ink2); }
+.prw-tree:focus-visible .prw-file.on { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* A plain letter in a fixed column. Its box is the cap height (text-box), so it centres on the row by its shape. */
+.prw-st { flex: none; width: 12px; display: flex; justify-content: center; font-size: 11px; font-weight: 600; line-height: 1; text-box: trim-both cap alphabetic; color: var(--ink3); }
 .prw-st.A { color: var(--add); }
 .prw-st.M { color: var(--waitink); }
 .prw-st.D { color: var(--del); }
-.prw-fname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prw-fnotes { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--waitink); }
-.prw-fstat { flex: none; display: inline-flex; gap: 4px; font-size: 11px; }
-.prw-diff { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.prw-fh { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 12px; }
-.prw-fh b { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.prw-wrap-btn { flex: none; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink2); border-radius: 10px; padding: 2px 8px; font: inherit; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
-.prw-wrap-btn:hover { background: var(--hover); color: var(--ink); }
-.prw-wrap-btn.on { background: color-mix(in srgb, var(--work) 12%, var(--raised)); border-color: color-mix(in srgb, var(--work) 28%, var(--edge)); color: var(--work); }
-.prw-diff-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.prw-diff-scroll { flex: 1; min-height: 0; overflow: auto; }
-.prw-diff-body.ov-r::after, .prw-diff-body.ov-l::before { content: ''; position: absolute; top: 0; bottom: 0; width: 28px; pointer-events: none; z-index: 2; }
-.prw-diff-body.ov-r::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
-.prw-diff-body.ov-l::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
-.prw-overflow-cue { position: absolute; right: 12px; bottom: 12px; z-index: 3; border: 1px solid var(--edge); background: color-mix(in srgb, var(--raised) 92%, var(--bg)); color: var(--ink2); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 11px; font-weight: 600; box-shadow: var(--shadow); cursor: pointer; }
-.prw-overflow-cue:hover { background: var(--hover); color: var(--ink); }
-.prw-cmt { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px 11px; border-radius: 10px; background: var(--raised); border-left: 3px solid var(--wait); font-family: var(--font); font-size: 13px; line-height: 1.45; white-space: normal; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.prw-cmt-h { display: flex; gap: 6px; font-size: 12px; }
-.prw-cmt-b { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Rows are a whole-pixel 20px; unchanged lines get a faint zebra band on every other line (.z, owner's pick 2026-12-06)
-   so the eye keeps its line, add/remove keep their tint, and the row under the pointer lights up. The hover is a
-   background-image so it layers over the tint and leaves .flash's inset bar alone. */
-.df-code { --df-zebra: color-mix(in srgb, var(--ink) 3%, transparent); --df-hover: color-mix(in srgb, var(--ink) 5%, transparent); padding: 4px 0 16px; font-size: 12px; line-height: 20px; }
-.df-code.wrap { width: 100%; min-width: 0; }
+/* Long names are cut in the middle, so the ending stays. */
+.prw-fname { flex: 1; min-width: 0; display: flex; white-space: pre; }
+.prw-fname > span:first-child, .prw-fh b > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.prw-fname > span + span, .prw-fh b > span + span { flex: none; }
+.prw-fnotes { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; color: var(--ink2); }
+.prw-fstat { flex: none; display: inline-flex; gap: 6px; font-size: 12px; }
+.prw-file .prw-fstat { display: none; gap: 4px; font-size: 11px; font-weight: 400; }
+.prw-file:hover .prw-fstat, .prw-file.on .prw-fstat { display: inline-flex; }
+.prw-diff { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.prw-fh { flex: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 13px; line-height: 20px; }
+.prw-fh b { flex: 0 1 auto; min-width: 0; max-width: 70%; display: flex; font-weight: 600; white-space: pre; }
+.prw-fdir { flex: 1; min-width: 0; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prw-fsay { flex: none; color: var(--ink3); white-space: nowrap; }
+.prw-fsay.bad { color: var(--del); }
+@container (max-width: 520px) {
+  .prw-files { grid-template-columns: 1fr; grid-template-rows: minmax(90px, 32%) minmax(0, 1fr); }
+  .prw-side { border-right: 0; border-bottom: 1px solid var(--divider); }
+}
+
+/* A file's changes (diff-view.tsx). Rows are a whole-pixel 20px; unchanged lines get a faint zebra band on every other
+   line (.z, owner's pick 2026-12-06) so the eye keeps its line, and the row under the pointer lights up. The hover is a
+   background-image so it layers over the tint. One number column: the new number, or the old one on a removed line. */
+.df-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
+.df-box { position: relative; flex: 1; min-width: 0; overflow: auto; }
+.df-wrap::before, .df-wrap::after { content: ''; position: absolute; z-index: 2; top: 0; bottom: 0; width: 28px; pointer-events: none; opacity: 0; transition: opacity var(--d1); }
+.df-wrap::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
+.df-wrap::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
+.df-wrap.ov-l::before, .df-wrap.ov-r::after { opacity: 1; }
+.df-code { --df-zebra: color-mix(in srgb, var(--ink) 3%, transparent); --df-hover: color-mix(in srgb, var(--ink) 5%, transparent); padding-bottom: 16px; font-size: 12px; line-height: 20px; }
 .df-code.nowrap { width: max-content; min-width: 100%; }
-.df-line { display: flex; padding: 0 12px; white-space: pre; min-width: 100%; }
-.df-code.wrap .df-line { white-space: pre-wrap; min-width: 0; align-items: flex-start; }
-.df-line.add { background: color-mix(in srgb, var(--add) 14%, transparent); }
-.df-line.del { background: color-mix(in srgb, var(--del) 14%, transparent); }
+.df-line { display: flex; padding: 0 16px 0 3px; white-space: pre; }
+.df-code.wrap .df-line { white-space: pre-wrap; }
+.df-line.add { background: color-mix(in srgb, var(--add) 12%, transparent); }
+.df-line.del { background: color-mix(in srgb, var(--del) 12%, transparent); }
 .df-line.ctx.z { background: var(--df-zebra); }
-.df-line:not(.hunk):hover { background-image: linear-gradient(var(--df-hover), var(--df-hover)); }
-.df-line.hunk { color: var(--ink3); padding-top: 6px; padding-bottom: 4px; }
-.df-line.flash { box-shadow: inset 3px 0 0 var(--wait); }
-.df-ln { width: 38px; flex: none; text-align: right; padding-right: 10px; color: var(--ink3); user-select: none; }
-.df-sg { width: 14px; flex: none; user-select: none; }
+.df-line:hover { background-image: linear-gradient(var(--df-hover), var(--df-hover)); }
+.df-line.flash { background-image: linear-gradient(color-mix(in srgb, var(--work) 22%, transparent), color-mix(in srgb, var(--work) 22%, transparent)); }
+.df-ln { flex: none; width: 38px; text-align: right; color: var(--ink4); user-select: none; -webkit-user-select: none; }
+.df-sg { position: relative; flex: none; width: 22px; text-align: center; user-select: none; -webkit-user-select: none; }
 .df-line.add .df-sg { color: var(--add); }
 .df-line.del .df-sg { color: var(--del); }
-.df-tx { flex: 1; }
-.df-code.wrap .df-tx { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.df-tx { flex: 1; min-width: 0; }
+.df-code.wrap .df-tx { overflow-wrap: anywhere; }
+.df-more { color: var(--ink3); }
+/* A file that is all new, or gone: plain code with a thin edge, not a solid wall of one colour. */
+.df-code.new { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--add) 55%, transparent); }
+.df-code.gone { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--del) 55%, transparent); }
+.df-code:is(.new, .gone) .df-line { background-color: transparent; }
+.df-code:is(.new, .gone) .df-sg { color: transparent; }
+.df-gap { height: 32px; display: flex; align-items: center; padding: 0 16px 0 63px; font-family: var(--font); font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; }
+.df-gap > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* It may not be the file's changes any more: it steps back until the new ones are here. */
+.prw-diff .df-code { transition: opacity var(--d1); }
+.prw-diff.old .df-code { opacity: .45; transition-delay: .25s; }
 .df-add { color: var(--add); }
 .df-del { color: var(--del); }
 .df-empty { padding: 32px 20px; text-align: center; color: var(--ink2); font-size: 14px; }
-@container (max-width: 520px) {
-  .prw-files { grid-template-columns: 1fr; grid-template-rows: minmax(90px, 32%) minmax(0, 1fr); }
-  .prw-tree { border-right: 0; border-bottom: 1px solid var(--line); }
-}
+.prw-cmt, .df-pin, .df-notebox { margin: 6px 16px 10px 63px; max-width: 560px; font-family: var(--font); white-space: normal; }
 
 /* First-class Skills library (skills.tsx) */
 .sk-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); overflow: hidden; }
@@ -4185,7 +4199,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    place with Overview, Changes and Talk (job.tsx). Depth comes from tone steps; everything you can click is round. */
 
 /* Round means clickable: buttons are capsules, icon buttons are circles. */
-.btn, .btn.small, .prw-sp, .prw-mini, .prw-switcher, .prw-tab, .prw-wrap-btn { border-radius: 999px; }
+.btn, .btn.small { border-radius: 999px; }
 /* Icon buttons sit in a round fill at rest, one tone above their ground, and step up one tone on hover (owner, after
    trying the build: a circle only on hover didn't read as a button). Pressed ones (Changes open) are ink. */
 .iconbtn { border-radius: 999px; background: var(--raised); }
@@ -4207,19 +4221,17 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .task-panel .g-phead .head-end { gap: var(--ctl-gap); }
 
 /* Notes on lines of the changes. */
-.df-line.notable { cursor: pointer; }
-.df-sg { position: relative; }
-.df-note-plus { position: absolute; left: -9px; top: 1px; width: 18px; height: 18px; border-radius: 999px; background: var(--work); color: var(--paper); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--d1) var(--e-out); }
-.df-line.notable:hover .df-note-plus { opacity: 1; }
-.df-line.notable:hover .df-sg-c { opacity: 0; }
+.df-code.notable .df-line { cursor: pointer; }
+/* The + that comes with the pointer: drawn over the line's own sign. */
+.df-code.notable .df-sg::before { content: ''; position: absolute; left: 2px; top: 1px; width: 18px; height: 18px; border-radius: 999px; opacity: 0; background: linear-gradient(var(--paper), var(--paper)) center / 8px 2px no-repeat, linear-gradient(var(--paper), var(--paper)) center / 2px 8px no-repeat, var(--work); }
+.df-code.notable .df-line:hover .df-sg::before { opacity: 1; }
 .df-line.noted { box-shadow: inset 3px 0 0 var(--work); }
-.df-pin { display: flex; align-items: flex-start; gap: 8px; margin: 4px 12px 6px 66px; max-width: 560px; padding: 8px 6px 8px 10px; border-radius: 14px; background: color-mix(in srgb, var(--work) 12%, var(--raised)); font-family: var(--font); font-size: 13px; line-height: 18px; white-space: normal; }
+.df-pin { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 18px; background: color-mix(in srgb, var(--work) 12%, var(--raised)); font-size: 13px; line-height: 20px; }
 .df-pin-no { flex: none; width: 18px; height: 18px; border-radius: 999px; background: var(--work); color: var(--paper); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
-.df-pin-b { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.df-pin-x { width: 22px; height: 22px; margin: -2px 0; }
-.df-notebox { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px; border-radius: 16px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-family: var(--font); white-space: normal; display: flex; flex-direction: column; gap: 6px; }
+.df-pin-b { flex: 1; min-width: 0; padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.df-notebox { padding: 8px; border-radius: 16px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); display: flex; flex-direction: column; gap: 6px; }
 .df-notebox textarea { width: 100%; min-height: 44px; resize: vertical; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; padding: 4px 6px; }
-.df-notebox-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.df-notebox-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .notes-tray { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 999px; background: color-mix(in srgb, var(--work) 14%, var(--raised)); color: var(--ink); font-size: 13px; }
 .notes-tray > svg { color: var(--work); flex: none; }
 .notes-tray-t { flex: 1; min-width: 0; font-weight: 600; }

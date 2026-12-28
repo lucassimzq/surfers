@@ -1493,13 +1493,13 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           />
         );
       })}
-      {/* The thread's PRs pill: scoped to this thread by default, with a 1-click toggle to all open PRs in the group. */}
+      {/* The thread's PRs pill: this thread's own; + in the viewer adds the group's others. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'thread-prs:' + th.id}
         prs={prs}
         allPrs={groupOpenPrs(ctx.snap, group.members)}
-        scopeLabel="This thread"
+        group="this group"
         tasks={tasks}
         ask={(taskId, prId, what, text) => ({ ...offer(tapKey.pr(prId, what, lastMine), bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId))(text), label: what })}
       />

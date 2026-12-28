@@ -3,7 +3,7 @@ import Foundation
 // The PR workspace on the phone, mirroring the Mac's (app/src/ui/pr-workspace.tsx, words in app/src/shared/pr-view.ts):
 // a pull request's checks, files and reviews. Changes come straight from the task's copy on the Mac, so they show at
 // once; checks, reviews and comments come from the host through the Mac (GET /api/prs/:id/details).
-// Keep the words and rules here in step with pr-view.ts.
+// Keep the words and rules here in step with pr-view.ts. What the files say is kept in PRFiles.swift.
 
 /// A CI check on a pull request's latest commit. state: queued, running, pass, fail, skipped or neutral.
 struct PrCheck: Decodable, Identifiable, Hashable {
@@ -78,6 +78,11 @@ struct ChangeFile: Decodable, Identifiable, Hashable {
     var status: String?
     var from: String?
     var patch: String?
+    /// Changes whenever the file's diff may have: a diff loaded for another v is an old one. Missing on older Macs.
+    var v: String?
+    var binary: Bool?
+    /// Generated or very long: read when it's opened.
+    var big: Bool?
     var id: String { path }
     var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     var folder: String { path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "" }
@@ -109,6 +114,17 @@ struct DiffText: Decodable, Hashable {
     var truncated: Bool?
 }
 
+/// Every file's diff in one go (GET /api/prs/:id/diffs, /api/tasks/:id/changes/diffs). Binary and big ones are left
+/// out, and so is what's past the size asked for.
+struct DiffTexts: Decodable {
+    struct One: Decodable {
+        let path: String
+        let diff: String
+        var truncated: Bool?
+    }
+    var files: [One]
+}
+
 /// A line of a unified diff, numbered like the Mac's parseUnifiedDiff.
 struct DiffLine: Hashable, Identifiable {
     enum Kind { case hunk, add, del, ctx, meta }
@@ -128,7 +144,7 @@ enum PRView {
         for line in raw.components(separatedBy: "\n") {
             if line.hasPrefix("diff --git ") { inHunk = false }
             let ns = line as NSString
-            if let m = hunk.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+            if line.hasPrefix("@@ "), let m = hunk.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
                 old = Int(ns.substring(with: m.range(at: 1))) ?? 0
                 new = Int(ns.substring(with: m.range(at: 2))) ?? 0
                 inHunk = true
@@ -156,6 +172,31 @@ enum PRView {
     /// Whether a diff row gets the faint zebra band: unchanged lines at an odd position in the file's list, the same
     /// rule as the Mac's zebraRow in app/src/shared/pr-view.ts, so both stripe the same lines.
     static func zebra(_ l: DiffLine) -> Bool { l.kind == .ctx && l.id % 2 == 1 }
+
+    /// The changed files by folder, folders in path order, as the Mac's fileTree. Previous and next follow it.
+    static func groups(_ files: [ChangeFile]) -> [(folder: String, files: [ChangeFile])] {
+        Dictionary(grouping: files, by: \.folder).sorted { $0.key < $1.key }.map { (folder: $0.key, files: $0.value) }
+    }
+
+    /// A folder's path cut in the middle when it's long: "app/…/third-party", as the Mac's shortDir.
+    static func shortDir(_ dir: String, max: Int = 36) -> String {
+        let parts = dir.split(separator: "/")
+        return dir.count <= max || parts.count < 3 ? dir : "\(parts[0])/…/\(parts[parts.count - 1])"
+    }
+
+    /// What a hunk's heading says instead of "@@ -41,7 +41,8 @@": "33 lines unchanged · const PATHS…". Nothing at a
+    /// file's start. next: the new line that would follow what came before.
+    static func gap(_ heading: String, next: Int) -> String? {
+        let hunk = try! NSRegularExpression(pattern: #"^@@ -\d+(?:,\d+)? \+(\d+)(,0)?(?:,\d+)? @@ ?(.*)$"#)
+        let ns = heading as NSString
+        guard let m = hunk.firstMatch(in: heading, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        // A side with no lines is written as the line before it: "+12,0".
+        let at = (Int(ns.substring(with: m.range(at: 1))) ?? 0) + (m.range(at: 2).location == NSNotFound ? 0 : 1)
+        let n = Swift.max(0, at - next)
+        let place = ns.substring(with: m.range(at: 3))
+        if n == 0 && next == 1 { return nil }
+        return (n > 0 ? "\(n.formatted(.number.locale(Locale(identifier: "en_US")))) line\(n == 1 ? "" : "s") unchanged" : "More") + (place.isEmpty ? "" : " · " + place)
+    }
 
     /// The comments under a diff line: on the new side by its new number, on the old side by its old one.
     static func comments(at l: DiffLine, _ all: [PrComment]) -> [PrComment] {

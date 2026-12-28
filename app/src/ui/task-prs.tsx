@@ -21,12 +21,12 @@ export function projectDirectPrs(snap: Snapshot, projectId: string): PullRequest
   return snap.prs.filter((r) => r.projectId === projectId && isOpen(r) && !threadTasks.has(r.taskId));
 }
 
-/** Every open or untracked pull request in a project (for the optional "All open" scope toggle). */
+/** Every open or untracked pull request in a project (the PR viewer's + adds them as tabs). */
 export function projectOpenPrs(snap: Snapshot, projectId: string): PullRequest[] {
   return snap.prs.filter((r) => r.projectId === projectId && isOpen(r));
 }
 
-/** Every open or untracked pull request across a group's member bots (for a group thread's "All open" toggle). */
+/** Every open or untracked pull request across a group's member bots (for + in a group thread's viewer). */
 export function groupOpenPrs(snap: Snapshot, memberIds: string[]): PullRequest[] {
   const set = new Set(memberIds);
   return snap.prs.filter((r) => set.has(r.projectId) && isOpen(r));
