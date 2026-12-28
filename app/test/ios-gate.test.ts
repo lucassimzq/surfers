@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONTEXT, GATE_JOB, rerunLate, resultFor, waitForResult } from '../../scripts/ios-gate.mjs';
+import { plan } from '../../scripts/ci-plan.mjs';
 
 const NEW = 'b'.repeat(40);
 const OLD = 'a'.repeat(40);
@@ -170,9 +171,10 @@ describe('the workflows', () => {
   it('ask for the result only on pull requests that change ios/, and keep the name main requires', () => {
     expect(ok).toContain(`name: ${GATE_JOB}`);
     const when = "if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'";
-    expect(ok.split(when)).toHaveLength(3); // the checkout and the gate
+    expect(ok.split(when)).toHaveLength(2); // the gate
     expect(ok).toContain('github.event.pull_request.head.sha');
-    expect(ci).toContain("ios:\n              - 'ios/**'");
+    expect(plan(['ios/Sources/App.swift']).ios).toBe(true);
+    expect(plan(['app/src/ui/views.tsx']).ios).toBe(false);
   });
 
   it("don't let GitHub's own iPhone build near the gate", () => {

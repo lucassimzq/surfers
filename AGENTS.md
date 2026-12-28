@@ -38,6 +38,8 @@ This repo is the Surfers Mac app in `app/` (it also builds for Windows), the iPh
 - `make ios-check` waits its turn when another task is using the simulator. Let it wait. Never post the result by hand.
 - "iPhone (build; report only)" on GitHub can't block a merge. Red means the code doesn't compile on GitHub's older Xcode, so fix it. Cancelled means GitHub had no free Mac: leave it, don't rerun it.
 - A new browser test or screen gets a line in `app/test/e2e-list.mjs`.
+- Unit tests run on Linux and Windows for a pull request, so don't count on Mac paths or programs being there. One that can only run on a Mac skips elsewhere and goes in `MAC_TESTS` in `scripts/ci-plan.mjs`, with the code it is about in `MAC`.
+- A GitHub job that never got a machine starts again by itself (`ci-after.yml`): leave it.
 - Tests never open a page or app on the computer they run on. Unit tests pass `openUrl` to `startApp`; browser tests import `test-port.mjs` (or `stand-in-apps.mjs`) and fake the route. One that tries anyway fails and says what it tried to open.
 
 ## When you decide something

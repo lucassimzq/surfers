@@ -6,11 +6,24 @@ import fs from 'node:fs';
 import { afterAll, afterEach } from 'vitest';
 import { blockRealApps, takeBlocked } from './no-real-apps';
 
-// Everywhere: a git command the app started can still be writing for a moment after a test closes the app
-// (ENOTEMPTY on slow machines), so removing a temp folder tries a few times.
+// Everywhere: a git command the app started can still be writing for a while after a test closes the app (ENOTEMPTY on
+// slow machines), so removing a temp folder tries for up to 6 s. What can't be removed by then says nothing about the app:
+// it is named and left for the system to clear.
 if (process.platform !== 'win32') {
   const rm = fs.rmSync;
-  fs.rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => rm(p, o?.recursive ? { maxRetries: 5, retryDelay: 100, ...o } : o)) as typeof fs.rmSync;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  fs.rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => {
+    if (!o?.recursive) return rm(p, o);
+    for (let i = 0; ; i++) {
+      try {
+        return rm(p, o);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw e;
+        if (i === 20) return console.warn(`left ${String(p)} behind, something still writes in it (${(e as Error).message})`);
+        Atomics.wait(pause, 0, 0, 300);
+      }
+    }
+  }) as typeof fs.rmSync;
 }
 
 if (process.platform === 'win32') {

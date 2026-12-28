@@ -98,11 +98,13 @@ export async function rerunLate({ api, sha, owner }) {
   return said;
 }
 
-function actionsApi() {
+/** GitHub's API for this repo, from a workflow: (method, path under the repo, body?) => parsed JSON. */
+export function actionsApi() {
   const { GITHUB_API_URL = 'https://api.github.com', GITHUB_REPOSITORY, GH_TOKEN } = process.env;
-  return async (method, path) => {
+  return async (method, path, body) => {
     const res = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}${path}`, {
       method,
+      body: body && JSON.stringify(body),
       headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'surfers-ci' },
       signal: AbortSignal.timeout(30_000),
     });

@@ -1,6 +1,8 @@
 /**
  * The test a new Codex has to pass (codex-check.ts), on real ones from npm: about 150 MB each, so it runs on GitHub, or
- * here with SURFERS_REAL_CODEX=1. Nothing goes to OpenAI and no account is needed.
+ * here with SURFERS_REAL_CODEX=1. Nothing goes to OpenAI and no account is needed. Not on GitHub's Linux machines: the app
+ * is for Macs and Windows, and what is tested is the sandbox of the system it runs on. scripts/ci-plan.mjs asks for a Mac when
+ * the code behind it changes.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
@@ -17,7 +19,7 @@ const home = process.env.SURFERS_REAL_CODEX_DIR || path.join(os.homedir(), '.sur
 const dir = path.join(home, 'check');
 let bin = '';
 
-describe.runIf(process.env.GITHUB_ACTIONS || process.env.SURFERS_REAL_CODEX)('a real Codex', { timeout: 120_000 }, () => {
+describe.runIf((process.env.GITHUB_ACTIONS && process.platform !== 'linux') || process.env.SURFERS_REAL_CODEX)('a real Codex', { timeout: 120_000 }, () => {
   beforeAll(async () => {
     const ai = new OpenAIImages(home, new FileSecrets(home), fetch, false, { test: async () => undefined, models: async () => true });
     if (!ai.codexInUse()?.version) await ai.installCodex();
@@ -44,6 +46,8 @@ describe.runIf(process.env.GITHUB_ACTIONS || process.env.SURFERS_REAL_CODEX)('a 
     ['no-exec', /couldn’t run its image command/],
     ['no-start', /couldn’t be tested/],
   ];
+  // One at a time: each runs seven Codex programs side by side already, and three at once on GitHub's four-core Macs ran
+  // into the check's own time limit.
   it.skipIf(WIN).each(broken)('%s is caught', async (how, why) => {
     const d = fs.mkdtempSync(path.join(home, 'bad-'));
     try {

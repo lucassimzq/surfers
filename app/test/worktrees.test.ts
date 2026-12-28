@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -232,11 +232,10 @@ describe('task copies', () => {
     expect(first.inPlace).toBe(true);
     expect(first.branch).toBe('');
     expect(app.store.task(second.id).waitingFor).toBe(first.id);
-    await new Promise((r) => setTimeout(r, 300));
-    const q = app.store.task(first.id).question!;
+    const q = await vi.waitFor(() => app.store.task(first.id).question ?? Promise.reject(new Error('no question yet')), { timeout: 10_000 });
     await api('POST', `/api/tasks/${first.id}/answer`, { questionId: q.id, answer: 'Deny' });
     await app.orch.idle();
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => expect(app.store.task(second.id).waitingFor).toBeUndefined(), { timeout: 10_000 });
     await app.orch.idle();
     expect(fs.existsSync(path.join(a, 'FAKE_CHANGE.md'))).toBe(true);
     expect(git(a, 'worktree', 'list').split('\n')).toHaveLength(1);
