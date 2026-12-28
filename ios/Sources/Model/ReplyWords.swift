@@ -91,9 +91,9 @@ enum ChoiceCards {
     static func isOpen(_ m: Message, in msgs: [Message], same: (Message) -> Bool = { _ in true }) -> Bool {
         // "[!" first: a thread asks this of every reply on every update, and reading a long reply for a card it
         // doesn't have took most of that time.
-        guard m.role == "assistant", m.progress != true, asks(m.text), let at = msgs.firstIndex(where: { $0.id == m.id }) else { return false }
+        guard m.role == "assistant", !m.isProgressNote, asks(m.text), let at = msgs.firstIndex(where: { $0.id == m.id }) else { return false }
         return !msgs[(at + 1)...].contains { x in
-            x.steers || (x.role == "assistant" && x.progress != true && same(x) && asks(x.text))
+            x.steers || (x.role == "assistant" && !x.isProgressNote && same(x) && asks(x.text))
         }
     }
 
@@ -119,7 +119,7 @@ enum ChoiceCards {
         // card at all this used to look through the text of every reply, on every update.
         for m in msgs.reversed() {
             if m.steers { return nil }
-            if m.role == "assistant", m.progress != true, asks(m.text) { return m.id }
+            if m.role == "assistant", !m.isProgressNote, asks(m.text) { return m.id }
         }
         return nil
     }

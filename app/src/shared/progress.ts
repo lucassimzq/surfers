@@ -81,8 +81,8 @@ export function markOldProgress(messages: Message[]): number {
 }
 
 /** The newest answer in a list of messages: assistant text that isn't a progress note. */
-export function lastAnswer<T extends Pick<Message, 'role' | 'progress'>>(msgs: T[]): T | undefined {
-  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'assistant' && !msgs[i].progress) return msgs[i];
+export function lastAnswer<T extends Pick<Message, 'role' | 'progress' | 'react'>>(msgs: T[]): T | undefined {
+  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'assistant' && !msgs[i].progress && !msgs[i].react) return msgs[i];
   return undefined;
 }
 

@@ -814,6 +814,10 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var scheduled: ScheduledFor? = nil
     /// For role "user", sent while the agent worked: "sent", "held" or "read" until it is answered (MidTurn).
     @Lenient var midTurn: String? = nil
+    /// For role "assistant": an emoji on your message instead of a reply; text is the emoji (Reactions).
+    @Lenient var react: Reaction? = nil
+    /// For role "assistant": the emoji you put on it.
+    @Lenient var yours: String? = nil
     let at: Double
 }
 
@@ -847,7 +851,8 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
 
         init(_ f: MessageFields) {
             self.f = f
-            note = f.role == "assistant" && f.progress == true && !ProgressNotes.neverFolds(f.text)
+            // An emoji on your message is no reply either: it draws on your bubble (Reactions).
+            note = f.react != nil || (f.role == "assistant" && f.progress == true && !ProgressNotes.neverFolds(f.text))
             if f.role == "user" || f.role == "assistant" || f.app?.words != nil {
                 var h = Hasher()
                 h.combine(f.id); h.combine(f.text.utf8.count); h.combine(f.progress); h.combine(f.taskId); h.combine(f.projectId)
@@ -933,6 +938,8 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var app: AppSent? { box.f.app }
     var scheduled: ScheduledFor? { box.f.scheduled }
     var midTurn: String? { box.f.midTurn }
+    var react: Reaction? { box.f.react }
+    var yours: String? { box.f.yours }
     var at: Double { box.f.at }
 }
 

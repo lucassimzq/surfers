@@ -9,6 +9,8 @@ struct ReplyText: View {
     let text: String
     /// When the reply was sent (ms since 1970). Shown in the long-press menu, matching your own bubbles.
     var at: Double? = nil
+    /// The saved reply, so you can put an emoji on it.
+    var message: Message? = nil
     /// Sends a follow-up the agent offered. Only the latest reply gets one; without it the buttons are hidden.
     /// The steps to offer under it (Message.next), sent through onNext.
     var steps: [NextStep] = []
@@ -85,6 +87,13 @@ struct ReplyText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Your emoji on it: the one you have just tapped, at once, or the saved one.
+    private var yours: String? {
+        guard let message else { return nil }
+        guard let tapped = store.reacting[message.id] else { return message.yours }
+        return tapped.isEmpty ? nil : tapped
+    }
+
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? Theme.Radius.bubble : 6, bottomLeadingRadius: bottom ? Theme.Radius.bubble : 6, bottomTrailingRadius: Theme.Radius.bubble, topTrailingRadius: Theme.Radius.bubble, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
@@ -103,6 +112,7 @@ struct ReplyText: View {
         .background(plain ? Color.clear : Theme.crew, in: shape)
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
+            if let message { ReactMenu(id: message.id, yours: yours) }
             if let at {
                 Text(Stamp.label(Date(timeIntervalSince1970: at / 1000)))
             }
@@ -115,6 +125,7 @@ struct ReplyText: View {
                 Button("Move to a thread", systemImage: "bubble.left.and.text.bubble.right", action: onThread)
             }
         }
+        .yourReaction(top ? yours : nil)
         // Short bubbles hug their text; leave room on the right so replies read as the agent's side.
         .padding(.trailing, bubble.kind == .wide || plain ? 0 : 28)
     }

@@ -1,3 +1,4 @@
+import { drawReactions } from './reactions.js';
 import type { Group, Message, Project, PullRequest, Task, TaskStatus, Thread } from './types.js';
 import { takesSteps } from './next-steps.js';
 
@@ -153,7 +154,7 @@ export function threadMessages(th: Pick<Thread, 'id'>, messages: Message[]): Mes
 
 /** Thread replies after you last opened it, from the group or its bots. Counts the same things as "5 replies" (plan cards and the like aren't replies), so the badge never outnumbers it. */
 export function threadUnread(th: Thread, messages: Message[]): number {
-  return messages.filter((m) => m.threadId === th.id && m.role === 'assistant' && m.at > (th.seenAt || 0)).length;
+  return messages.filter((m) => m.threadId === th.id && m.role === 'assistant' && !m.react && m.at > (th.seenAt || 0)).length;
 }
 
 /*
@@ -183,7 +184,7 @@ export interface ThreadLayout {
  * task's bot posted next in the thread. An artifact shown again with the same title shows once, at its newest version.
  */
 export function threadLayout(th: Pick<Thread, 'id'>, messages: Message[], tasks: Task[]): ThreadLayout {
-  const items = messages.filter((m) => m.threadId === th.id && !(m.role === 'card' && m.cardTaskId));
+  const items = drawReactions(messages.filter((m) => m.threadId === th.id && !(m.role === 'card' && m.cardTaskId)));
   const mine = threadTasks(th, tasks);
   const botOf = new Map(mine.map((t) => [t.id, t.projectId]));
   const extras = messages.filter((m) => m.taskId && botOf.has(m.taskId) && THREAD_EXTRA_ROLES.includes(m.role) && (m.role !== 'artifact' || m.attachments?.length)).sort((a, b) => a.at - b.at);
@@ -229,7 +230,7 @@ export interface ThreadNext {
  * reply, and only while they can be tapped.
  */
 export function threadNext(th: Pick<Thread, 'id'>, messages: Message[], tasks: Task[]): ThreadNext[] {
-  const items = messages.filter((m) => m.threadId === th.id);
+  const items = messages.filter((m) => m.threadId === th.id && !m.react);
   const out: ThreadNext[] = [];
   for (const t of threadTasks(th, tasks)) {
     if (!t.nextSteps?.length || !takesSteps(t)) continue;

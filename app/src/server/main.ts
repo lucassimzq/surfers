@@ -1573,6 +1573,7 @@ export async function startApp(opts: AppOptions = {}) {
     // Unread badges: the window tells the server what you have looked at.
     ['POST', /^\/api\/projects\/([\w-]+)\/seen$/, async (m) => orch.seenProject(m[1])],
     ['POST', /^\/api\/(?:projects|groups)\/([\w-]+)\/unread$/, async (m) => orch.markUnread(m[1])],
+    ['POST', /^\/api\/messages\/([\w-]+)\/react$/, async (m, b) => orch.reactToMessage(m[1], String(b.emoji || ''))],
     ['POST', /^\/api\/tasks\/([\w-]+)\/seen$/, async (m) => orch.seenTask(m[1])],
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
