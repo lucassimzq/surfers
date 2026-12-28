@@ -141,7 +141,7 @@ describe('which tool calls reach places macOS guards', () => {
     expect(commandHit('docker run -v ~/Downloads:/data img ls /data', scope)).toMatchObject({ label: 'Downloads folder' });
     expect(commandHit('cp -R build/Foo.app /Applications/', scope)).toMatchObject({ kind: 'apps' });
     // System folders that exist still count; a made-up top folder doesn't.
-    const real = process.platform === 'darwin' ? '/Users/Shared/x' : '/usr/share/x';
+    const real = process.platform === 'darwin' ? '/Users/Shared/x' : '/var/lib/x';
     expect(commandHit('touch ' + real, scope)).toMatchObject({ kind: 'outside', label: real });
     expect(commandHit('touch /api/relay/skip', scope)).toBeUndefined();
   });
