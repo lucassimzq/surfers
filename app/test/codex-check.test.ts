@@ -19,7 +19,7 @@ const home = process.env.SURFERS_REAL_CODEX_DIR || path.join(os.homedir(), '.sur
 const dir = path.join(home, 'check');
 let bin = '';
 
-describe.runIf((process.env.GITHUB_ACTIONS && process.platform !== 'linux') || process.env.SURFERS_REAL_CODEX)('a real Codex', { timeout: 180_000 }, () => {
+describe.runIf((process.env.GITHUB_ACTIONS && process.platform !== 'linux') || process.env.SURFERS_REAL_CODEX)('a real Codex', { timeout: 120_000 }, () => {
   beforeAll(async () => {
     const ai = new OpenAIImages(home, new FileSecrets(home), fetch, false, { test: async () => undefined, models: async () => true });
     if (!ai.codexInUse()?.version) await ai.installCodex();
@@ -46,13 +46,9 @@ describe.runIf((process.env.GITHUB_ACTIONS && process.platform !== 'linux') || p
     ['no-exec', /couldn’t run its image command/],
     ['no-start', /couldn’t be tested/],
   ];
-  // Three at a time: each one runs seven Codex programs of its own, and GitHub's Macs have four cores.
-  let free = 3;
-  const waiting: (() => void)[] = [];
-  const turn = async () => void (free > 0 ? free-- : await new Promise<void>((r) => waiting.push(r)));
-  const next = () => void (waiting.length ? waiting.shift()!() : free++);
-  it.skipIf(WIN).concurrent.each(broken)('%s is caught', async (how, why) => {
-    await turn();
+  // One at a time: each runs seven Codex programs side by side already, and three at once on GitHub's four-core Macs ran
+  // into the check's own time limit.
+  it.skipIf(WIN).each(broken)('%s is caught', async (how, why) => {
     const d = fs.mkdtempSync(path.join(home, 'bad-'));
     try {
       fs.copyFileSync(path.join(__dirname, 'fixtures', 'bad-codex.mjs'), path.join(d, 'codex.mjs'));
@@ -62,7 +58,6 @@ describe.runIf((process.env.GITHUB_ACTIONS && process.platform !== 'linux') || p
       expect(await checkCodex(path.join(d, 'codex'), { dir })).toMatch(why);
     } finally {
       fs.rmSync(d, { recursive: true, force: true });
-      next();
     }
   });
 });
