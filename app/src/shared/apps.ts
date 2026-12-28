@@ -28,16 +28,16 @@ export const appOwner = (m: Pick<Message, 'projectId' | 'artifact'>) => m.artifa
 /** Whether `x` is a version of the same App as `m`: same owner, same title. */
 const sameApp = (x: Message, m: Message) => !x.groupId && isApp(x) && x.text === m.text && appOwner(x) === appOwner(m);
 
-/** Newest version per title of the App messages `keep` picks, newest first. */
-function appsWhere(messages: Message[], keep: (m: Message) => boolean): BotApp[] {
-  const byTitle = new Map<string, BotApp>();
+/** Newest version per App of the App messages `keep` picks, newest first. `key` says which messages are one App. */
+export function appsBy(messages: Message[], keep: (m: Message) => boolean, key: (m: Message) => string = (m) => m.text): BotApp[] {
+  const byKey = new Map<string, BotApp>();
   for (const m of messages) {
     if (m.groupId || !isApp(m) || !m.attachments?.length || !keep(m)) continue;
-    const was = byTitle.get(m.text);
+    const was = byKey.get(key(m));
     const icon = m.artifact?.icon || was?.icon || '';
-    byTitle.set(m.text, { m, version: (was?.version || 0) + 1, at: m.at, icon, tint: appTint(m.text) });
+    byKey.set(key(m), { m, version: (was?.version || 0) + 1, at: m.at, icon, tint: appTint(m.text) });
   }
-  return [...byTitle.values()].sort((a, b) => b.at - a.at);
+  return [...byKey.values()].sort((a, b) => b.at - a.at);
 }
 
 /** Icon colours, picked from the title so an App keeps its colour. Readable under white text in light and dark. */
@@ -57,12 +57,12 @@ export const appLetter = (title: string) => (title.trim()[0] || 'A').toUpperCase
  * version. `messages` can be every message in the app; only the bot's own count.
  */
 export function botApps(messages: Message[], projectId: string): BotApp[] {
-  return appsWhere(messages, (m) => m.projectId === projectId && !m.artifact?.groupId);
+  return appsBy(messages, (m) => m.projectId === projectId && !m.artifact?.groupId);
 }
 
 /** A group's own Apps (made in its threads, by any of its crew), newest first. */
 export function groupApps(messages: Message[], groupId: string): BotApp[] {
-  return appsWhere(messages, (m) => m.artifact?.groupId === groupId);
+  return appsBy(messages, (m) => m.artifact?.groupId === groupId);
 }
 
 /** What a group's Apps pill lists: its own Apps, then each crew member's Apps (shared while in the group). */

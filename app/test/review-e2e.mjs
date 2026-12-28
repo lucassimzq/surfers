@@ -249,9 +249,8 @@ part('groups', async () => {
       const click = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }, sel);
       const opens = [];
       for (let i = 0; i < 3; i++) {
-        // KL is a project and the group lives in Crews: the rail's Crews button opens the group (the only chat there).
-        await page.locator('.rail-btn[data-space="projects"]').click(); await page.waitForTimeout(400);
-        opens.push(await page.evaluate(() => { const b = document.querySelector('.rail-btn[data-space="crews"]'); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }));
+        await page.locator('.side .proj-head').first().click(); await page.waitForTimeout(400);
+        opens.push(await page.evaluate(() => { const b = document.querySelector('.side [data-group="Crew room"]'); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }));
         await page.waitForTimeout(600);
       }
       const feedPosts = await page.locator('.g-feed > .g-post').count();

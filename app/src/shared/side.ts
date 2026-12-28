@@ -1,0 +1,32 @@
+import { appOwner, appsBy, type BotApp } from './apps.js';
+import { spaceOf } from './spaces.js';
+import type { Group, Message, Project } from './types.js';
+
+/*
+ * The sidebar's one list (owner's pick 2026-12-28, "Quiet top", after the iPhone's): Pinned, Crews (groups too),
+ * Projects and Apps. All but Pinned fold. The iPhone has the same rules in Sources/Model/Side.swift.
+ */
+export type SideSection = 'pinned' | 'crews' | 'projects' | 'apps';
+
+export const SIDE_LABEL: Record<SideSection, string> = { pinned: 'Pinned', crews: 'Crews', projects: 'Projects', apps: 'Apps' };
+
+/** One row of the list: a crew member or project (p), or a group (g). */
+export type SideItem = { id: string; p?: Project; g?: Group };
+
+/** The rows by section, each in the order they came (latestFirst: pins in pin order, then latest worked first). */
+export function sideSections(items: SideItem[]): Record<'pinned' | 'crews' | 'projects', SideItem[]> {
+  const out = { pinned: [] as SideItem[], crews: [] as SideItem[], projects: [] as SideItem[] };
+  for (const x of items) out[(x.p || x.g)?.pinnedAt ? 'pinned' : x.p ? spaceOf(x.p) : 'crews'].push(x);
+  return out;
+}
+
+/** Every App there is, newest first. Two crew members can each have a "Watchlist", so whose it is counts too. */
+export const allApps = (messages: Message[]): BotApp[] => appsBy(messages, () => true, (m) => appOwner(m) + '\n' + m.text);
+
+/** The folded sections as this computer keeps them, names joined by commas. Apps starts folded: it is there to look
+ * something up in, not to watch. 'none' is every section open, which is not the same as never having picked. */
+export function foldedSections(raw: string | null): SideSection[] {
+  if (!raw) return ['apps'];
+  return raw.split(',').filter((s): s is SideSection => s === 'crews' || s === 'projects' || s === 'apps');
+}
+export const foldedRaw = (folded: SideSection[]): string => [...folded].sort().join(',') || 'none';

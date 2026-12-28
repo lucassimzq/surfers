@@ -62,9 +62,9 @@
      anything inside a card, a row or the message box; M for bars and headers and the one main action of a card. All
      are round, and buttons side by side sit 8px apart. make control-scale-e2e measures every screen against it. */
   --ctl-s: 28px; --ctl-m: 36px; --ctl-gap: 8px;
-  /* One top band across the whole window (owner's pick, 2026-12-22): the traffic lights (src-tauri/src/main.rs: 20px
-     from the left, 14px tall, spanning x 20-80), the Crews and Projects switch, Search and New, the chat's pill, and
-     every header to its right (side panel, task, thread, artifact, PR) centre on one line, 26px down in a 52px band. */
+  /* One top band across the whole window (owner's pick, 2026-12-22): the traffic lights (src-tauri/src/lights.rs: from
+     20px in, ending by x 80), the sidebar's button, the chat's pill, and every header to its right (side panel, task,
+     thread, artifact, PR) centre on one line, 26px down in a 52px band. */
   --top-h: 52px;
   --divider: #E0E0DB;
   --sb-thumb: color-mix(in srgb, var(--ink3) 28%, transparent); --sb-thumb-on: color-mix(in srgb, var(--ink3) 40%, transparent);
@@ -143,50 +143,17 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 
 /* frame */
 .app { display: flex; height: 100%; background: var(--ground); }
-/* The sidebar is one column (owner's pick 2026-12-22): the Crews and Projects switch in the top row right after the
-   traffic lights, then that space's list, then you (or your account) and Settings. Faces and status marks centre 28px
-   from the window's edge, names start at 48px, and badges, folds, New and Settings centre 26px from the sidebar's right
-   edge. The top row runs in steps of 8px: the traffic lights end at x 80, then the button that closes the sidebar (88),
-   the switch (132), Search and New, and New ends 8px from the edge, as far as it is from the top. Closed (that button,
-   ⌘\, or dragging the edge under 190px) the sidebar is gone and the sheet takes the whole width; the button stays where
-   it was, and html.side-closed makes the leftmost header start after it (--side-clear). */
+/* The sidebar is one list with a quiet top (owner's pick 2026-12-28): beside the traffic lights only the button that
+   closes it, then Pinned, Crews, Projects and Apps, then you, Search and New at the foot. Three lines run down it:
+   faces, status marks and your own face centre 28px from the window's edge, names start at 52px, and marks, counts,
+   pins and New centre 26px from the sidebar's right edge. A row is one line and ends in nothing when nothing waits.
+   Closed (that button, ⌘\, or dragging the edge under 190px) the sidebar is gone and the sheet takes the whole width;
+   the button stays where it was, and html.side-closed makes the leftmost header start after it (--side-clear). */
 :root { --side-btn-x: 88px; --side-clear: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap) + var(--up-w, 0px)); }
 /* Windows has its own title bar, so nothing sits left of the button there. */
 html.not-mac { --side-btn-x: 8px; }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
-.rail-tabs { position: absolute; z-index: 2; left: var(--side-clear); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
-.rail-btn { position: relative; z-index: 1; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
-.rail-btn:hover { color: var(--ink); }
-.rail-btn[aria-pressed='true'] { color: var(--ink); }
-.rail-btn:disabled { opacity: .45; pointer-events: none; }
-/* The picked half: a drop of glass that slides from one icon to the other (liquid.ts plays the way there, this is where
-   it rests). One fill, a little lighter where the light comes in, with a hairline rim: white in light, one tone up from
-   the track in dark. It has no backdrop blur, which WebKit redraws all the time. The glint shows only on the way. */
-.side { --sel: var(--card); --sel-hi: var(--sel); --sel-lo: color-mix(in srgb, var(--sel) 96%, var(--ink)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); --sel-glint: radial-gradient(60% 45% at 50% 100%, color-mix(in srgb, var(--ink) 13%, transparent), transparent); }
-@media (prefers-color-scheme: dark) {
-  .side { --sel: var(--edge); --sel-hi: color-mix(in srgb, var(--sel) 94%, var(--ink)); --sel-lo: color-mix(in srgb, var(--sel) 93%, var(--bg)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 .5px 0 color-mix(in srgb, var(--ink) 22%, transparent), 0 1px 2px color-mix(in srgb, var(--mask) 40%, transparent); --sel-glint: radial-gradient(60% 70% at 50% 0%, color-mix(in srgb, var(--ink) 30%, transparent), transparent), radial-gradient(50% 40% at 50% 100%, color-mix(in srgb, var(--ink) 14%, transparent), transparent); }
-}
-.rail-drop { position: absolute; left: 4px; top: 4px; width: 32px; height: 28px; border-radius: 999px; pointer-events: none; will-change: transform; background: linear-gradient(var(--sel-hi), var(--sel) 45%, var(--sel-lo)) var(--sel); box-shadow: var(--sel-rim); }
-.rail-tabs[data-space='projects'] .rail-drop { transform: translateX(34px); }
-.rail-drop.off { opacity: .45; }
-.rail-glint { position: absolute; inset: 0; border-radius: inherit; opacity: 0; background: var(--sel-glint); }
-/* Reduce transparency: a flat fill. The Mac's web view doesn't know the setting, so the window says it (glass.rs). */
-html.less-glass .rail-drop { background: var(--sel); box-shadow: none; }
-html.less-glass .rail-glint { display: none; }
-@media (prefers-reduced-transparency: reduce) {
-  .rail-drop { background: var(--sel); box-shadow: none; }
-  .rail-glint { display: none; }
-}
-/* What waits in the space you aren't in: how much is new, or the yellow dot when something there only needs you. On the
-   switch's outer corners, clear of both icons. */
-.rail-need, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
-.need-mark.rail-need { top: -4px; right: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); }
-.rail-nb { top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-.side .rail-nb { top: -10px; right: auto; left: 26px; }
-.side .rail-btn[data-space='crews'] :is(.rail-need, .rail-nb) { right: auto; }
-.side .rail-btn[data-space='crews'] .rail-need { left: -4px; }
-.side .rail-btn[data-space='crews'] .rail-nb { left: -12px; }
-.side-col { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.side-col { grid-row: 1; position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .side-foot { grid-row: 2; min-width: 0; padding: 4px 0; }
 .side-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
 .side-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1), background-color var(--d1); }
@@ -196,45 +163,63 @@ html.less-glass .rail-glint { display: none; }
 .side-gutter:focus-visible::after { background: var(--focus); opacity: 1; }
 .prow-av { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 
-/* The button that closes and opens the sidebar, beside the traffic lights in both states. A dot on its corner says what
-   the closed sidebar would: yellow when something needs you, ink when something is only new. */
+/* The button that closes and opens the sidebar, beside the traffic lights in both states. Closed, the mark on its corner
+   says what the list would: yellow when something needs you, a count when something is only new. It sits clear of the
+   icon. */
 html.side-closed .side { display: none; }
 /* No divider against a sidebar that isn't there. */
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
-.need-mark.side-need { position: absolute; top: -1px; right: -1px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-nb { position: absolute; top: -3px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.need-mark.side-need { position: absolute; top: -4px; right: -3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
 .side-strip { position: fixed; z-index: 9; left: 0; top: 0; width: var(--side-clear); height: var(--top-h); }
 html.side-closed .main > .head > .head-side:first-child, html.side-closed .task-panel > .g-phead > .head-side:first-child { padding-left: calc(var(--side-clear) - 8px); }
 html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-closed .aw.aw-full > :is(.aw-head, .prw-top) { padding-left: var(--side-clear); }
-.side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
-/* The top row: Search and New at the right, level with the switch and the traffic lights. In the Mac app the window has no
-   title bar, so this row's empty space drags the window. The row cancels the list's gap. */
-.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: center; justify-content: flex-end; gap: var(--ctl-gap); padding: 0 8px; }
-.side-bar .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
-.side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
-/* Calmer lists (owner's pick 2026-12-15, after Grok Bot's list): 4px between rows, and the last line and the time one
-   step quieter (ink3 and ink4), so a row with something new, which keeps ink, is what stands out. */
-.plist { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
-/* Sidebar rows: 40px avatars (36px until 2026-11-25, a touch bigger by the owner's pick). */
-.prow { display: flex; align-items: center; gap: 10px; padding: 8px 9px 8px 8px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
+/* The top row is empty but for the button. In the Mac app the window has no title bar, so it drags the window. */
+.side-bar { flex: none; height: var(--top-h); }
+/* The list scrolls as one, pins included, and fades out at both ends. Its scroll bar takes 8px of layout once the list
+   is long enough to scroll; that room is always kept (overflow-y: scroll, since WebKit has no scrollbar-gutter for
+   styled scroll bars), out in the sidebar's own right padding, so rows are the same width whether or not it scrolls.
+   --sbw is the scroll bar's real width, measured in App.tsx: 8px in the Mac app, 0 where scroll bars float. */
+.side-scroll { flex: 1; min-height: 0; overflow-y: scroll; padding: 4px calc(8px - var(--sbw, 0px)) 14px 8px; mask-image: linear-gradient(to bottom, transparent, var(--mask) 8px, var(--mask) calc(100% - 14px), transparent); }
+.plist { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: visible; }
+.side-scroll section + section { margin-top: 12px; }
+/* A section's heading, in line with the faces' left edge. + shows while the pointer is on it, on the marks' line. */
+.side-h { position: relative; height: 28px; padding: 0 9px 0 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side-h-fold { height: 28px; padding: 0 8px 0 6px; border: 0; border-radius: 10px; background: transparent; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink3); }
+button.side-h-fold:hover { color: var(--ink); }
+/* The keys that open the pins, shown while the pointer is on them. */
+.side-h-keys { font-size: 12px; color: var(--ink3); opacity: 0; transition: opacity var(--d1); }
+section:hover > .side-h > .side-h-keys { opacity: 1; }
+.side-h-add { position: absolute; right: 4px; top: 0; width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 50%; background: var(--bg); color: var(--ink2); display: flex; align-items: center; justify-content: center; opacity: 0; }
+.side-h:hover .side-h-add, .side-h-add:focus-visible, .side-h-add[data-menu='open'] { opacity: 1; }
+.side-h-add:hover, .side-h-add[data-menu='open'] { background: var(--hover); color: var(--ink); }
+.side-h-add[data-menu='open'] { outline: 0; }
+/* A row: a 28px face and a name in 40px. */
+.prow { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 9px 0 6px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
 .prow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .prow[aria-current='page'] { background: var(--raised); }
-.prow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.prow-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.prow-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow-av { width: 28px; height: 28px; }
+.prow-name { flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { font-weight: 600; }
-.prow-when { font-size: 11px; color: var(--ink3); flex: none; }
-/* The muted mark sits right after the name; the time keeps the far end. Pinned rows have no mark: they sit under the
-   Pinned heading. */
-.prow-top > .prow-name { flex: 0 1 auto; }
-.prow-top > .prow-when { margin-left: auto; }
-.prow-pin { flex: none; color: var(--ink3); align-self: center; }
-.prow-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
-.prow-line span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow input.rename { margin: -1px -5px; font-size: 14px; font-weight: 600; }
+/* The muted mark sits right after the name. */
+.prow-pin { flex: none; margin-left: -4px; color: var(--ink3); }
+.prow-end { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
+/* What waits: the yellow mark or a count, one or the other, all centred on one line down the list. */
+.row-mark { flex: none; min-width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
+/* When it last said something, the pin and a project's fold: only while the pointer is on the row. The mark stays. */
+.prow-when { font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prow-pinbtn, .proj-fold { flex: none; width: var(--ctl-s); height: var(--ctl-s); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--ink2); }
+.prow-end > :is(.prow-pinbtn, .proj-fold):last-child { margin-right: -5px; }
+.prow-pinbtn:hover, .proj-fold:hover { background: var(--hover); color: var(--ink); }
+.prow-pinbtn.on svg { fill: currentColor; }
+.prow:not(:hover) :is(.prow-when, .prow-pinbtn, .proj-fold) { display: none; }
+@media (hover: none) { .prow:not(:hover) .proj-fold { display: flex; } }
+.prow:has(:is(.prow-pinbtn, .proj-fold):active) { transform: none; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
 /* Unread badge: finished work you haven't seen. Neutral ink, because yellow only means "needs you". */
 .nb { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; animation: nb-in var(--d3) var(--e-spring); }
@@ -248,98 +233,39 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
 .num em[data-was]::before { content: attr(data-was); position: absolute; left: 0; top: 0; opacity: 0; animation: num-out var(--d3) var(--e-out); }
 @keyframes num-in { from { opacity: 0; transform: translateY(var(--num-y)); } }
 @keyframes num-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(calc(-1 * var(--num-y))); } }
-.prow.has-new .prow-line > span:first-child { color: var(--ink); }
-.prow.has-new .prow-when { color: var(--ink2); }
-/* The one-click pin (owner's pick 2026-12-15): it takes the time's place while the pointer is on the row. A span inside
-   the row's button, placed over the name's line, so the row never changes height. Filled on a pinned row. */
-.prow-pinbtn { position: absolute; right: 4px; top: 5px; width: var(--ctl-s); height: var(--ctl-s); border-radius: 999px; display: none; align-items: center; justify-content: center; color: var(--ink2); }
-.prow-pinbtn:hover { background: var(--hover); color: var(--ink); }
-.prow-pinbtn.on svg { fill: currentColor; }
-@media (hover: hover) {
-  .prow:hover .prow-pinbtn { display: flex; }
-  .prow:hover:has(.prow-pinbtn) .prow-when { visibility: hidden; }
-}
-.prow:has(.prow-pinbtn:active) { transform: none; }
-/* Pinned (owner's pick 2026-12-15): its own block above the list, with a small heading. It stays put while the rest
-   scrolls under it; with many pins it takes at most half the sidebar and scrolls by itself. */
-.side-pins { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: none; margin: 0 0 -4px; padding: 4px calc(8px - var(--sbw, 0px)) 0 8px; }
-.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 8px 0; background: var(--line); }
-.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 4px 8px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
-/* The keys that open the pins, shown while the pointer is on the block. */
-.side-h-keys { font-weight: 500; color: var(--ink3); opacity: 0; transition: opacity var(--d1); }
-.side-pins:hover .side-h-keys { opacity: 1; }
 .newline { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--ink3); margin: 4px 0 -2px; user-select: none; }
 .newline::before, .newline::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.side-scroll { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 4px calc(8px - var(--sbw, 0px)) 8px 8px; }
-/* The list's scroll bar takes 8px of layout once the list is long enough to scroll, which made its rows 8px narrower
-   than the pinned ones above them. Both blocks now always
-   keep that room (overflow-y: scroll; WebKit doesn't keep a scrollbar-gutter for styled scroll bars), out in the
-   sidebar's own right padding (8px), so every row is the same width whether or not anything scrolls. --sbw is the scroll
-   bar's real width, measured in App.tsx: 8px in the Mac app, 0 where scroll bars float over the page. */
-.side-scroll, .side-pins { overflow-y: scroll; }
-.psec { display: flex; flex-direction: column; gap: 6px; }
-/* What an empty list says. It starts where the list's name and the rows' faces start (8px in), 8px under the top row. */
-.side-empty { margin: 0; padding: 8px 9px 0 8px; font-size: 13px; color: var(--ink3); }
-.pgroup { display: flex; flex-direction: column; }
-.plist { overflow: visible; }
-/* A project's jobs under its heading. */
-.subs { position: relative; display: flex; flex-direction: column; margin: 0 0 4px; }
-/* A task under its crew (option C, 2026-12-03): no tree line and a small indent, the status icon in front, the title
-   with its time (or a new-reply dot), and the board's line under it. The face above already says whose tasks they are. */
-.srow { position: relative; display: flex; align-items: flex-start; gap: 8px; min-height: 32px; padding: 6px 10px 6px 18px; border: 0; border-radius: 10px; background: transparent; text-align: left; width: 100%; font-size: 13px; color: var(--ink2); }
-.srow > .sicon { width: 18px; margin-top: 2px; }
+/* What an empty list says. It starts where a section's name does. */
+.side-empty { margin: 0; padding: 8px 9px 0 6px; font-size: 13px; color: var(--ink3); }
+/* The first thing that needs you further down the list, by name; a click goes there. It has its own strip under the list,
+   so it never covers a row. */
+.needs-below { flex: none; align-self: center; margin: 4px 8px; max-width: calc(100% - 16px); height: var(--ctl-s); padding: 0 12px 0 8px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; animation: fade-in var(--d2) var(--e-out); }
+.needs-below > span:not(.need-mark) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.needs-below > svg { color: var(--ink3); }
+.needs-below:hover { background: var(--hover); }
+/* A project's tasks, one line each: its mark under the project's face, its title under the project's name. */
+.subs { display: flex; flex-direction: column; }
+.srow { position: relative; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 9px 0 6px; border: 0; border-radius: 10px; background: transparent; text-align: left; width: 100%; font-size: 13px; color: var(--ink2); }
+.srow > .sicon { width: 28px; }
+.srow.act { color: var(--ink); } .srow.rests { color: var(--ink3); }
 .srow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
-.srow[aria-current='page'] { background: var(--raised); color: var(--ink); }
 /* The open task's row (owner's pick 2026-12-08, C1): a blue-tinted fill and a 3px rail, so you can tell at a glance you
-   are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
-.srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 600; }
-.srow[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
-/* A task under its project (owner's pick 2026-12-24): its mark right under the project's face, its title right under the
-   project's name, how much is new in it, and when it last replied. One you can act on has a second line. Rows don't
-   slide in: the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a
-   jump. */
-.srow.job { min-height: 32px; padding: 6px 9px 6px 8px; line-height: 20px; animation: none; }
-.srow.job.two { padding-block: 7px; }
-.srow.job > .sicon { width: 24px; height: 20px; margin-top: 0; }
-.srow.job[aria-current='page']::before { left: 0; }
-.srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.srow-at { flex: none; min-width: 38px; text-align: right; font-size: 12px; font-weight: 400; color: var(--ink4); font-variant-numeric: tabular-nums; }
-.srow:has(.srow-top .nb) .srow-at { color: var(--ink2); }
-.srow-says { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.srow-says.pr-ready { color: var(--add); } .srow-says.pr-wait { color: var(--waitink); } .srow-says.pr-fail { color: var(--del); }
-.ssec:is([data-section='needs'], [data-section='ready']) .srow-name { color: var(--ink); }
-.ssec:is([data-section='idle'], [data-section='resolved']) .srow.job { color: var(--ink3); }
-/* A section's heading: its name, how many, and the fold. Its words start where the marks do. */
-.srow.ssec-h { align-items: center; gap: 6px; height: 28px; min-height: 0; margin-top: 12px; padding: 0 9px 0 12px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); animation: none; }
-.ssec:first-child > .ssec-h { margin-top: 4px; }
-.ssec[data-section='needs'] > .ssec-h { color: var(--ink); }
-.ssec-n, .ssec-note { font-weight: 400; font-variant-numeric: tabular-nums; }
-.ssec-note { margin-left: auto; }
-.ssec-h > .nb { margin-left: auto; } .ssec-note + .nb { margin-left: 0; }
-.ssec-none { margin: 0; padding: 8px 9px 4px 12px; font-size: 13px; line-height: 20px; color: var(--ink3); }
-/* "Show all" and "Resolve finished", under a section's rows. */
-.srow.job.more { padding-left: 40px; color: var(--ink3); }
-.srow.job.more:hover { color: var(--ink); }
-/* A project's heading: face, name, then what is new in its chat. Folded, it also counts its open jobs. */
-.pgroup.proj { margin-bottom: 8px; }
-.pgroup.proj > .subs { margin: 0; }
-.prow.proj-head { gap: 8px; height: 36px; padding: 0 9px 0 8px; border-radius: 10px; }
-/* The name with its muted mark right after it, as on a crew's row; what is new sits at the far end. */
-.proj-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
-.proj-name .prow-name { flex: 0 1 auto; min-width: 0; font-weight: 600; }
-.proj-name input.rename { margin: -1px -4px; font-size: 14px; font-weight: 600; }
-/* The fold takes the badge's place while the pointer is on the row; a phone-like screen with no pointer always shows it. */
-.proj-fold { flex: none; width: 28px; height: 28px; margin-right: -5px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); }
-.proj-fold:hover { background: var(--hover); color: var(--ink); }
-@media (hover: hover) {
-  .proj-head .proj-fold { display: none; }
-  .proj-head:hover .proj-fold { display: inline-flex; }
-  .proj-head:hover > .nb { display: none; }
-}
-.prow:has(.proj-fold:active) { transform: none; }
+   are inside a task and not the project's chat (whose row lets go of its highlight while a task is open). */
+.srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); color: var(--ink); font-weight: 600; }
+.srow[aria-current='page']::before { content: ''; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srow:has(.nb) .srow-name { color: var(--ink); font-weight: 600; }
+.srow-at { display: none; flex: none; font-size: 12px; font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.srow:hover .srow-at { display: block; }
+/* What rests ("47 idle and resolved"), Show all and Resolve finished: quiet words under the titles. */
+.srow.more { padding-left: 44px; color: var(--ink3); }
+.srow.more:hover { color: var(--ink); }
+.srow.rest { gap: 5px; }
+.srow.rest .srow-name { flex: 0 1 auto; }
+.srow.rest:has(.nb) .srow-name { color: inherit; font-weight: inherit; }
+.srow.rest > .row-mark, .ssec-note { margin-left: auto; }
+.ssec-note { font-variant-numeric: tabular-nums; }
+.ssec-note + .row-mark { margin-left: 5px; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
 #ps-job { min-height: 6lh; }
 .iconbtn { width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
@@ -1602,11 +1528,9 @@ button.set-li:hover { background: var(--hover); }
 }
 .prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
-.iconbtn:active, .rail-btn:active > svg, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
+.iconbtn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
 .send { transition: transform var(--d1) var(--e-out), opacity var(--d2) var(--e-io); }
-/* Only the icon gives: the mark on the switch's corner stays still. */
-.rail-btn > svg { transition: transform var(--d1) var(--e-out); }
 
 /* Glide: one highlight per list that flows between items (see Glide in motion.tsx). */
 .glide { isolation: isolate; }
@@ -1619,7 +1543,7 @@ button.set-li:hover { background: var(--hover); }
 .sliding { position: relative; isolation: isolate; }
 .sliding::before { content: ''; position: absolute; z-index: -1; border-radius: var(--drop-r); background: var(--drop-bg); box-shadow: var(--drop-edge); pointer-events: none; }
 .sliding > button { background: transparent !important; box-shadow: none !important; transition-property: color !important; }
-.plist.glide > .glide-hl { border-radius: 14px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
+.plist.glide > .glide-hl { border-radius: 12px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .set-nav.glide > .glide-hl, .set-nav.glide > .glide-sel { border-radius: 10px; }
 .group.glide > .glide-hl { border-radius: 0; background: var(--hover); }
 .glide .prow:not([aria-current]):hover, .glide .srow:not([aria-current]):hover, .glide .poprow:hover,
@@ -1657,11 +1581,6 @@ button.set-li:hover { background: var(--hover); }
 .dot { animation: dot-pop 300ms var(--e-spring); }
 @keyframes dot-pop { from { transform: scale(0); } 60% { transform: scale(1.4); } }
 
-/* Sub sessions open downward along the rail, and close when they finish. */
-.srow { animation: row-in var(--d3) var(--e-out); }
-@keyframes row-in { from { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } to { max-height: 52px; } }
-.srow.leaving { animation: row-out var(--d2) var(--e-in) forwards; pointer-events: none; }
-@keyframes row-out { from { max-height: 52px; } to { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } }
 
 /* New messages settle in; older ones loaded on open do not animate. */
 .bubble.fresh { animation: msg-in var(--d2) var(--e-out); }
@@ -2235,10 +2154,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .grow input.np-check:checked, .np-check:checked { background: var(--ink); box-shadow: none; }
 .np-check:checked::after { content: ''; width: 9px; height: 5px; border: 2px solid var(--on-ink); border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
 .np-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.side-foot-wrap { height: 44px; padding: 0 8px 0 6px; display: flex; align-items: center; gap: 6px; }
+.side-foot-wrap { height: 44px; padding: 0 8px; display: flex; align-items: center; gap: var(--ctl-gap); }
+.side-foot .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
+.side-foot .iconbtn[data-menu='open'] { outline: 0; background: var(--hover); color: var(--ink); }
+.side-foot .iconbtn:disabled { opacity: .45; pointer-events: none; }
 .side-foot-wrap .side-status { flex: 1; min-width: 0; }
-/* The sidebar gear. */
-.side-gear { position: relative; width: var(--ctl-m); height: var(--ctl-m); }
 /* The update card (update-card.tsx, owner's pick 2026-12-24): above your name, on the rows' own lines. Plain ink; yellow
    is only the dot of an update something waits on. */
 .up-card { margin: 0 8px 2px; padding: 12px; border-radius: 14px; background: var(--card); max-height: 45vh; overflow-y: auto; animation: fade-in var(--d2) var(--e-out); }
@@ -3537,12 +3457,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .daemon-swap-btn { flex: none; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 11px; font-weight: 500; cursor: pointer; }
 .daemon-swap-btn:hover { background: var(--hover); }
 
-/* Group row live working state in the sidebar (#7) */
-.prow-live { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; color: var(--work); }
-.prow-live .wdots { margin-left: 0; }
-.prow-live > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wb { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--work) 16%, transparent); color: var(--work); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-
 /* Bottom-left Control Dock (#2, #7, #8) */
 .side-dock { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .act-strip { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--raised) 88%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
@@ -4124,7 +4038,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-loading-box .paddle { margin: 0; padding-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { .ra-loaddot { animation: none; } }
 /* The menu is as wide as the sidebar's rows: 8px in on both sides. */
-.ra-pop { position: absolute; left: 2px; bottom: calc(100% + 8px); z-index: 25; width: 268px; background: var(--card); border-radius: 16px; box-shadow: var(--float); padding: 6px; display: flex; flex-direction: column; gap: 2px; animation: pop-in var(--d2) var(--e-out); transform-origin: bottom left; }
+.ra-pop { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 25; width: calc(var(--side-w) - 16px); background: var(--card); border-radius: 16px; box-shadow: var(--float); padding: 6px; display: flex; flex-direction: column; gap: 2px; animation: pop-in var(--d2) var(--e-out); transform-origin: bottom left; }
 .ra-pop.leaving { animation: pop-out var(--d1) var(--e-in) forwards; }
 .ra-pop-row { width: 100%; border: 0; background: transparent; border-radius: 10px; padding: 7px 10px 7px 8px; display: flex; align-items: center; gap: 10px; text-align: left; min-height: 46px; cursor: pointer; color: var(--ink); }
 .ra-pop-row:hover { background: var(--raised); }
@@ -4133,7 +4047,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-pop-m small { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ra-pop-row kbd { font-family: inherit; font-size: 12px; font-weight: 500; color: var(--ink3); flex: none; }
 .ra-pop hr { border: 0; height: 1px; background: var(--edge); margin: 4px 8px; }
-.ra-pop-add { min-height: 36px; font-size: 14px; color: var(--ink2); }
+.ra-pop-add { min-height: 36px; font-size: 14px; color: var(--ink); }
+.ra-pop-add .ra-pop-ic { color: var(--ink2); }
 .ra-pop-host { min-height: 32px; padding: 6px 10px 6px 46px; font-size: 13px; color: var(--ink2); }
 .ra-pop-ic { width: 28px; height: 20px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .ra-offline { display: flex; align-items: center; justify-content: center; padding: 32px; }
@@ -4211,16 +4126,16 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .notes-tray > svg { color: var(--work); flex: none; }
 .notes-tray-t { flex: 1; min-width: 0; font-weight: 600; }
 
-/* Bottom left is you: your face and name, or the account you are in, which opens the list of them. */
-.me, .me-btn { flex: 1; min-width: 0; height: var(--ctl-m); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; }
-.me b, .me-t b { font-size: 14px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Bottom left is you: your face and name, which open Settings, or the account you are in, which opens the list of them. */
+.me-btn { flex: 1; min-width: 0; height: var(--ctl-m); display: inline-flex; align-items: center; gap: 10px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; }
+.me-t b { font-size: 14px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me-btn { transition: background-color var(--d1) var(--e-out); }
 .me-btn:hover, .me-btn.open { background: var(--raised); }
 .me-face { position: relative; flex: none; display: inline-flex; }
 .me-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .me-t small { min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--ink2); white-space: nowrap; }
 .me-t small > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.me-chev { flex: none; color: var(--ink3); transform: rotate(180deg); }
+.me-chev { flex: none; margin: 0 -2px 0 -6px; color: var(--ink3); transform: rotate(180deg); }
 
 /* ---------- Cards of jobs (owner's picks, 2026-12-21 and 2026-12-22) ----------
    The jobs a request started, and the news about others since (crew-chat.tsx JobLine): one line per job, on a card as

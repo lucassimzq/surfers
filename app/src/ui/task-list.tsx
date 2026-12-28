@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import type { Task } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -10,19 +10,19 @@ import { cmd } from './platform';
 import { recall, remember } from './storage';
 import { askOf, taskMeta } from '../shared/task-meta';
 import { replyText } from '../shared/reply-text';
-import { dayMonthOf, timeOf } from '../shared/format';
+import { clip, dayMonthOf, timeOf } from '../shared/format';
 import { heldOrder } from '../shared/order';
-import { FOLDED_AT_FIRST, SECTIONS, SECTION_LABEL, SECTION_SHOWN, finishedIdle, lastReply, replyAge, sections, type Section } from '../shared/task-sections';
+import { SECTIONS, SECTION_LABEL, SECTION_SHOWN, finishedIdle, lastReply, replyAge, sectionOf, sections, type Section } from '../shared/task-sections';
 
 /*
- * The open project's tasks in the sidebar, in sections (owner's pick, 2026-12-24): Needs you, Ready, Working, Idle,
- * Resolved (shared/task-sections.ts). Each row says when its task last replied; only what waits for you to act (Needs
- * you and Ready) has a second line. Idle and Resolved start folded. The iPhone's ProjectsViews.swift is the same list.
+ * A project's tasks under its row in the sidebar (owner's pick 2026-12-28, after the iPhone's list): one line each, what
+ * needs you first, then ready, then working. The mark says which, so there are no headings between them. What rests
+ * (idle and resolved) waits behind one quiet line. Pointing at a row says when it last replied and what it asks.
  */
 
 const FOLDS_KEY = 'surfers-sections';
 
-/** Which sections you folded or opened, by project; anything not in it is as it starts. */
+/** The projects whose idle and resolved tasks you opened, as `<id>:rest`: false (not folded). */
 function readFolds(): Record<string, boolean> {
   try {
     const v = JSON.parse(recall(FOLDS_KEY) || '{}');
@@ -32,26 +32,26 @@ function readFolds(): Record<string, boolean> {
   }
 }
 
-/** The line under a task you can act on: what it asks, where its pull request is, or what it made. */
-function RowSays({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
-  if (t.status === 'needs') return <span className="srow-says">{askOf(t)}</span>;
-  const pr = taskMeta(t, { prs: ctx.snap.prs, msgs: [], now }).pr;
-  if (pr) return <span className={'srow-says pr-' + pr.tone}>{pr.text}</span>;
-  const said = replyText(t.summary || '');
-  return said ? <span className="srow-says">{said}</span> : null;
+/** What a task you can act on says: what it asks, where its pull request is, or what it made. */
+function saysOf(ctx: Ctx, t: Task, now: number): string {
+  if (t.status === 'needs') return askOf(t);
+  return taskMeta(t, { prs: ctx.snap.prs, msgs: [], now }).pr?.text || replyText(t.summary || '');
 }
 
-function TaskRow({ ctx, t, now, fresh, says }: { ctx: Ctx; t: Task; now: number; fresh: number; says: boolean }) {
+function TaskRow({ ctx, t, now, fresh }: { ctx: Ctx; t: Task; now: number; fresh: number }) {
+  const s = sectionOf(t, now);
+  const act = s === 'needs' || s === 'ready';
   const at = lastReply(t);
-  const second = says ? RowSays({ ctx, t, now }) : null;
   return (
     <button
-      className={'srow job' + (second ? ' two' : '')}
+      className={'srow job' + (act ? ' act' : s === 'working' ? '' : ' rests')}
       aria-current={ctx.taskId === t.id ? 'page' : undefined}
       data-job={t.id}
       data-tip={t.title}
       data-tip-cut=""
+      data-tip-more={act ? clip(saysOf(ctx, t, now), 160) : undefined}
       data-tip-pos="right"
+      data-needs={s === 'needs' ? '' : undefined}
       onClick={() => ctx.openTask(t.id)}
       onContextMenu={onMenu(() => taskMenu(ctx, t))}
       onKeyDown={(e) => {
@@ -61,19 +61,15 @@ function TaskRow({ ctx, t, now, fresh, says }: { ctx: Ctx; t: Task; now: number;
       }}
     >
       <JobMark t={t} usage={ctx.snap.usage} />
-      <span className="srow-main">
-        <span className="srow-top">
-          <span className="srow-name" data-cut="">{t.title}</span>
-          {fresh > 0 && <Badge n={fresh} />}
-          <time className="srow-at" dateTime={new Date(at).toISOString()} aria-label={`Last reply ${dayMonthOf(at)}, ${timeOf(at)}`}>{replyAge(at, now)}</time>
-        </span>
-        {second}
-      </span>
+      <span className="srow-name" data-cut="">{t.title}</span>
+      <time className="srow-at" dateTime={new Date(at).toISOString()} aria-label={`Last reply ${dayMonthOf(at)}, ${timeOf(at)}`}>{replyAge(at, now)}</time>
+      {fresh > 0 && <span className="row-mark"><Badge n={fresh} /></span>}
     </button>
   );
 }
 
-export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project: { id: string; name: string }; tasks: Task[]; newIn: (t: Task) => number }) {
+/** `only`: just what needs you, under a project you aren't in. */
+export function TaskRows({ ctx, project, tasks, newIn, only }: { ctx: Ctx; project: { id: string; name: string }; tasks: Task[]; newIn: (t: Task) => number; only?: 'needs' }) {
   const now = useMinute();
   const [folds, setFolds] = useState(readFolds);
   const [all, setAll] = useState<Partial<Record<Section, boolean>>>({});
@@ -92,10 +88,11 @@ export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project
   }
   was.current = Object.fromEntries(SECTIONS.map((s) => [s, by[s].map((t) => t.id)])) as Record<Section, string[]>;
 
-  if (!tasks.length) return null;
-  const isFolded = (s: Section) => folds[`${project.id}:${s}`] ?? FOLDED_AT_FIRST.includes(s);
-  const fold = (s: Section) => {
-    const next = { ...folds, [`${project.id}:${s}`]: !isFolded(s) };
+  if (!tasks.length || (only && !by[only].length)) return null;
+  const restKey = `${project.id}:rest`;
+  const restOpen = folds[restKey] === false;
+  const foldRest = () => {
+    const next = { ...folds, [restKey]: restOpen };
     setFolds(next);
     remember(FOLDS_KEY, JSON.stringify(next));
   };
@@ -111,6 +108,20 @@ export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project
         for (const t of finished) await api('POST', `/api/tasks/${t.id}/done`);
       },
     });
+  const rowsOf = (s: Section) => {
+    const cut = !all[s] && by[s].length > SECTION_SHOWN[s];
+    // The task you are in always shows, also past the cut.
+    const list = cut ? by[s].filter((t, i) => i < SECTION_SHOWN[s] || t.id === ctx.taskId) : by[s];
+    return (
+      <Fragment key={s}>
+        {list.map((t) => <TaskRow key={t.id} ctx={ctx} t={t} now={now} fresh={newIn(t)} />)}
+        {cut && <button type="button" className="srow job more" onClick={() => setAll({ ...all, [s]: true })}><span className="srow-name">Show all {by[s].length} {SECTION_LABEL[s].toLowerCase()}</span></button>}
+      </Fragment>
+    );
+  };
+  const resting = [...by.idle, ...by.resolved];
+  const waiting = by.idle.filter((t) => t.status === 'needs').length;
+  const hidden = restOpen ? 0 : resting.reduce((n, t) => n + (t.id === ctx.taskId ? 0 : newIn(t)), 0);
 
   return (
     <div
@@ -121,31 +132,26 @@ export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project
       onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
     >
-      {SECTIONS.map((s) => {
-        const list = by[s];
-        // Nothing waits for you: one quiet line says so, so an empty top never leaves you wondering.
-        if (!list.length) return s === 'needs' ? <p key={s} className="ssec-none">Nothing needs you</p> : null;
-        const folded = isFolded(s);
-        const cut = !folded && !all[s] && list.length > SECTION_SHOWN[s];
-        // The task you are in always shows, also from a folded section or past the cut.
-        const rows = folded ? list.filter((t) => t.id === ctx.taskId) : cut ? list.filter((t, i) => i < SECTION_SHOWN[s] || t.id === ctx.taskId) : list;
-        const waiting = s === 'idle' ? list.filter((t) => t.status === 'needs').length : 0;
-        const hidden = folded ? list.reduce((n, t) => n + (t.id === ctx.taskId ? 0 : newIn(t)), 0) : 0;
-        return (
-          <section key={s} className="ssec" data-section={s}>
-            <button type="button" className="srow ssec-h" aria-expanded={!folded} onClick={() => fold(s)}>
-              <span>{SECTION_LABEL[s]}</span>
-              <span className="ssec-n"><Num v={list.length} /></span>
-              <Icon name={folded ? 'fwd' : 'chev'} size={12} sw={1.8} />
-              {waiting > 0 && <span className="ssec-note">{waiting} still waiting</span>}
-              {hidden > 0 && <Badge n={hidden} />}
-            </button>
-            {rows.map((t) => <TaskRow key={t.id} ctx={ctx} t={t} now={now} fresh={newIn(t)} says={s === 'needs' || s === 'ready'} />)}
-            {cut && <button type="button" className="srow job more" onClick={() => setAll({ ...all, [s]: true })}><span className="srow-name">Show all {list.length}</span></button>}
-            {s === 'idle' && !folded && finished.length > 0 && <button type="button" className="srow job more" onClick={resolveFinished}><span className="srow-name">Resolve {finished.length} finished…</span></button>}
-          </section>
-        );
-      })}
+      {only ? rowsOf(only) : (['needs', 'ready', 'working'] as const).map(rowsOf)}
+      {!only && resting.length > 0 && (
+        <>
+          <button type="button" className="srow job more rest" aria-expanded={restOpen} onClick={foldRest}>
+            <span className="srow-name"><Num v={resting.length} /> {!by.resolved.length ? 'idle' : !by.idle.length ? 'resolved' : 'idle and resolved'}</span>
+            <Icon name={restOpen ? 'chev' : 'fwd'} size={12} sw={1.8} />
+            {waiting > 0 && !restOpen && <span className="ssec-note">{waiting} still waiting</span>}
+            {hidden > 0 && <span className="row-mark"><Badge n={hidden} /></span>}
+          </button>
+          {restOpen ? (
+            <>
+              {rowsOf('idle')}
+              {finished.length > 0 && <button type="button" className="srow job more" onClick={resolveFinished}><span className="srow-name">Resolve {finished.length} finished…</span></button>}
+              {rowsOf('resolved')}
+            </>
+          ) : (
+            resting.filter((t) => t.id === ctx.taskId).map((t) => <TaskRow key={t.id} ctx={ctx} t={t} now={now} fresh={newIn(t)} />)
+          )}
+        </>
+      )}
     </div>
   );
 }

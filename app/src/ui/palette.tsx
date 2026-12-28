@@ -50,7 +50,7 @@ const MAX_MESSAGES = 40;
  * in a chat, or a setting or an action, so nothing needs hunting through menus.
  * Typing "switch" lists moving this project to another AI.
  */
-export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newgroup') => void; onView: (v: 'chat' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs' | 'pin') => void }) {
+export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newproject' | 'newgroup') => void; onView: (v: 'chat' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs' | 'pin') => void }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const { view } = useAgents();
@@ -112,7 +112,8 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     set('set-devices', 'Devices', 'iphone phone remove allow', 'devices');
     set('set-copies', 'Task copies', 'worktrees leftover disk', 'storage');
     set('set-export', 'Export everything', 'backup data json', 'storage');
-    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
+    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
+    out.push({ id: 'new-project', group: 'New', label: 'New project', words: 'create bot job repo code folder', icon: <Icon name="plus" size={16} />, run: () => onNew('newproject') });
     out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', hint: keys('⇧⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
     // The shortcuts worth knowing, each one runnable from here too. The rest show next to their item above.
     const key = (id: string, label: string, hint: string, words: string, run: () => void) => out.push({ id: 'key-' + id, group: 'Keyboard', label, hint, words: 'keyboard shortcut keys ' + words, run });

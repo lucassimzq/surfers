@@ -165,9 +165,7 @@ async function cases(page, box, where, name, { still = false } = {}) {
 try {
   const project = await post('/api/projects', { name: 'KL', folders: [dir] });
   await post('/api/projects', { name: 'Notes', folders: [] });
-  // A chat with a repo is under Projects, one without under Crews.
-  const go = async (page, space, n) => {
-    await page.locator(`.rail-btn[data-space=${space}]`).click();
+  const go = async (page, n) => {
     await page.getByRole('button', { name: new RegExp('^' + n + '\\b') }).first().click();
     await page.getByRole('heading', { name: n, level: 1 }).waitFor();
   };
@@ -177,7 +175,7 @@ try {
     page.on('pageerror', (e) => { if (!/ResizeObserver loop/.test(e.message)) fails.push('page error: ' + e.message); });
     await page.addInitScript(recorder);
     await page.goto(`${base}/?t=e2e`);
-    await go(page, 'projects', 'KL');
+    await go(page, 'KL');
     return page;
   };
   const page = await open('no-preference');
@@ -196,9 +194,9 @@ try {
   await page.waitForTimeout(1500);
   await field.click(); await page.keyboard.type('a'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('b'); await page.waitForTimeout(400);
   const tall = (await box.boundingBox()).height;
-  await go(page, 'crews', 'Notes');
+  await go(page, 'Notes');
   note(Math.abs((await page.locator('.composer:visible').first().boundingBox()).height - 42) < 1, 'an empty chat opens with a one-line box');
-  await go(page, 'projects', 'KL');
+  await go(page, 'KL');
   note((await page.locator('.composer:visible').first().boundingBox()).height === tall, 'a saved draft opens at its full height at once');
   }
 
@@ -217,7 +215,6 @@ try {
   if (parts.includes('group')) {
     const group = await post('/api/groups', { name: 'Harbour', members: [project.id] });
     for (let i = 0; i < 8; i++) await post(`/api/groups/${group.id}/messages`, { text: `@KL ${i} ${'what is this project about and what would you change? '.repeat(6)}` });
-    await page.locator('.rail-btn[data-space=crews]').click();
     await page.getByRole('button', { name: /^Harbour\b/ }).first().click();
     const gbox = page.locator('.composer:visible').first();
     // Every reply is in: one arriving would put the chat back at its end under the wheel below.

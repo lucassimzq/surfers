@@ -95,17 +95,17 @@ try {
     await page.emulateMedia({ colorScheme: 'light' });
   };
 
-  // ---- The sidebar's bar: Search and New are M, 8px apart, on the traffic lights' line. ----
-  await page.locator('.rail-btn').first().waitFor();
-  const search = await box('.side-bar .iconbtn[aria-label="Search"]');
-  const plus = await box('.side-bar .iconbtn[aria-label="New"]');
+  // ---- The top row and the sidebar's foot: every button is M, and Search and New sit 8px apart on your face's line. ----
+  await page.locator('.side-foot').waitFor();
+  const search = await box('.side-foot .iconbtn[aria-label="Search"]');
+  const plus = await box('.side-foot .iconbtn[aria-label="New"]');
   near(search.h, 36, 'Search is M'); near(plus.h, 36, 'New is M');
   near(plus.l - search.r, 8, 'Search and New sit 8px apart');
-  near(search.cy, 26, 'on the top line');
-  near((await box('.rail-tabs')).cy, 26, 'the switch is on it too'); near((await box('.head-pill')).cy, 26, 'and the chat\'s pill');
+  near(search.cy, plus.cy, 'on one line'); near((await box('.side-foot .me-btn')).cy, plus.cy, 'with you on it too');
+  const toggle = await box('.side-toggle');
+  near(toggle.h, 36, 'the sidebar\'s button is M'); near(toggle.cy, 26, 'on the traffic lights\' line'); near((await box('.head-pill')).cy, 26, 'and so is the chat\'s pill');
 
   // ---- A project's chat: a job runs to Ready on the fake engine. ----
-  await page.locator('.rail-btn[data-space="projects"]').click({ force: true });
   await page.mouse.move(700, 500);
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
@@ -195,7 +195,7 @@ try {
   await page.locator('.pal').waitFor();
   assert.match(await page.locator('.pal').innerText(), /Surfers\s*Project/, 'search calls a crew with a repo a Project');
   await page.keyboard.press('Escape');
-  await page.locator('.side-gear').click();
+  await page.locator('.side-foot [data-open-settings]').click();
   await page.locator('.set-nav').waitFor();
   await wait(400);
   await onScale('Settings');

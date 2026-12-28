@@ -105,7 +105,8 @@ function collect() {
     if (el.closest('[data-icheck-skip]')) continue;
     if (!LETTERS.test(el.textContent || '')) continue;
     // Its own icons only, not ones inside a nested control.
-    const icons = [...el.querySelectorAll('svg')].filter((s) => !s.parentElement.closest('svg') && s.closest(INTERACTIVE) === el);
+    // A group's face is two cats set apart on purpose, so neither is on the row's middle; the pair is (side-e2e checks it).
+    const icons = [...el.querySelectorAll('svg')].filter((s) => !s.parentElement.closest('svg') && s.closest(INTERACTIVE) === el && !s.closest('.gface'));
     for (const svg of icons) {
       const s = svg.getBoundingClientRect();
       if (s.width > 32 || s.height > 32) continue;

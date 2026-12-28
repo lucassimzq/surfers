@@ -132,7 +132,6 @@ const scenes = [
     await page.locator('.up-card', { hasText: 'Claude Code needs an update' }).waitFor();
     assert.equal(await page.locator('.up-card .need-mark').count(), 1, 'yellow, because work waits on it');
     assert.equal(await card.getByRole('button', { name: 'Later' }).count(), 0);
-    await page.locator('.rail-btn[data-space="crews"]').click();
     await page.locator('.side .prow', { hasText: 'Trip planner' }).first().click();
     await page.locator('[data-update-strip="claude"]').waitFor();
     await shoot('needed');
@@ -152,7 +151,7 @@ const scenes = [
     await shoot('auto');
     await click(page, 'OK');
     await card.waitFor({ state: 'detached' });
-    await page.locator('.side-gear').click();
+    await page.locator('.side-foot [data-open-settings]').click();
     await page.getByRole('button', { name: 'AI', exact: true }).click();
     const ver = page.locator('[data-tool="claude"][data-tool-state="ok"]');
     await ver.waitFor();

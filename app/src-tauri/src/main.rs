@@ -25,7 +25,7 @@ mod update;
 #[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
-mod glass;
+mod lights;
 #[cfg(target_os = "macos")]
 mod notify;
 /// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
@@ -77,20 +77,13 @@ fn main() {
             // No title bar: the page fills the whole window, and the traffic lights sit over the top of the sidebar,
             // level with the chat's header. The page marks where the window can be dragged (data-tauri-drag-region),
             // which capabilities/window-drag.json allows.
-            // The lights share one line with everything in the top row (owner's pick, 2026-12-22): 20pt from the left and
-            // centred 26pt down, the middle of the page's 52px band (--top-h in styles.css). They are 14pt circles; x is the
-            // red light's left edge, and its top edge lands at y - 9 (measured on macOS 27 with tao's inset code), so they
-            // span x 20-80, y 19-33.
+            // The lights share one line with the button beside them and every header (owner's pick, 2026-12-22): 20pt from
+            // the left and centred 26pt down, whichever style macOS draws them in (lights.rs).
             #[cfg(target_os = "macos")]
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0))
-                .on_page_load(|window, page| {
-                    if page.event() == tauri::webview::PageLoadEvent::Finished {
-                        glass::tell(&window);
-                    }
-                });
+                .traffic_light_position(lights::position());
             // Windows, for the start-up check (scripts/windows-smoke.mjs): extra switches for the web view, like a
             // DevTools port, on top of the ones Tauri sets itself. Nothing sets this in normal use.
             #[cfg(windows)]
@@ -174,13 +167,9 @@ fn main() {
         .expect("could not build the app");
 
     app.run(|handle, event| {
-        // Coming back to the window: macOS's notification permission (and Reduce transparency) may have changed in System Settings.
+        // Coming back to the window: macOS's notification permission may have changed in System Settings.
         if let RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(true), .. } = event {
             notify::report_status();
-            #[cfg(target_os = "macos")]
-            if let Some(window) = handle.get_webview_window("main") {
-                glass::tell(&window);
-            }
         }
         if let RunEvent::Exit = event {
             stop_sidecar(handle);

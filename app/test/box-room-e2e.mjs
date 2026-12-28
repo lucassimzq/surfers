@@ -97,12 +97,11 @@ try {
   page.setDefaultTimeout(10_000);
   page.on('pageerror', (e) => { if (!/ResizeObserver loop/.test(e.message)) fails.push('page error: ' + e.message); });
   await page.goto(`${base}/?t=e2e`);
-  const go = async (space, n) => {
-    await page.locator(`.rail-btn[data-space=${space}]`).click();
+  const go = async (n) => {
     await page.getByRole('button', { name: new RegExp('^' + n + '\\b') }).first().click();
     await page.getByRole('heading', { name: n, level: 1 }).waitFor();
   };
-  await go('crews', 'Notes');
+  await go('Notes');
   const box = page.locator('.composer:visible').first();
   await chat(page, box, 'crew, idle');
 
@@ -155,7 +154,7 @@ try {
 
   // A task's chat.
   await page.setViewportSize({ width: 1280, height: 760 });
-  await go('projects', 'KL');
+  await go('KL');
   await page.locator('.composer:visible .rich').first().click(); await page.keyboard.type('Fix the typo in the README'); await page.keyboard.press('Enter');
   await until(async () => (await call('GET', '/api/state')).tasks.find((t) => t.projectId === project.id && !t.busy), 'a task that rests');
   await page.locator('.crew-chat .wrow').first().click();
