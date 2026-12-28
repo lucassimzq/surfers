@@ -9,12 +9,13 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { scratchName } from './channel.js';
 import { alive, clearTemp, isWin, killTree, realPath, RM_TREE } from './platform.js';
 
 /** Folders of tasks this app doesn't know (another data folder, or a task deleted while the app was closed) go after this long. */
 const STRANGER_AGE = 7 * 24 * 60 * 60 * 1000;
 
-export const defaultScratchRoot = () => process.env.SURFERS_SCRATCH_DIR || path.join(os.tmpdir(), 'surfers', 'tasks');
+export const defaultScratchRoot = () => process.env.SURFERS_SCRATCH_DIR || path.join(os.tmpdir(), scratchName(), 'tasks');
 
 /** What a program says, whatever it exits with: lsof counts a file it may not look at as a failure. */
 const said = (cmd: string, args: string[]) => new Promise<string>((done) => execFile(cmd, args, { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }, (_e, out) => done(String(out || ''))));

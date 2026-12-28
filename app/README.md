@@ -12,20 +12,37 @@ The Mac app is the main way to run it. Once you have the tools below, this is th
 make app-dev
 ```
 
-It pulls the latest code for your branch, installs packages if they changed, builds "Surfers.app", quits the copy that is running and opens the new one. Run it again whenever you want the latest.
+It pulls the latest code for your branch, installs packages if they changed, builds "Surfers Dev", quits the Surfers Dev that is running and opens the new one. Run it again whenever you want the latest.
+
+**Surfers Dev is not the Surfers you use.** Download that one from the [releases](https://github.com/lucassimzq/surfers/releases/latest), keep it in Applications and let it update itself. Both can be open at once, and nothing here closes, replaces or reads the real one:
+
+| | Surfers | Surfers Dev | A task's copy of this repo (Surfers Task) |
+|---|---|---|---|
+| Comes from | a release, in Applications | `make app-dev` | `make app-dev` in the copy |
+| Icon | black cat on white | white cat on black | white cat on black |
+| Data | `~/Library/Application Support/Surfers` | `~/Library/Application Support/Surfers Dev`, starting with a demo crew and repo | a throwaway folder in the temp folder |
+| Port | 4317 | 4327 | any free one |
+| Keys and sign-ins | Keychain, `Surfers` | Keychain, `Surfers Dev` | a file in its data folder |
+| Updates itself | yes | no | no |
+
+Surfers Dev starts on "Use offline", so it isn't one of your computers on the iPhone. Sign in there and it shows as "(Dev)". Claude Code, Grok and Antigravity keep their sign-in on the Mac, not in the app, so both use the same one (and signing out in one signs out the other); ChatGPT, Gemini and API keys are set up in each. To start over with fresh demo data, run `make app-stop` and delete the Surfers Dev folder.
+
+Three things guard the real one (`src/server/channel.ts`, `src/server/data-lock.ts`, `scripts/app-quit.sh`): a server run from a checkout is always Surfers Dev unless `SURFERS_DATA_DIR` says otherwise; a second server on a data folder stops before it reads anything; and once the Surfers in Applications has its server, no build from anywhere else can move or stop it. A branch from before this (0.4.0 and older) can still close the window: merge main into it first.
 
 Then open Settings (bottom left, or ⌘,), choose how Claude is paid for (your Claude API key, or your own Claude Code sign-in on a Pro or Max plan), and make a project.
 
-How the pull stays safe: it only fast-forwards (`git fetch`, then `git merge --ff-only`). It never merges, rebases, stashes or touches uncommitted changes. If GitHub has changes your code is missing and they can't be brought in that way (you have local commits GitHub does not, or an incoming change touches a file you edited), `make app-dev` stops before building and lists what is missing, so you never get an app that quietly lacks a merged fix. It prints the one command to run (`git merge origin/main`), or `make app app-open` to build what you have anyway. If it simply can't check (offline, or the branch has no remote), it says so, builds what you have, and repeats the note at the end.
+How the pull stays safe: it only fast-forwards (`git fetch`, then `git merge --ff-only`). It never merges, rebases, stashes or touches uncommitted changes. If GitHub has changes your code is missing and they can't be brought in that way (you have local commits GitHub does not, or an incoming change touches a file you edited), `make app-dev` stops before building and lists what is missing, so you never get an app that quietly lacks a merged fix. It prints the one command to run (`git merge origin/main`), or `make dev-app app-open` to build what you have anyway. If it simply can't check (offline, or the branch has no remote), it says so, builds what you have, and repeats the note at the end.
 
 It pulls the branch you are on. On `main` that is the latest main. On any other branch it says so at the start and again at the end, so you know the app is not latest main; run `git switch main` first if that is what you want.
 
 | Command | What it does |
 |---|---|
-| `make app-dev` | Pull, install, build the app, quit the old one, open the new one |
-| `make app` | Build the app only (no pull, no open) |
+| `make app-dev` | Pull, install, build Surfers Dev, quit the old one, open the new one |
+| `make dev-app` | Build Surfers Dev only (no pull, no open) |
+| `make app` | Build the real Surfers.app only, as a release does. Don't open it: it would use your real data |
 | `make dmg` | Build the app, sign it with your Developer ID, notarize it and pack it in a .dmg for other Macs |
-| `make app-open` | Quit the running app and open the one you built |
+| `make app-open` | Quit the running Surfers Dev and open the one you built |
+| `make app-stop` | Quit Surfers Dev and stop its background server |
 | `make app-debug` | Debug build that runs in your terminal and shows the server's output there |
 | `make start` | The browser version: build, run, open in your browser (no Mac app needed) |
 | `make demo` | Same, on the fake engine: no API key, no agent calls |
@@ -34,7 +51,7 @@ It pulls the branch you are on. On `main` that is the latest main. On any other 
 | `make e2e` | Only the browser tests for the screens you changed. `NAMES="pins spaces"` picks some, `LIST=1` says which and why, `ALL=1` runs every one |
 | `make clean` | Remove build output and installed packages |
 
-`make start` prints the link (`http://127.0.0.1:4317/?t=…`) in case the browser does not open. The code at the end is a per-launch password, so other web pages in your browser cannot drive the app.
+`make start` prints the link (`http://127.0.0.1:4327/?t=…`) in case the browser does not open. The code at the end is a per-launch password, so other web pages in your browser cannot drive the app.
 
 Run `make` alone to list them. Under the hood they call the npm scripts in `app/package.json` and the scripts in `scripts/` and `src-tauri/scripts/`.
 
@@ -49,7 +66,7 @@ You need, once:
 
 Then run `make app-dev` from the repo root.
 
-The first build takes a few minutes while Rust compiles Tauri. Later builds only redo what changed. The app lands in `app/src-tauri/target/release/Surfers.app`. You can drag it to Applications, but `make app-dev` opens the copy it just built, so the one in Applications goes stale.
+The first build takes a few minutes while Rust compiles Tauri. Later builds only redo what changed. The app lands in `app/src-tauri/target/release/Surfers Dev.app`.
 
 To put the app on another Mac, run `make dmg`. The .dmg (about 130 MB) lands next to the app and works only on Macs with the same chip as yours (Apple Silicon or Intel). It signs a copy of the app with your Developer ID Application certificate (hardened runtime, Node with `src-tauri/node.entitlements`), signs the .dmg, sends it to Apple's notary service and staples the ticket, so it opens on any Mac with no warning. The everyday `make app` build stays ad-hoc signed.
 
@@ -105,17 +122,17 @@ The update key: `node src-tauri/scripts/update-key.mjs` keeps it in this Mac's K
 
 Claude Code isn't inside the app. Claude on your plan uses the Claude Code you install. Claude on an API key uses that one too if it's there, otherwise the app downloads Claude Code (about 140 MB) when you save the key, into its data folder.
 
-Quitting the old copy: `make app-open` (and so `make app-dev`) first asks the app to quit the normal way, like ⌘Q. The first time, macOS may ask whether your terminal may control Surfers; either answer works. If the app is still running after 10 seconds, it is killed. It then waits for port 4317 to free up, and if something else holds it (such as `make start` in another terminal), it says so instead of killing it.
+Quitting the old copy: `make app-open` (and so `make app-dev`) first asks Surfers Dev to quit the normal way, like ⌘Q. The first time, macOS may ask whether your terminal may control Surfers; either answer works. If the app is still running after 10 seconds, it is killed. Its background server and running agents keep going, and move to the new build when they are done.
 
 `make app-debug` builds a debug window (a bare binary, not an .app) that runs the server straight from `app/dist` and prints its output in your terminal.
 
 What is inside: the Tauri 2 window (the system web view, WebKit), a Node binary downloaded from nodejs.org (version pinned in the Makefile, checked against nodejs.org's SHA-256 list), and the built server with its production packages, including the Claude Code binary the Agent SDK runs. Most of the size is Node and the Claude Code binary (not measured on a Mac).
 
-How it runs: the window starts the server, waits for the link it prints, and loads it. The server quits when the app quits, even if the app crashes. Server output goes to `~/Library/Logs/com.heysurfers.mac/sidecar.log`. Links that would open a new tab open in your default browser.
+How it runs: the window starts the server, waits for the link it prints, and loads it. The server quits when the app quits, even if the app crashes. Server output goes to `~/Library/Logs/com.heysurfers.mac/sidecar.log` (Surfers Dev: `com.heysurfers.mac.dev`). Links that would open a new tab open in your default browser.
 
 Good to know:
 
-- The app and `make start` use the same port (4317) and the same data folder, so only one can run at a time. If the port is taken, the app says so.
+- Surfers Dev, `make start`, `make demo` and `make dev` share one data folder and port (4327), so only one of them runs at a time: a second one says which process has it and stops. Give it `SURFERS_DATA_DIR` and `SURFERS_PORT` to run apart. Before 0.4.1 they used the app's own folder; `SURFERS_DATA_DIR="$HOME/Library/Application Support/Surfers" make start` still opens that (with the app quit).
 - `make app` is ad-hoc signed, which is fine on the Mac that built it. `make dmg` signs and notarizes it for other Macs.
 - It builds for the Mac you are on (Apple silicon or Intel), not both.
 - It needs macOS 11 or newer.
@@ -123,7 +140,7 @@ Good to know:
 
 On the fake engine the lead starts a task when your message has a word like build, add or fix. The task writes a `FAKE_CHANGE.md` in each repo and finishes. Put "ask" in the message to see a question, or "shell" to see a permission prompt.
 
-Settings: `SURFERS_GH=off` (no gh CLI, as in the tests), `SURFERS_PORT` (default 4317), `SURFERS_DATA_DIR` (default `~/Library/Application Support/Surfers`), `SURFERS_ENGINE=fake`, `SURFERS_FILE_SECRETS=1` to store secrets in a 0600 file instead of the Keychain, `SURFERS_DOCKER` (the docker command, if it isn't on PATH).
+Settings: `SURFERS_GH=off` (no gh CLI, as in the tests), `SURFERS_PORT` (default 4317, from a checkout 4327), `SURFERS_DATA_DIR` (default `~/Library/Application Support/Surfers`, from a checkout `Surfers Dev` there), `SURFERS_ENGINE=fake`, `SURFERS_FILE_SECRETS=1` to store secrets in a 0600 file instead of the Keychain, `SURFERS_DOCKER` (the docker command, if it isn't on PATH).
 
 ## GitHub goes through the gh CLI
 

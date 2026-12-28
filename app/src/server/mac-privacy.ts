@@ -139,7 +139,10 @@ function reachesKeys(p: string, how: 'read' | 'search' | 'write', data: string |
   if (!data) return false;
   const at = p.toLowerCase();
   const dir = data.toLowerCase();
-  return [dir, dir.replace(/\/surfers$/, '/agent orchestrator'), dir.replace(/\/agent orchestrator$/, '/surfers')].some((d) => (how === 'search' && at === d) || KEY_FILES.some((f) => at === `${d}/${f}`));
+  // Surfers and Surfers Dev (channel.ts) keep out of each other's too.
+  const names = dir.match(/^(.*\/)(?:surfers|surfers dev|agent orchestrator)$/)?.[1];
+  const dirs = names === undefined ? [dir] : ['surfers', 'surfers dev', 'agent orchestrator'].map((n) => names + n);
+  return dirs.some((d) => (how === 'search' && at === d) || KEY_FILES.some((f) => at === `${d}/${f}`));
 }
 
 /** Inside an app bundle, or in /Applications or ~/Applications. */

@@ -38,5 +38,5 @@ if [ "$extra" != 0 ]; then
 else
   printf '!! A file you changed is in the way (see git'"'"'s message above). Commit or put the change aside, then make app-dev again.\n'
 fi
-printf '!! To build the code you have anyway, without these changes: make app app-open\n\n'
+printf '!! To build the code you have anyway, without these changes: make dev-app app-open\n\n'
 exit 2
