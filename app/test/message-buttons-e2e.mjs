@@ -216,7 +216,7 @@ try {
 
   // ---------- a task chat ----------
   scene = { key: 'task', pid: kl.id, taskId: t.id };
-  await page.locator('.wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   const task = '[aria-label="Task"] .chatbody > .scroll';
   await poke(); await page.locator(task).getByText('Merged. Nothing else').waitFor();
   await check(task, 'task chat');

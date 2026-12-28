@@ -143,12 +143,11 @@ try {
   if (!(await look(box)).wide) fails.push('the words moved because the agent finished');
   await empty(page, box);
 
-  // The smallest window with the side panel open, as it really is.
+  // The smallest window, as it really is (the column on the right lies over the chat there, so it takes no room).
   await page.addStyleTag({ content: '.composer { width: auto !important; align-self: stretch !important; }' });
   await page.setViewportSize({ width: 960, height: 640 });
-  await page.getByRole('heading', { name: 'Notes', level: 1 }).click();
   await calm(page);
-  console.log(`960px window, side panel open: the box is ${Math.round((await look(box)).box.w)}px wide`);
+  console.log(`960px window: the box is ${Math.round((await look(box)).box.w)}px wide`);
   await type(page, box, 'the smallest window', "How's it going");
   await empty(page, box);
 
@@ -157,7 +156,7 @@ try {
   await go('KL');
   await page.locator('.composer:visible .rich').first().click(); await page.keyboard.type('Fix the typo in the README'); await page.keyboard.press('Enter');
   await until(async () => (await call('GET', '/api/state')).tasks.find((t) => t.projectId === project.id && !t.busy), 'a task that rests');
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   const tbox = page.locator('.task-focus .composer, .task-panel .composer').first();
   await tbox.waitFor(); await calm(page);
   await chat(page, tbox, 'task, idle');

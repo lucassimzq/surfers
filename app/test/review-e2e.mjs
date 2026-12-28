@@ -117,7 +117,6 @@ part('rows', async () => {
     },
   });
   const lead = '[aria-label="Chat"]';
-  const CARD = `${lead} :is(.wrow, .task-card)`;
   const changed = async () => { await page.evaluate(() => window.__changed()); await page.waitForTimeout(700); };
   const txt = (sel) => page.locator(sel).first().innerText({ timeout: 3000 }).catch(() => null);
   const cls = (sel) => page.locator(sel).first().getAttribute('class', { timeout: 3000 }).catch(() => null);
@@ -140,11 +139,11 @@ part('rows', async () => {
     r.memory = { before: await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count() };
     sc.note = false; await changed();
     r.memory.after = await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count();
-    // The thread strip no longer repeats PRs (threads.tsx CountPills); the PRs pill and the PR link in the task chat still follow it.
+    // The thread strip no longer repeats PRs (threads.tsx CountPills); its row in the Work column and the PR link in the task chat still follow it.
     sc.conflicts = true; await changed();
-    await page.locator(`${lead} :is(.wrow, .task-card .card-title)`).last().evaluate((el) => el.click());
+    await page.locator('#side-panel .wrow-t').last().evaluate((el) => el.click());
     await page.locator('[aria-label="Task"] .reply .pr-link').first().waitFor({ timeout: 5000 });
-    const pr = async () => `${await txt('[aria-label="Task"] .pr-pill')}, ${/pr-(ready|merged|quiet)/.exec(await cls('[aria-label="Task"] .reply .pr-link'))?.[1]}`;
+    const pr = async () => `${await txt('#side-panel .wrow.on .wrow-ln')}, ${/pr-(ready|merged|quiet)/.exec(await cls('[aria-label="Task"] .reply .pr-link'))?.[1]}`;
     r.pr = [await pr()];
     sc.conflicts = false; sc.checks = 'pass'; await changed();
     r.pr.push(await pr());
@@ -164,7 +163,7 @@ part('rows', async () => {
   assert.equal(r.routine.enabledAfter2nd, true, 'a second click resumes it, not pauses again');
   assert.notEqual(r.access.after, r.access.before, 'the access card shows the app connected');
   assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
-  assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['PR #3 Has conflicts, ready', 'PR #3 Ready to merge, ready', 'PR #3 Merged, merged'], 'the pill and the link in the task chat follow their PR');
+  assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['PR #3 Has conflicts, ready', 'PR #3 Ready to merge, ready', 'PR #3 Merged, merged'], 'the row of the task and the link in its chat follow their PR');
   assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
   assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);
   assert.deepEqual(r.errors, [], 'no page errors');
@@ -249,7 +248,7 @@ part('groups', async () => {
       const click = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }, sel);
       const opens = [];
       for (let i = 0; i < 3; i++) {
-        await page.locator('.side .proj-head').first().click(); await page.waitForTimeout(400);
+        await page.locator('.side .pgroup[data-project] > .prow').first().click(); await page.waitForTimeout(400);
         opens.push(await page.evaluate(() => { const b = document.querySelector('.side [data-group="Crew room"]'); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }));
         await page.waitForTimeout(600);
       }

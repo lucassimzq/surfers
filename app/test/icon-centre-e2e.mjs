@@ -72,7 +72,7 @@ try {
   await until(async () => !(await get('/api/state')).projects?.find((p) => p.name === 'Art')?.leadBusy, 40000);
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await box.waitFor();
-  await page.locator('[data-model-usage-ring]').first().waitFor({ timeout: 30000 });
+  await page.locator('.main .composer [data-composer-model]').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);
 
   const esc = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(250); };
@@ -85,20 +85,21 @@ try {
     ['+ menu', async () => { await esc(); await page.locator('.main .composer [data-plus]').click(); await page.locator('.plus-pop').waitFor(); }],
     ['side panel', async () => {
       await esc();
-      if (!(await page.locator('#side-panel.open').count())) await page.locator('.head-pill').first().click();
+      if (!(await page.locator('#side-panel [data-ps-more]').count())) await page.locator('.head-pill').first().click();
       await page.waitForTimeout(500);
     }],
-    ['side panel, Setup', async () => {
-      if ((await page.locator('.pn-setup-btn').getAttribute('aria-expanded')) !== 'true') await page.locator('.pn-setup-btn').click();
+    ['side panel, More settings', async () => {
+      await page.locator('[data-ps-more="more"]').click();
       await page.waitForTimeout(500);
     }],
     ['side panel, Memory', async () => {
+      await page.locator('.ps-back').click();
       await page.locator('[data-ps-more="memory"]').click();
       await page.waitForTimeout(600);
     }],
     ['open task', async () => {
       await esc(); await esc();
-      await page.locator('.wrow').first().click();
+      await page.locator('.wrow-t').first().click();
       await page.locator('.task-panel').waitFor();
       await page.waitForTimeout(600);
     }],

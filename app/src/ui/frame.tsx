@@ -132,7 +132,7 @@ export function SidePanel(props: {
   tasks: Task[];
   newIn: (t: Task) => number;
   onTab: (t: PanelTab) => void;
-  /** Puts the whole column away. */
+  /** Puts Work away. */
   onHide: () => void;
   /** Esc in Details, or over the chat: back to what was there before. */
   onLeave: () => void;
@@ -219,7 +219,7 @@ export function SidePanel(props: {
                 </button>
               ))}
             </div>
-            <button className="iconbtn panel-hide" aria-label="Close panel" data-tip={details || over ? 'Close  Esc' : 'Hide the tasks'} onClick={props.onHide}>
+            <button className="iconbtn panel-hide" aria-label="Close panel" data-tip={details || over ? 'Close  Esc' : 'Hide the tasks'} onClick={details || over ? props.onLeave : props.onHide}>
               <Icon name="close" size={16} />
             </button>
           </div>

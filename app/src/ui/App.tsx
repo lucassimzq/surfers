@@ -828,7 +828,7 @@ export function App() {
     }, 250);
     return () => clearTimeout(t);
   }, [overlay]);
-  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new crew member, ⌘, settings, ⌘I details, ⌘1-⌘9 the pinned chats in their order (as in Messages), ⌥⌘1-⌥⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
+  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new crew member, ⌘, settings, ⌘I details, ⌘1-⌘9 the pinned chats in their order (as in Messages), ⌥⌘1 Work and ⌥⌘2 Details, ⌘[ back to the lead or the chat.
   // Esc closes the task, the large sandbox or a view in the chat's place (topmost overlays handle Esc first via useEscape).
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   // ⌥⌘↑ / ⌥⌘↓ the chat above or below in the sidebar, ⌥⌘N the next thing that needs you (set once the sidebar is drawn).

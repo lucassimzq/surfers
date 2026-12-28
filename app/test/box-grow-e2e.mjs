@@ -205,7 +205,7 @@ try {
   await field.fill('Fix the typo in the README'); await field.press('Enter');
   const task = await until(async () => (await state()).tasks.find((t) => t.projectId === project.id), 'a task');
   await until(async () => !(await state()).tasks.find((t) => t.id === task.id).busy, 'the task to rest');
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   const tbox = page.locator('.task-focus .composer, .task-panel .composer').first();
   await tbox.waitFor(); await page.waitForTimeout(600);
   await cases(page, tbox, 'task chat', /./);

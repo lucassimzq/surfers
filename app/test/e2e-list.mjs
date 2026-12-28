@@ -62,7 +62,7 @@ export const E2E = {
   'server-down': { covers: ['ui/api.ts', 'ui/load-failed.tsx'] },
   settings: { covers: ['ui/settings.tsx', 'ui/set-row.tsx', 'ui/agents.tsx', 'ui/image-makers.tsx', 'ui/devices-settings.tsx', 'ui/usage-settings.tsx', 'ui/app-update.tsx', 'shared/updates.ts', 'server/updates.ts'] },
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
-  side: { covers: ['ui/App.tsx', 'ui/side-list.tsx', 'ui/side-dock.tsx', 'ui/task-list.tsx', 'ui/job.tsx', 'shared/side.ts', 'shared/task-sections.ts', 'shared/spaces.ts', 'shared/order.ts'] },
+  side: { covers: ['ui/App.tsx', 'ui/side-list.tsx', 'ui/side-dock.tsx', 'shared/side.ts', 'shared/spaces.ts', 'shared/order.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },
   tap: { covers: ['ui/tap.tsx', 'ui/offers.ts', 'ui/task-cards.tsx', 'ui/pending-send.ts', 'shared/next-steps.ts'] },
   'thread-artifact-split': { covers: ['ui/threads.tsx', 'ui/groups.tsx', 'ui/artifact-window.tsx'], needs: 'chrome' },
@@ -72,6 +72,7 @@ export const E2E = {
   'third-party': { covers: ['ui/agents.tsx', 'ui/usage-settings.tsx', 'shared/api-presets.ts', 'server/opencode.ts', 'server/openrouter.ts', 'server/api-endpoints.ts'] },
   'usage-tab': { covers: ['ui/usage-settings.tsx', 'ui/usage.tsx', 'shared/usage-*.ts'] },
   'wide-code': { covers: ['ui/markdown.ts'] },
+  work: { covers: ['ui/work.tsx', 'ui/job.tsx', 'ui/frame.tsx', 'ui/details.tsx', 'shared/task-sections.ts'] },
   window: { covers: ['ui/dialogs.tsx', 'ui/api.ts', 'ui/draft-keep.ts', 'ui/box-focus.ts', 'ui/App.tsx'] },
 };
 

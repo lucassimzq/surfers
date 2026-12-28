@@ -58,7 +58,7 @@ try {
   const ctxB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctxB.newPage();
   await page.addInitScript(() => {
-    localStorage.setItem('surfers-panel', 'closed');
+    localStorage.setItem('surfers-work', 'away'); // so the name opens and closes the whole column
     // Time spent in ResizeObserver callbacks (the chat's place keeping), per slide.
     window.__roMs = 0;
     const RO = window.ResizeObserver;

@@ -198,7 +198,7 @@ try {
   const crews = page.locator('.side-h[data-section=crews] .side-h-fold');
   await crews.click();
   await side.getByText('Officeside project 2').first().click();
-  await side.getByText('Officeside task 2.2').first().click();
+  await page.locator('#side-panel').getByText('Officeside task 2.2').first().click();
   await page.locator('.g-panel [data-msg]').first().waitFor();
   await calm(page);
   await box().click();
@@ -319,8 +319,8 @@ try {
   const code = (words) => viewer.locator('.df-code').filter({ hasText: words }).waitFor();
   const openPr = async (mark) => {
     await side.getByText(`${mark} project 2`).first().click();
-    await side.getByText(`${mark} task 2.3`).first().click();
-    await page.locator('.g-panel .pr-pill').click();
+    await page.locator('#side-panel').getByText(`${mark} task 2.3`).first().click();
+    await page.locator('.task-panel [data-changes]').click();
     await code(`${mark} words of ${mark}-1.md`);
   };
   await openPr('Officeside');
@@ -343,14 +343,14 @@ try {
   slow = 0;
   await mixed('the PR viewer');
   await shot('work-pr');
-  await viewer.getByRole('button', { name: 'Close' }).first().click();
+  await viewer.getByRole('button', { name: 'Back to Work' }).click();
   await side.getByText('Officeside crew 2').first().click();
   ok(true, 'the PR viewer shows each profile its own files, at the file you had open');
 
   // 8. Personal's computer goes offline while you are in it, and comes back: today's offline screen, then your place.
   await go('Personal');
   await side.getByText('Homeside project 2').first().click();
-  await side.getByText('Homeside task 2.1').first().click();
+  await page.locator('#side-panel').getByText('Homeside task 2.1').first().click();
   await page.locator('.g-panel [data-msg]').first().waitFor();
   await calm(page);
   await box().click();

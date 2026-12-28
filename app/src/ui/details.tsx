@@ -10,7 +10,7 @@ import { Icon, useOutside } from './ui';
 import { confirmFirst, onMenu, withUndo } from './menu';
 import { SavedMark, useSaved } from './saved-mark';
 import { usePresence } from './motion';
-import { ComputerPicker, useProjectComputer } from './computers';
+import { useProjectComputer } from './computers';
 import { ComputerPane } from './pane';
 import { ProjectRoutinesPage } from './routines';
 import { ProjectCopySettings } from './copy-ui';
@@ -284,15 +284,7 @@ export function ProjectSettings({
       {activePage === 'prs' && <PrsPage ctx={ctx} project={project} />}
       {activePage === 'memory' && <MemoryList ctx={ctx} project={project} current={memoryCurrent} onOpen={onMemoryFile} />}
       {activePage === 'routines' && <ProjectRoutinesPage ctx={ctx} project={project} />}
-      {activePage === 'computer' && (
-        <div className="pn-pc" data-computer-button="">
-          <div className="grow ps-row ps-sandbox still">
-            <span className="lbl">Uses</span>
-            <ComputerPicker ctx={ctx} project={project} />
-          </div>
-          {settled ? <ComputerPane ctx={ctx} project={project} onLarge={onLargeComputer} onClose={onClose} /> : <div className="pn-computer" />}
-        </div>
-      )}
+      {activePage === 'computer' && (settled ? <ComputerPane ctx={ctx} project={project} onLarge={onLargeComputer} onClose={onClose} /> : <div className="pn-computer" />)}
       {activePage === 'usage' && use && <UsagePage use={use} />}
       {activePage === 'mcp' && <ProjectMcp ctx={ctx} project={project} bare />}
       {activePage === 'allow' && <AllowedCommands ctx={ctx} project={project} />}

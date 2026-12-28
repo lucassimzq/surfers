@@ -161,7 +161,7 @@ try {
   assert.ok(!roomy.scrolls, 'in a tall window nothing scrolls');
   assert.deepEqual(roomy.pins, tight.pins, 'rows are the same width whether or not the list scrolls');
   assert.deepEqual(roomy.rest, tight.pins);
-  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.setViewportSize({ width: 1280, height: 560 });
   await wait(200);
 
   // ---- The list scrolls as one, pins included. ----
@@ -174,7 +174,7 @@ try {
   await shoot('scrolled');
   await page.locator('.side-scroll').evaluate((el) => (el.scrollTop = 0));
 
-  // ---- ⌘1 to ⌘9 open the pins; the side panel's tabs moved to ⌥⌘1 to ⌥⌘3. ----
+  // ---- ⌘1 to ⌘9 open the pins; the column beside the chat has ⌥⌘1 and up. ----
   await page.keyboard.press(`${MOD}+2`);
   await until(async () => (await openName()) === 'Launch', '⌘2 opens the second pin');
   await page.keyboard.press(`${MOD}+3`);
@@ -187,12 +187,8 @@ try {
   assert.ok(!(await page.locator('#side-panel').evaluate((el) => el.classList.contains('open'))), '⌘1 no longer opens the side panel');
   await page.keyboard.press(`Alt+${MOD}+Digit1`);
   await until(() => page.locator('#side-panel').evaluate((el) => el.classList.contains('open')), '⌥⌘1 opens the side panel');
-  // One page (2026-12-21): ⌥⌘1 is the computer with Setup folded, ⌥⌘2 opens Setup.
-  assert.equal(await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded'), 'false');
-  await page.keyboard.press(`Alt+${MOD}+Digit2`);
-  await until(async () => (await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded')) === 'true', '⌥⌘2 opens Setup');
-  await page.keyboard.press(`Alt+${MOD}+Digit1`);
-  await until(async () => (await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded')) === 'false', '⌥⌘1 folds Setup again');
+  // A crew member with no repo has one word there.
+  assert.deepEqual(await page.locator('#side-panel [role=tab]').allInnerTexts(), ['Details']);
   await page.keyboard.press(`Alt+${MOD}+Digit1`);
   await until(async () => !(await page.locator('#side-panel').evaluate((el) => el.classList.contains('open'))), '⌥⌘1 again closes it');
   // The keys are named in the heading while the pointer is on the section.

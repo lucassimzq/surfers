@@ -186,13 +186,10 @@ try {
   if (!mask.includes('gradient')) problems.push('[chat fade] no mask on the chat scroll area');
   console.log('chat fade: checked');
 
-  // The side panel is one page, opened from the name pill: the computer, then Setup (Memory is a row inside it).
+  // Details opens from the name (Memory is a row inside it).
   await page.locator('.head-pill').click();
   await page.waitForTimeout(500);
   await check('Side panel');
-  await page.locator('.pn-setup-btn').click();
-  await page.waitForTimeout(500);
-  await check('Setup');
   await page.locator('[data-ps-more="memory"]').click();
   await page.waitForTimeout(500);
   await check('Memory');
@@ -204,8 +201,7 @@ try {
   await box.fill('Fix the job search. Ask me the long question first.');
   await box.press('Enter');
   await page.waitForTimeout(4000);
-  const chat = page.getByRole('region', { name: 'Chat', exact: true });
-  await chat.locator('.wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   const task = page.getByRole('region', { name: 'Task' });
   await task.waitFor();
   await page.waitForTimeout(600);

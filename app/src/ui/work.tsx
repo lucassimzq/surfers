@@ -98,14 +98,14 @@ function WorkRow({ ctx, t, s, now, fresh, first }: { ctx: Ctx; t: Task; s: Secti
               deleteTask(ctx, t);
             }}
           >
-            {t.title}
+            <span>{t.title}</span>
           </button>
           {fresh > 0 && s !== 'needs' && <Badge n={fresh} />}
         </div>
         {asks ? (
           <div className="wrow-q"><QuestionBody ctx={ctx} task={t} /></div>
         ) : (
-          line.text && <p className={'wrow-ln' + (line.bad ? ' bad' : '')} title={line.text}>{line.text}</p>
+          line.text && <p className={'wrow-ln' + (line.bad ? ' bad' : '') + (t.status === 'working' ? ' live' : '')} title={line.text}>{line.text}</p>
         )}
         <OverlapLine ctx={ctx} task={t} />
         {toMerge && (

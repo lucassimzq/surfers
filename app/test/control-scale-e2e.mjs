@@ -107,7 +107,7 @@ try {
 
   // ---- A project's chat: a job runs to Ready on the fake engine. ----
   await page.mouse.move(700, 500);
-  await page.locator('.proj-head', { hasText: 'Surfers' }).click();
+  await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
   await msg.waitFor();
   await msg.fill('Fix the pin order');
@@ -116,33 +116,26 @@ try {
     const st = await api('GET', '/api/state');
     return st.tasks.some((t) => t.projectId === surfers.id && t.status === 'ready') && !st.projects.find((p) => p.id === surfers.id).leadBusy;
   }, 'the job finished');
-  // The job is one line on one card under the request; its news doesn't say it again.
-  const line = page.locator('.crew-chat .work .wrow');
+  // The task is one row in the Work column beside the chat, and the chat says nothing twice.
+  const line = page.locator('#side-panel .wrow');
   await line.waitFor({ timeout: 10000 });
   await wait(300);
-  assert.equal(await line.count(), 1, 'one line for the one job');
-  assert.equal(await page.locator('.crew-chat .news-eye, .crew-chat .reply.updates').count(), 0, 'no news bubble or second card for a job shown right above');
-  assert.equal((await line.locator('.nb').innerText()).trim(), '1', 'its reply is counted at the line\'s end');
-  // The status mark, the pull request, the time and the count are on the line's middle.
-  const row = await box('.wrow');
-  for (const part of ['.wrow .sicon', '.wrow > .btn', '.wrow-at', '.wrow > .nb']) near((await box(part)).cy, row.cy, `${part} on the line's middle`);
-  // The card is as wide as the message box, past the face's gutter.
-  const card = await box('.crew-chat .ab.work');
-  const compBox = await box('.main .composer');
-  near(card.r, compBox.r, 'the card ends where the message box ends');
-  // The message box: 42px, + and Send S with 7px clear (concentric with the ends).
+  assert.equal(await line.count(), 1, 'one row for the one task');
+  assert.equal(await page.locator('.crew-chat .wrow, .crew-chat .reply.updates').count(), 0, 'no card for it in the chat');
+  assert.equal((await line.locator('.nb').innerText()).trim(), '1', 'its reply is counted at the row\'s end');
+  // The message box: 44px, + and Send S with 8px clear (concentric with the ends).
   const comp = await box('.main .composer');
   const send = await box('.main .composer .send');
-  near(comp.h, 42, 'the message box is 42px');
+  near(comp.h, 44, 'the message box is 44px');
   near(send.h, 28, 'Send is S');
-  near(comp.r - send.r, 7, 'Send sits 7px in from the end');
-  // Its outline is a hairline, at rest and while you type: no ring, just a slightly stronger line.
+  near(comp.r - send.r, 8, 'Send sits 8px in from the end');
+  // Its outline is one thin line, at rest and while you type: no ring, just a slightly stronger line.
   const outline = () => page.locator('.main .composer').first().evaluate((el) => { el.getAnimations().forEach((a) => a.finish()); return getComputedStyle(el).boxShadow.split(' inset')[0]; });
   await page.evaluate(() => document.activeElement?.blur());
   const rest = await outline();
   await msg.focus();
   const typing = await outline();
-  for (const line of [rest, typing]) assert.match(line, /0px 0px 0px 0\.5px$/, `the message box has a hairline outline: ${line}`);
+  for (const line of [rest, typing]) assert.match(line, /0px 0px 0px 1px$/, `the message box has one thin line round it: ${line}`);
   assert.notEqual(rest, typing, 'it is a little stronger while you type');
   await page.mouse.move(900, 300);
   await wait(400);
@@ -150,39 +143,29 @@ try {
   await centred('project chat');
   await shoot('project-chat');
 
-  // ---- The side panel: one page, computer on top, Setup folded under it. ----
+  // ---- Details: the other word on the column, a plain list, and a page of it. ----
   await page.locator('.head-pill').click();
-  await page.locator('#side-panel.open .pn-setup-btn').waitFor();
-  await wait(500);
-  assert.equal(await page.locator('#side-panel [role=tab]').count(), 0, 'no tabs');
-  assert.equal(await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded'), 'false', 'Setup starts folded');
-  const sec = await box('#side-panel .pn-sec');
-  const setup = await box('#side-panel .pn-setup-btn');
-  assert.ok(sec.b <= setup.t, 'the computer comes before Setup');
-  const face = await box('#side-panel .panel-id .avatar');
-  const close = await box('#side-panel .panel-top .iconbtn');
-  near(face.h, 40, 'the header face is 40px');
-  near(face.cy, close.cy, 'the header is one line with Close', 1);
-  near(close.h, 36, 'Close is M');
-  await onScale('side panel');
-  await shoot('side-panel');
-  await page.locator('#side-panel .pn-setup-btn').click();
   await page.locator('#side-panel [data-ps-more="memory"]').waitFor();
-  await onScale('side panel, Setup');
-  await centred('side panel, Setup');
-  await shoot('side-panel-setup');
-  // A Setup page takes the panel, and Back brings the computer back.
+  await wait(500);
+  assert.deepEqual(await page.locator('#side-panel [role=tab]').allInnerTexts(), ['Work', 'Details']);
+  const close = await box('#side-panel .panel-top .iconbtn');
+  near(close.h, 36, 'Close is M'); near(close.cy, 26, 'on the top line'); near((await box('#side-panel [role=tab]')).cy, 26, 'with the words');
+  await onScale('Details');
+  await centred('Details');
+  await shoot('details');
   await page.locator('#side-panel [data-ps-more="memory"]').click();
   await page.locator('#side-panel .ps-back').waitFor();
-  assert.equal(await page.locator('#side-panel .pn-sec').count(), 0, 'a page takes the whole panel');
+  assert.equal(await page.locator('#side-panel [data-ps-more]').count(), 0, 'a page takes the list\'s place');
   await page.locator('#side-panel .ps-back').click();
-  await page.locator('#side-panel .pn-sec').waitFor();
-  // Close takes a click though the header sits up beside it.
+  await page.locator('#side-panel [data-ps-more="more"]').click();
+  await page.locator('#side-panel .ps-back').waitFor();
+  await onScale('More settings');
+  // Close goes back to Work.
   await page.getByRole('button', { name: 'Close panel' }).click({ timeout: 3000 });
-  await until(async () => !(await page.locator('#side-panel.open').count()), 'Close closes the panel', 3000);
+  await page.locator('.wrow').first().waitFor({ timeout: 3000 });
 
   // ---- The open job. ----
-  await page.locator('.crew-chat .wrow').first().click();
+  await page.locator('.wrow-t').first().click();
   await page.locator('.task-panel').waitFor();
   await wait(600);
   await onScale('open job');

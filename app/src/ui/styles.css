@@ -162,9 +162,8 @@ html.side-closed .side { display: none; }
 /* No divider against a sidebar that isn't there. */
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
-/* At the icon's own corner: the button has no ground of its own to sit on. */
-.need-mark.side-need { position: absolute; top: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-nb { position: absolute; top: 0; right: -1px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.need-mark.side-need { position: absolute; top: -4px; right: -3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
@@ -2427,12 +2426,16 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .wrow-ic .sicon { width: 18px; height: 18px; }
 .wrow-m { flex: 1; min-width: 0; }
 .wrow-top { display: flex; align-items: flex-start; gap: 8px; }
-.wrow-t { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wrow-t { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; }
+/* On the words, not the button: WebKit has no line limit on a button itself. */
+.wrow-t > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 :is(.wrow.idle, .wrow.resolved) .wrow-t { color: var(--ink2); font-weight: 400; }
 .wrow .nb { line-height: 20px; height: 20px; }
 .wrow-ln, .wrow-q > span:not([class]) { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .wrow-q { cursor: default; font-size: 13px; line-height: 20px; }
 .wrow-q > span:not([class]) { -webkit-line-clamp: 6; }
+/* What it does now changes all the time: one line, so the rows under it keep their place. */
+.wrow-ln.live { -webkit-line-clamp: 1; }
 .wrow-ln.bad { color: var(--del); }
 .wrow-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ctl-gap); margin-top: 8px; }
 .wrow-q .answers { margin-top: 8px; }
@@ -2469,9 +2472,6 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 .ps-val > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ps-val .ag-mark { width: 15px; height: 15px; flex: none; }
 .ps-val.off { color: var(--sigink); }
-.ps-sandbox > div { margin-left: auto; min-width: 0; }
-.ps-sandbox .cm-pick, .grow.ps-sandbox .cm-pick { background: transparent; color: var(--ink2); font-weight: 400; font-size: 14px; margin-right: -8px; }
-.ps-sandbox .cm-pick:hover, .ps-sandbox .cm-pick[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
 .ps-mode .t span { white-space: normal; }
 .ps-mode { align-items: flex-start; }
 .ps-mode > svg { margin-top: 3px; }
@@ -2528,6 +2528,9 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 /* Computer: the live screen at full panel width, watch-only until Take control; Open large shows it in the chat's place. */
 .pn-computer { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .pn-computer .b-wrap { flex: none; padding: 0; }
+.pn-computer .cm-head .cm-pick { margin-left: -10px; }
+.pn-computer .pn-acts .btn.quiet { background: var(--raised); }
+.pn-computer .pn-acts .btn.quiet:hover { background: var(--hover); }
 .pn-computer .cm-body { flex: none; container-type: normal; padding: 6px; }
 .pn-computer .cm-body .cm-screen { width: 100%; }
 .pn-computer .cm-below { display: none; }
@@ -3690,14 +3693,13 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* The tabs sit on the darker ground and the open one joins the page under it. A tab is 44px of the 52px band with its
    words 8px above its foot, so they centre 26px down like the whole top band. */
-.prw-top { position: relative; flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 12px 0 16px; background: var(--ground); user-select: none; -webkit-user-select: none; }
+.prw-top { position: relative; flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 12px; background: var(--ground); user-select: none; -webkit-user-select: none; }
 .prw-top.one { background: var(--bg); }
 /* ‹ Work: the way back to the column these changes stand in for. */
-.prw-out { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-s); padding: 0 8px 0 4px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; }
+.prw-out { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-s); padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; }
 .prw-out:hover { background: var(--raised); }
 .prw-out > svg { color: var(--ink2); }
 .prw-top > .iconbtn { flex: none; }
-.aw-full > .prw-top { padding-left: 12px; }
 .prw-top > .iconbtn.open { background: var(--raised); }
 .prw-top > .iconbtn.prw-add { width: var(--ctl-s); height: var(--ctl-s); }
 .prw-grow { flex: 1; }
