@@ -164,7 +164,7 @@ export function closingPage(res: http.ServerResponse, status: number, title: str
     Connection: 'close',
   });
   res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
-<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#FAFAF9;color:#141518;display:grid;place-items:center;height:100vh;margin:0}
-@media (prefers-color-scheme:dark){body{background:#08080A;color:#F3F3F5}}div{text-align:center;padding:24px;max-width:440px}h1{font-size:19px;margin:0 0 6px}p{margin:0;opacity:.7}</style>
+<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#FFFFFF;color:#1A1B1E;display:grid;place-items:center;height:100vh;margin:0}
+@media (prefers-color-scheme:dark){body{background:#0E0E0E;color:#EDEDED}}div{text-align:center;padding:24px;max-width:440px}h1{font-size:18px;margin:0 0 6px}p{margin:0;opacity:.7}</style>
 <div><h1>${esc(title)}</h1><p>${esc(body)}</p></div>`);
 }
