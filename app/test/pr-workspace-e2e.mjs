@@ -161,8 +161,14 @@ try {
     near((await box('.prw-acts .iconbtn')).cx, (await box('.prw-top .iconbtn[aria-label="Close"]')).cx, '⋯ under Close');
     for (const sel of ['.prw-acts .iconbtn', '.prw-main', '.prw-sub.on']) near((await box(sel)).cy, 72, sel + ' on the row');
     // Pointing at one says its full title, number and state.
-    await tab(/^Cache PR/).hover();
-    await page.locator('.tip-bubble.on', { hasText: 'surfers #229 · Merged' }).waitFor();
+    // Any scrolling hides a tip, and on a busy Mac the talk may still be settling: point again, as a hand would.
+    const tip = page.locator('.tip-bubble.on', { hasText: 'surfers #229 · Merged' });
+    for (let n = 0; n < 5 && !(await tip.isVisible()); n++) {
+      await page.mouse.move(5, 500);
+      await tab(/^Cache PR/).hover();
+      await tip.waitFor({ timeout: 2000 }).catch(() => {});
+    }
+    assert.ok(await tip.isVisible(), 'pointing at a tab says its title, number and state');
     // ⌃Tab goes to the next one and ⌃⇧Tab back.
     await page.keyboard.press('Control+Tab');
     assert.equal(await tab(/^relay/).getAttribute('aria-selected'), 'true', '⌃Tab goes on');
@@ -303,6 +309,16 @@ try {
     await file('diff.ts').click();
     await ws.locator('.df-line.add', { hasText: 'readCopy' }).first().click();
     await ws.locator('.df-notebox textarea').fill('Cache this read');
+    // A line lands above it meanwhile: the note stays with its line, words and all.
+    const src = path.join(copy, 'src', 'diff.ts');
+    const was = fs.readFileSync(src, 'utf8');
+    fs.writeFileSync(src, '// First.\n' + was);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ws.locator('.df-line.noted[data-new="4"]', { hasText: 'readCopy' }).waitFor();
+    assert.equal(await ws.locator('.df-notebox textarea').inputValue(), 'Cache this read');
+    fs.writeFileSync(src, was);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await ws.locator('.df-line.noted[data-new="3"]', { hasText: 'readCopy' }).waitFor();
     await ws.getByRole('button', { name: 'Add note' }).click();
     await ws.locator('.df-pin', { hasText: 'Cache this read' }).waitFor();
     const tray = page.locator('.task-panel .notes-tray');

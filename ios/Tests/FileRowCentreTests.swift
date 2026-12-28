@@ -83,7 +83,7 @@ final class FileRowCentreTests: XCTestCase {
                 let w = UIWindow(windowScene: scene)
                 w.frame = CGRect(x: 0, y: 0, width: 393, height: name == "list" ? 360 : 760)
                 w.overrideUserInterfaceStyle = style
-                w.rootViewController = UIHostingController(rootView: NavigationStack { view })
+                w.rootViewController = UIHostingController(rootView: NavigationStack { view }.environment(AppStore()))
                 w.makeKeyAndVisible()
                 try await Task.sleep(for: .seconds(1))
                 let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }

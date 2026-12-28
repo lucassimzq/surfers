@@ -201,6 +201,19 @@ export function placeComments(lines: ParsedLine[], comments: PrComment[]): { at:
   return { at, lost: comments.filter((c) => !placed.has(c.id)) };
 }
 
+/** Where a line went after the file changed: the same line, else the nearest one with the same words, or -1 once it's gone. */
+export function sameLine(lines: ParsedLine[], was: ParsedLine): number {
+  const at = was.newNo ?? was.oldNo ?? 0;
+  let best = -1;
+  let far = Infinity;
+  lines.forEach((l, i) => {
+    if (l.text !== was.text || (l.kind === 'del') !== (was.kind === 'del') || l.kind === 'hunk' || l.kind === 'meta') return;
+    const d = Math.abs((l.newNo ?? l.oldNo ?? 0) - at);
+    if (d < far) (best = i), (far = d);
+  });
+  return best;
+}
+
 /** The line a place stands for: the same number, or the next one still there after the file changed. */
 export function lineAt(lines: ParsedLine[], place: { no: number; old?: boolean }): number {
   let best = -1;

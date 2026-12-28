@@ -601,8 +601,10 @@ struct FileDiffView: View {
     var fresh: FilesFresh?
     var ask: ((PrComment) -> Void)?
     @State private var path: String
-    /// The line at the top.
+    /// The line at the top, once you scrolled.
     @State private var top: Int?
+    /// The file that is already at its place, so its first line coming back into view doesn't move you.
+    @State private var placed: String?
 
     init(files: PRFiles, path: String, comments: [PrComment], fresh: FilesFresh? = nil, ask: ((PrComment) -> Void)? = nil) {
         self.files = files
@@ -610,24 +612,23 @@ struct FileDiffView: View {
         self.fresh = fresh
         self.ask = ask
         _path = State(initialValue: path)
-        _top = State(initialValue: files.places[path])
     }
 
     var body: some View {
         let at = files.ordered.firstIndex { $0.path == path }
         let old = files.isOld(path)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let at { head(files.ordered[at], old: old) }
-                content
-                    .opacity(old ? 0.45 : 1)
-                    .animation(.easeOut(duration: 0.14).delay(old ? 0.25 : 0), value: old)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let at { head(files.ordered[at], old: old).id(-1) }
+                    content(old: old) { line in proxy.scrollTo(line, anchor: .top) }
+                }
+                .scrollTargetLayout()
+                .padding(.bottom, 24)
             }
-            .scrollTargetLayout()
-            .padding(.bottom, 24)
+            .scrollPosition(id: $top, anchor: .top)
+            .id(path)
         }
-        .scrollPosition(id: $top, anchor: .top)
-        .id(path)
         .screenBackground()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
@@ -654,7 +655,7 @@ struct FileDiffView: View {
             files.open(path)
         }
         .onDisappear {
-            files.places[path] = top
+            leave()
             files.showing = nil
         }
     }
@@ -665,9 +666,13 @@ struct FileDiffView: View {
     private func step(_ n: Int) {
         let all = files.ordered
         guard let at = all.firstIndex(where: { $0.path == path }), all.indices.contains(at + n) else { return }
-        files.places[path] = top
+        leave()
         path = all[at + n].path
-        top = files.places[path]
+    }
+
+    private func leave() {
+        if let top { files.places[path] = top }
+        top = nil
     }
 
     private func head(_ f: ChangeFile, old: Bool) -> some View {
@@ -689,7 +694,14 @@ struct FileDiffView: View {
         .frame(minHeight: 32)
     }
 
-    @ViewBuilder private var content: some View {
+    /// To where you left this file. Called as its first line is laid out: any sooner and there is nothing to scroll to.
+    private func place(_ go: @escaping @MainActor (Int) -> Void) {
+        guard placed != path else { return }
+        placed = path
+        if let line = files.places[path] { Task { @MainActor in go(line) } }
+    }
+
+    @ViewBuilder private func content(old: Bool, go: @escaping @MainActor (Int) -> Void) -> some View {
         if let d = files.diffs[path] {
             if d.binary {
                 said("A binary file. Open it on the \(Desktop.word) to look at it.")
@@ -704,6 +716,10 @@ struct FileDiffView: View {
                         DiffRowView(row: r, whole: whole)
                         if !mine.isEmpty { ForEach(PRView.comments(at: r.line, mine)) { c in note(c) } }
                     }
+                    // It may not be the file's changes any more: it steps back until the new ones are here.
+                    .opacity(old ? 0.45 : 1)
+                    .animation(.easeOut(duration: 0.14).delay(old ? 0.25 : 0), value: old)
+                    .onAppear { if r.id == d.rows.first?.id { place(go) } }
                 }
                 if d.truncated { said("This file is long, so only its first part is here. Open it on the \(Desktop.word) to see all of it.") }
             }
@@ -761,8 +777,11 @@ struct DiffRowView: View {
                 Text(words).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.caption2.monospaced())
+            // A wrapped line's rows are as far apart as two lines are.
+            .lineSpacing(4)
+            .padding(.vertical, 2)
             .padding(.trailing, 16)
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(ground)
             .overlay(alignment: .leading) { if let whole { (whole == .add ? Theme.add : Theme.del).opacity(0.55).frame(width: 3) } }
         }

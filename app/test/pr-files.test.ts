@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeFile, DiffText } from '../src/shared/types';
 import { PrFiles, filesOf, letGoOfFiles, spotOf, type FileList, type FilesSource } from '../src/ui/pr-files';
-import { hiddenBefore, lineAt, parseUnifiedDiff, pieces, placeComments, shortDir, splitName } from '../src/shared/pr-view';
+import { hiddenBefore, lineAt, parseUnifiedDiff, pieces, placeComments, sameLine, shortDir, splitName } from '../src/shared/pr-view';
 import { highlightDiff } from '../src/shared/syntax';
 
 /* The PR viewer's files (pr-files.ts): all read when it opens, never an old one as if it were current, and let go. */
@@ -233,6 +233,14 @@ describe('drawing a diff', () => {
     // Line 20 isn't in the diff: the next one that is.
     expect(lines[lineAt(lines, { no: 20 })].text).toBe('e');
     expect(lineAt(lines, { no: 900 })).toBe(-1);
+  });
+
+  it('follows a line you are writing about, by its words and then its number', () => {
+    const moved = parseUnifiedDiff('@@ -1,3 +1,6 @@\n a\n+new\n+c\n-b\n+B\n+c\n d');
+    const c = lines.find((l) => l.text === 'c')!;
+    expect(moved[sameLine(moved, c)]).toMatchObject({ text: 'c', newNo: 3 });
+    expect(moved[sameLine(moved, lines.find((l) => l.text === 'b')!)]).toMatchObject({ kind: 'del', text: 'b' });
+    expect(sameLine(moved, { kind: 'add', newNo: 2, text: 'gone' })).toBe(-1);
   });
 
   it('counts the unchanged lines between two parts', () => {

@@ -152,9 +152,33 @@ final class PRFilesTests: XCTestCase {
                     let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
                     try? image.pngData()?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("diff-\(path.hasSuffix("values.ts") ? "new" : "edit")-\(style == .dark ? "dark" : "light").png"))
                 }
+                // Scrolled on, and left: that's the place kept.
+                if path.hasSuffix("values.ts") {
+                    let was = try XCTUnwrap(s.places[path])
+                    try await Self.drag(scroll, by: 1500)
+                    if style == .dark {
+                        try await Self.drag(scroll, by: -scroll.contentOffset.y - scroll.adjustedContentInset.top)
+                        XCTAssertLessThan(scroll.contentOffset.y, 5, "back at the top, and it stays there")
+                    }
+                    w.rootViewController = UIViewController()
+                    try await until("the place is kept") { style == .dark ? (s.places[path] ?? 300) < 2 : (s.places[path] ?? 0) > was + 20 }
+                    s.places[path] = 300
+                }
                 w.isHidden = true
             }
         }
+    }
+
+    /// Like a finger: SwiftUI only takes note of the line at the top while someone drags.
+    private static func drag(_ s: UIScrollView, by: CGFloat) async throws {
+        s.delegate?.scrollViewWillBeginDragging?(s)
+        for _ in 1...5 {
+            s.setContentOffset(CGPoint(x: 0, y: s.contentOffset.y + by / 5), animated: false)
+            s.delegate?.scrollViewDidScroll?(s)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        s.delegate?.scrollViewDidEndDragging?(s, willDecelerate: false)
+        try await Task.sleep(for: .milliseconds(200))
     }
 
     private static func scroll(in v: UIView) -> UIScrollView? {

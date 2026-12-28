@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PrComment } from '../shared/types';
-import { hiddenBefore, lineAt, pieces, placeComments, zebraRow, type ParsedLine, type Piece } from '../shared/pr-view';
+import { hiddenBefore, lineAt, pieces, placeComments, sameLine, zebraRow, type ParsedLine, type Piece } from '../shared/pr-view';
 import type { Place } from './pr-files';
 import type { Colours } from './review-colour';
 import { addNote, dropNote, useNotes, type LineNote } from './job-state';
@@ -63,7 +63,17 @@ export function DiffView({ path, lines, html, truncated, wrap, comments, onAsk, 
   const box = useRef<HTMLDivElement>(null);
   const code = useRef<HTMLDivElement>(null);
   const allNotes = useNotes(noteTask);
-  const [editing, setEditing] = useState<number | null>(null);
+  // The line you're writing a note on, and what you wrote. It stays with its line when the file changes meanwhile; once
+  // that line is gone, it waits where the line was.
+  const [writing, setWriting] = useState<ParsedLine | null>(null);
+  const draft = useRef('');
+  const editing = useMemo(() => {
+    if (!writing) return null;
+    const i = sameLine(lines, writing);
+    const near = i >= 0 ? i : lineAt(lines, { no: writing.newNo ?? writing.oldNo ?? 0, old: writing.kind === 'del' });
+    return near >= 0 ? near : lines.length - 1;
+  }, [lines, writing]);
+  const write = (l: ParsedLine | null) => ((draft.current = ''), setWriting(l));
   const where = useMemo(() => placeComments(lines, comments), [lines, comments]);
   const pins = useMemo(() => {
     const at = new Map<number, LineNote[]>();
@@ -249,7 +259,7 @@ export function DiffView({ path, lines, html, truncated, wrap, comments, onAsk, 
         const row = (e.target as Element).closest<HTMLElement>('.df-line');
         if (!row || window.getSelection()?.toString()) return;
         const i = Number(row.dataset.i);
-        setEditing(editing === i ? null : i);
+        write(editing === i ? null : lines[i]);
       }
     : undefined;
 
@@ -264,7 +274,7 @@ export function DiffView({ path, lines, html, truncated, wrap, comments, onAsk, 
               <div className="df-b" data-from={p.from} />
               {where.at.get(i)?.map((c) => <LineComment key={c.id} c={c} onAsk={onAsk} />)}
               {pins.get(i)?.map((n) => <NotePin key={n.id} n={n} no={allNotes.indexOf(n) + 1} onDrop={() => dropNote(noteTask!, n.id)} />)}
-              {editing === i && noteTask && <NoteBox line={l.newNo ?? l.oldNo ?? 0} onCancel={() => setEditing(null)} onAdd={(body) => (addNote(noteTask, { path, line: l.newNo ?? l.oldNo ?? 0, code: l.text, body }), setEditing(null))} />}
+              {editing === i && writing && noteTask && <NoteBox line={l.newNo ?? l.oldNo ?? 0} draft={draft} onCancel={() => write(null)} onAdd={(body) => (addNote(noteTask, { path, line: l.newNo ?? l.oldNo ?? 0, code: l.text, body }), write(null))} />}
             </Fragment>
           );
         })}
@@ -287,8 +297,8 @@ function NotePin({ n, no, onDrop }: { n: LineNote; no: number; onDrop: () => voi
 }
 
 /** Writing a note on a line: Enter adds it (Shift+Enter for a new line), Esc cancels. */
-function NoteBox({ line, onAdd, onCancel }: { line: number; onAdd: (body: string) => void; onCancel: () => void }) {
-  const [v, setV] = useState('');
+function NoteBox({ line, draft, onAdd, onCancel }: { line: number; draft: { current: string }; onAdd: (body: string) => void; onCancel: () => void }) {
+  const [v, setV] = useState(draft.current);
   const add = () => v.trim() && onAdd(v.trim());
   return (
     <div className="df-notebox" onClick={(e) => e.stopPropagation()}>
@@ -298,7 +308,7 @@ function NoteBox({ line, onAdd, onCancel }: { line: number; onAdd: (body: string
         value={v}
         placeholder={`What should change on line ${line}?`}
         aria-label={`Note on line ${line}`}
-        onChange={(e) => setV(e.target.value)}
+        onChange={(e) => setV((draft.current = e.target.value))}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), add());
           if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onCancel());
