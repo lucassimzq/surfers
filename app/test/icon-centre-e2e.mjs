@@ -82,7 +82,6 @@ try {
   const screens = [
     ['chat', async () => { await closeArtifact(); }],
     ['model menu', async () => { await page.locator('.main .composer [data-composer-model]').click(); await page.locator('.model-pop').waitFor(); }],
-    ['model menu, all AIs', async () => { await page.locator('.model-pop [data-models-all]').click(); await page.locator('.model-pop [data-model-ai="claude"]').waitFor(); }],
     ['+ menu', async () => { await esc(); await page.locator('.main .composer [data-plus]').click(); await page.locator('.plus-pop').waitFor(); }],
     ['side panel', async () => {
       await esc();

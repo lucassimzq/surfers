@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, BackgroundJob, CardSent, Effort, Message, Project, RunHealth, Task } from '../shared/types';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
@@ -10,7 +10,7 @@ import { useLift } from './lift';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
-import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
+import { LimitStrip, ModelUsageRing, PickerUsageCard, chipUsageInfo, menuUsage, usageTone, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Badge, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
@@ -2053,7 +2053,17 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         aria-label={`Agent: ${agentLabel(agent)}, ${name}. Change`}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          setAt({ position: 'fixed', top: r.bottom + 6, right: window.innerWidth - r.right, left: 'auto', width: Math.min(380, r.width) });
+          // Under the row, or above it when a short window has more room there; the menu is never taller than its room.
+          const below = window.innerHeight - r.bottom - 14;
+          const up = below < MENU_FULL && r.top - 14 > below;
+          setAt({
+            position: 'fixed',
+            ...(up ? { top: 'auto', bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
+            right: window.innerWidth - r.right,
+            left: 'auto',
+            width: Math.min(380, r.width),
+            ...({ '--tm-room': (up ? r.top - 14 : below) - 12 + 'px' } as React.CSSProperties),
+          });
           setOpen(!open);
         }}
         data-model-picker={agent}
@@ -2127,15 +2137,22 @@ function EffortSeg({ value, stops, onChange }: { value: Effort; stops: Effort[];
   );
 }
 
+/** The model menu at its tallest, with its padding (.tm-frame.tall in styles.css). */
+const MENU_FULL = 432;
+/** With this many logos the menu needs its taller size to show them all. */
+const TALL_FROM = 8;
+
 /**
- * The inside of every model menu. It opens on one AI (the one in use): its models, its plan limits and effort.
- * "All AIs" goes back to one row per connected AI, with the model in use there and how full its plan is, so you can
- * see every plan without switching; tapping a row opens that AI. AIs that aren't connected are left out (the current
+ * The inside of every model menu: the connected AIs' logos down the left, the open one's models beside them, its plan
+ * limits, and the effort of the model in use (owner's pick, 2026-12-27). Pressing a logo only shows that AI's models;
+ * nothing changes until you press a model, so another AI's model is two presses away with no step back. The menu keeps
+ * one size whatever is in it, so nothing moves under the pointer. AIs that aren't connected are left out (the current
  * one stays, offering Connect, so you can see why).
+ * Arrow keys: up and down go through the models, left goes to the logos, where up and down show each AI.
  * Opening it asks each connected AI for its models when its list is over a minute old (cheap: each program answers
  * from its own cache), so a plan change shows up without waiting for the 5-minute check.
  */
-export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, onClose, onResize, def }: {
+export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, onClose, def }: {
   ctx: Pick<Ctx, 'openSettings'> & { snap?: Ctx['snap'] };
   agent: AgentId;
   model: string;
@@ -2144,18 +2161,17 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   onPick: (a: AgentId, id: string) => void;
   onEffort: (e: Effort) => void;
   onClose: () => void;
-  /** Called after it changes between one AI and All AIs, for menus that place themselves by their height. */
-  onResize?: () => void;
   /** A "Use its default" row on top, for picks that can be cleared (the message box's tags). */
   def?: { label: string; on: boolean; onPick: () => void };
 }) {
   const agents = useAgents();
   const now = useNow();
+  const uid = useId();
   const [asking, setAsking] = useState(false);
-  // Which AI is open (null: the list of all AIs), and which way the last move went, for the slide.
-  const [open, setOpen] = useState<AgentId | null>(agent);
-  const [dir, setDir] = useState<'' | 'in' | 'out'>('');
-  const readyIds = AGENT_IDS.filter((a) => agents.view?.agents.find((x) => x.id === a)?.ready);
+  // The AI whose models show, which may not be the one in use.
+  const [b, setB] = useState<AgentId>(agent);
+  const viewOf = (a: AgentId) => agents.view?.agents.find((x) => x.id === a);
+  const readyIds = AGENT_IDS.filter((a) => viewOf(a)?.ready);
   const pinged = useRef(new Set<AgentId>());
   useEffect(() => {
     for (const a of readyIds) {
@@ -2164,92 +2180,54 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
       void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
     }
   }, [readyIds.join(',')]);
-  const first = useRef(true);
+  // The menu itself takes the keyboard, so the arrows work at once with no ring until you use them. Closing gives the
+  // keyboard back to where it was (the message box), unless it has already gone somewhere else.
+  const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (first.current) return void (first.current = false);
-    onResize?.();
-  }, [open]);
-  const again = () => {
+    const el = frame.current;
+    const before = document.activeElement as HTMLElement | null;
+    el?.focus({ preventScroll: true });
+    return () => {
+      if (el?.contains(document.activeElement) && before !== document.body) before?.focus({ preventScroll: true });
+    };
+  }, []);
+  const ask = (ids: AgentId[]) => {
     setAsking(true);
-    void Promise.all(readyIds.map(refreshModels)).finally(() => setAsking(false));
-  };
-  const retryOne = (a: AgentId) => {
-    setAsking(true);
-    void refreshModels(a).finally(() => setAsking(false));
+    void Promise.all(ids.map(refreshModels)).finally(() => setAsking(false));
   };
   const list = modelsOf(agents.view, agent);
   const m = model ? list.find((x) => x.id === model) : defaultModel(list);
+  const inUse = (a: AgentId) => a === agent && !def?.on;
   const shownIds = AGENT_IDS.filter((a) => {
-    const av = agents.view?.agents.find((x) => x.id === a);
-    // An AI whose sign-in expired stays in the list, with Sign in on its row: it isn't "not connected".
-    return !agents.view || !av || av.ready || !!av.expired || (a === agent && !def?.on);
+    const av = viewOf(a);
+    // An AI whose sign-in expired stays, with Sign in beside it: it isn't "not connected".
+    return !agents.view || !av || av.ready || !!av.expired || inUse(a) || a === b;
   });
-  const hidden = AGENT_IDS.length - shownIds.length;
-  const multi = shownIds.length > 1 || hidden > 0;
-  const go = (a: AgentId | null) => (setDir(a ? 'in' : 'out'), setOpen(a));
-  // Toned like the open AI's lines: close from 85% even before the AI warns.
-  const usageOf = (a: AgentId) => {
-    const u = chipUsageInfo(ctx.snap?.usage?.[a], now, a);
-    return u && u.state === 'ok' && u.pct >= 85 ? { ...u, state: 'warning' as const } : u;
+  const more = AGENT_IDS.length > shownIds.length;
+  const rail = shownIds.length > 1;
+  const connect = () => (onClose(), ctx.openSettings('models'));
+  const anyUsage = shownIds.some((a) => menuUsage(ctx.snap?.usage?.[a], now, a));
+  const tipOf = (a: AgentId) => {
+    const av = viewOf(a);
+    const u = menuUsage(ctx.snap?.usage?.[a], now, a);
+    const state = av?.expired && !av.waiting ? (av.expired === 'key' ? 'API key stopped working' : 'sign-in expired') : u?.words;
+    return [agentLabel(a) + (inUse(a) ? ', in use' : ''), state].filter(Boolean).join(' · ');
   };
-  const anyUsage = shownIds.some((a) => usageOf(a));
-  const allPlans = () => (onClose(), ctx.openSettings('usage'));
 
-  const aiList = (
-    <div className="tm-ais" role="list" aria-label="AIs">
-      {shownIds.map((a) => {
-        const av = agents.view?.agents.find((x) => x.id === a);
-        const ready = !av || av.ready;
-        const models = menuModels(modelsOf(agents.view, a));
-        const here = a === agent && !def?.on;
-        const gu = usageOf(a);
-        // Sign-in expired: no models to drill into, just its way back in.
-        if (av?.expired && !av.waiting)
-          return (
-            <div key={a} role="listitem" className={'tm-ai tm-ai-expired' + (here ? ' here' : '')} data-model-ai={a} data-sign-in-expired={a}>
-              <AgentMark id={a} />
-              <span className="tm-ai-t">
-                <b>{agentLabel(a)}</b>
-                <span className="need">{av.expired === 'key' ? 'API key stopped working' : 'Sign-in expired'}</span>
-              </span>
-              <button type="button" className="btn small" onClick={() => void signInAgain(a).catch((e) => toast((e as Error).message))}>{needsNewKey(a, av.expired) ? 'Update key' : 'Sign in'}</button>
-            </div>
-          );
-        const sub = !ready
-          ? av?.waiting ? av.line : 'Not connected'
-          : here ? (model ? modelName(a, model, modelsOf(agents.view, a)) : defaultEntry(modelsOf(agents.view, a)))
-          : models.length ? `${models.length} model${models.length === 1 ? '' : 's'}`
-          : av?.modelsChecking || asking ? 'Asking for its models…' : 'Models not listed yet';
-        return (
-          <button key={a} type="button" role="listitem" className={'tm-ai' + (here ? ' here' : '')} onClick={() => go(a)} data-model-ai={a} aria-label={`${agentLabel(a)}${gu ? `, ${gu.pct}% of plan used` : ''}`}>
-            <AgentMark id={a} />
-            <span className="tm-ai-t">
-              <b>{agentLabel(a)}</b>
-              <span>{sub}</span>
-            </span>
-            {gu && (
-              <>
-                <span className={'tm-pct' + usageTone(gu.state)} data-model-group-usage={a}><Num v={gu.pct + '%'} /></span>
-                <PlanRing pct={gu.pct} state={gu.state} />
-              </>
-            )}
-            <Icon name="chev" size={14} className="tm-go" />
-          </button>
-        );
-      })}
-    </div>
-  );
-
-  const b = open || agent;
-  const bv = agents.view?.agents.find((x) => x.id === b);
+  const bv = viewOf(b);
   const bReady = !bv || bv.ready;
-  const bHere = b === agent && !def?.on;
+  const bHere = inUse(b);
   const allModels = menuModels(modelsOf(agents.view, b));
   // Long lists (OpenRouter's hundreds): a search box, your starred ones first, the rest as you type.
   const long = allModels.length > LONG_LIST;
   const [q, setQ] = useState('');
   const [stars, setStars] = useState<string[]>(() => starredModels(b));
-  useEffect(() => (setQ(''), setStars(starredModels(b))), [b]);
+  const show = (a: AgentId) => {
+    if (a === b) return;
+    setB(a);
+    setQ('');
+    setStars(starredModels(a));
+  };
   const star = (id: string) => setStars(toggleStar(b, id));
   const ql = q.trim().toLowerCase();
   const matches = ql ? allModels.filter((x) => x.label.toLowerCase().includes(ql) || x.id.toLowerCase().includes(ql)) : allModels;
@@ -2257,100 +2235,168 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   const unstarred = long && !ql ? matches.filter((x) => !stars.includes(x.id)) : matches;
   const bModels = [...starred, ...unstarred.slice(0, long ? SHOWN_OF_LONG : undefined)];
   const hiddenModels = unstarred.length - (bModels.length - starred.length);
-  const bu = usageOf(b);
-  const oneAi = (
-    <>
-      {multi && (
-        <button type="button" className="tm-back" onClick={() => go(null)} data-models-all>
-          <Icon name="chev" size={14} className="tm-back-i" />
-          <span>All AIs</span>
-        </button>
-      )}
-      <div className="tm-title">
-        <AgentMark id={b} />
-        <b>{agentLabel(b)}</b>
-        {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}><Num v={bu.pct + '%'} /></span>}
-      </div>
-      {bv?.expired && !bv.waiting && (
-        <div className="tm-expired" role="status" data-sign-in-expired={b}>
-          <span>{bv.expired === 'key' ? `${agentLabel(b)} didn’t accept your API key.` : `Your ${agentLabel(b)} sign-in expired.`}</span>
-          <button type="button" className="btn small" onClick={() => void signInAgain(b).catch((e) => toast((e as Error).message))}>{signInWord(bv, b)}</button>
-        </div>
-      )}
-      {bReady && long && (
-        <div className="tm-search">
-          <input type="search" placeholder={`Search ${allModels.length} models`} aria-label={`Search ${agentLabel(b)} models`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} data-models-search />
-        </div>
-      )}
-      <div className="tm-models" role="listbox" aria-label={`${agentLabel(b)} models`}>
-        {bv?.expired && !bv.waiting && !bReady ? null : bReady ? (
-          <>
-            {bHere && !model && (
-              <button role="option" aria-selected className="tm-item on" onClick={onClose}>
-                <span>{defaultEntry(modelsOf(agents.view, b))}</span>
-                <Icon name="check" size={13} sw={2.2} />
-              </button>
-            )}
-            {bModels.map((x, i) => {
-              const on = bHere && x.id === model;
-              const isStar = stars.includes(x.id);
-              // Headings: Starred and All for long lists, each endpoint's name for Your own API.
-              const head = long && !ql ? (i === 0 && starred.length ? 'Starred' : i === starred.length && starred.length ? 'All models' : '') : x.group && x.group !== bModels[i - 1]?.group ? x.group : '';
-              return (
-                <Fragment key={x.id}>
-                  {head && <span className="tm-sec">{head}</span>}
-                  <div className={'tm-item' + (on ? ' on' : '') + (long ? ' tm-starable' : '')} role="option" aria-selected={on} tabIndex={0} onClick={() => onPick(b, x.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(b, x.id))} data-model-id={x.id}>
-                    <span className="tm-item-n">{x.label}</span>
-                    {x.price && <span className="tm-price" title="US dollars per million tokens, in · out">{priceLabel(x.price)}</span>}
-                    {long && (
-                      <button type="button" className={'tm-star' + (isStar ? ' on' : '')} aria-label={isStar ? `Unstar ${x.label}` : `Star ${x.label}`} aria-pressed={isStar} onClick={(e) => (e.stopPropagation(), star(x.id))}>
-                        <Icon name={isStar ? 'star-fill' : 'star'} size={13} />
-                      </button>
-                    )}
-                    {on && <Icon name="check" size={13} sw={2.2} />}
-                  </div>
-                </Fragment>
-              );
-            })}
-            {long && hiddenModels > 0 && <span className="tm-item tm-none faint" data-models-more>{ql ? `${hiddenModels} more · keep typing to narrow` : `${hiddenModels} more · search to find them`}</span>}
-            {long && ql && !matches.length && <span className="tm-item tm-none faint">No model matches “{q.trim()}”</span>}
-            {bHere && !!model && !bModels.some((x) => x.id === model) && (
-              <button role="option" aria-selected className="tm-item on" onClick={onClose}>
-                <span>{modelName(b, model, modelsOf(agents.view, b))}</span>
-                <Icon name="check" size={13} sw={2.2} />
-              </button>
-            )}
-            <ModelsStatus a={bv} agent={b} none={!allModels.length} asking={asking} onRetry={() => retryOne(b)} />
-          </>
-        ) : (
-          <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : b === 'custom' ? 'Add an endpoint…' : `Connect ${agentLabel(b)}…`}</button>
-        )}
-      </div>
-      <PickerUsageCard usage={ctx.snap?.usage?.[b]} agent={b} />
-      {bHere && m && m.efforts.length > 1 && <EffortSeg value={pickEffort(m, effort)} stops={m.efforts} onChange={onEffort} />}
-    </>
-  );
+  const bu = menuUsage(ctx.snap?.usage?.[b], now, b);
+  const using = m?.label || modelName(agent, model, list);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: 0, ArrowRight: 0 }[e.key];
+    const el = e.target as HTMLElement;
+    // Left and right belong to the text in the search box, and every arrow to the effort switch.
+    if (step === undefined || e.metaKey || e.ctrlKey || e.altKey || el.closest('.tm-eff') || (el.matches('input') && !step)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const root = frame.current!;
+    const items = [...root.querySelectorAll<HTMLElement>('.tm-models [role="option"]')];
+    const go = (to: HTMLElement | null | undefined) => {
+      to?.focus({ preventScroll: true });
+      to?.scrollIntoView({ block: 'nearest' });
+    };
+    const first = root.querySelector<HTMLElement>('.tm-models [aria-selected="true"]') || items[0];
+    if (el.closest('.tm-rail')) {
+      if (step) {
+        const a = shownIds[(shownIds.indexOf(b) + step + shownIds.length) % shownIds.length];
+        show(a);
+        go(root.querySelector<HTMLElement>(`[data-model-ai="${a}"]`));
+      } else if (e.key === 'ArrowRight') go(first);
+      return;
+    }
+    if (e.key === 'ArrowLeft') return go(root.querySelector<HTMLElement>('.tm-rail [aria-selected="true"]'));
+    if (!step) return;
+    const at = items.indexOf(el.closest<HTMLElement>('[role="option"]')!);
+    if (at < 0) return go(el.matches('input') ? items[0] : first);
+    if (at === 0 && step < 0 && long) return go(root.querySelector<HTMLElement>('.tm-search input'));
+    go(items[Math.max(0, Math.min(items.length - 1, at + step))]);
+  };
 
   return (
-    <div className={'tm' + (dir ? ' tm-' + dir : '')} key={open || '-'} data-model-view={open || 'all'}>
+    <div className="tm">
       {def && (
         <button role="option" aria-selected={def.on} className={'tm-item tm-def' + (def.on ? ' on' : '')} onClick={def.onPick}>
           <span>{def.label}</span>
           {def.on && <Icon name="check" size={13} sw={2.2} />}
         </button>
       )}
-      {open ? oneAi : aiList}
-      <div className="tm-foot">
-        <span className="faint tm-note">
-          {note && open && <span>{note}</span>}
-          {!open && hidden > 0 && (
-            <span data-models-connect>
-              Models not showing up? <button type="button" className="linkbtn inline" onClick={() => (onClose(), ctx.openSettings('models'))}>Connect them here</button>
-            </span>
+      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-model-view={b}>
+        <div className="tm-body">
+          {rail && (
+            <div className="tm-rail">
+              <div className="tm-tabs" role="tablist" aria-label="AIs" aria-orientation="vertical">
+                {shownIds.map((a) => {
+                  const u = menuUsage(ctx.snap?.usage?.[a], now, a);
+                  const tip = tipOf(a);
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      role="tab"
+                      id={`${uid}-${a}`}
+                      aria-selected={a === b}
+                      aria-controls={`${uid}-models`}
+                      aria-label={tip}
+                      tabIndex={a === b ? 0 : -1}
+                      className={'tm-tab' + (inUse(a) ? ' here' : '') + (viewOf(a)?.ready === false ? ' off' : '')}
+                      data-tip={tip}
+                      data-tip-pos="left"
+                      data-model-ai={a}
+                      onClick={() => show(a)}
+                    >
+                      <AgentMark id={a} />
+                      {u?.pct !== undefined && (
+                        <span className={'tm-mini' + usageTone(u.state)} data-model-usage-bar={a} data-pct={u.pct}>
+                          <i style={{ width: `${Math.max(0, Math.min(100, u.pct))}%` }} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {more && (
+                <button type="button" className="tm-tab tm-add" onClick={connect} data-tip="Connect another AI" data-tip-pos="left" aria-label="Connect another AI" data-models-connect>
+                  <Icon name="plus" size={16} />
+                </button>
+              )}
+            </div>
           )}
-        </span>
-        {anyUsage && <button type="button" className="linkbtn tm-plans" onClick={allPlans} data-picker-all-usage>All plans →</button>}
-        <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh><Icon name="reload" size={15} sw={1.6} className={asking ? 'tm-refresh-spin' : undefined} /></button>
+          <div key={b} className="tm-pane" id={`${uid}-models`} role={rail ? 'tabpanel' : undefined} aria-labelledby={rail ? `${uid}-${b}` : undefined}>
+            <div className="tm-title">
+              {!rail && <AgentMark id={b} />}
+              <b>{agentLabel(b)}</b>
+              {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}><Num v={bu.short} /></span>}
+            </div>
+            {bv?.expired && !bv.waiting && (
+              <div className="tm-expired" role="status" data-sign-in-expired={b}>
+                <span>{bv.expired === 'key' ? `${agentLabel(b)} didn’t accept your API key.` : `Your ${agentLabel(b)} sign-in expired.`}</span>
+                <button type="button" className="btn small" onClick={() => void signInAgain(b).catch((e) => toast((e as Error).message))}>{signInWord(bv, b)}</button>
+              </div>
+            )}
+            {bReady && long && (
+              <div className="tm-search">
+                <input type="search" placeholder={`Search ${allModels.length} models`} aria-label={`Search ${agentLabel(b)} models`} value={q} onChange={(e) => setQ(e.target.value)} data-models-search />
+              </div>
+            )}
+            <div className="tm-models" role="listbox" aria-label={`${agentLabel(b)} models`}>
+              {bv?.expired && !bv.waiting && !bReady ? null : bReady ? (
+                <>
+                  {bHere && !model && (
+                    <button role="option" aria-selected className="tm-item on" onClick={onClose}>
+                      <span>{defaultEntry(modelsOf(agents.view, b))}</span>
+                      <Icon name="check" size={13} sw={2.2} />
+                    </button>
+                  )}
+                  {bModels.map((x, i) => {
+                    const on = bHere && x.id === model;
+                    const isStar = stars.includes(x.id);
+                    // Headings: Starred and All for long lists, each endpoint's name for Your own API.
+                    const head = long && !ql ? (i === 0 && starred.length ? 'Starred' : i === starred.length && starred.length ? 'All models' : '') : x.group && x.group !== bModels[i - 1]?.group ? x.group : '';
+                    return (
+                      <Fragment key={x.id}>
+                        {head && <span className="tm-sec">{head}</span>}
+                        <div className={'tm-item' + (on ? ' on' : '') + (long ? ' tm-starable' : '')} role="option" aria-selected={on} tabIndex={0} onClick={() => onPick(b, x.id)} onKeyDown={(e) => e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(b, x.id))} data-model-id={x.id}>
+                          <span className="tm-item-n">{x.label}</span>
+                          {x.price && <span className="tm-price" title="US dollars per million tokens, in · out">{priceLabel(x.price)}</span>}
+                          {long && (
+                            <button type="button" className={'tm-star' + (isStar ? ' on' : '')} aria-label={isStar ? `Unstar ${x.label}` : `Star ${x.label}`} aria-pressed={isStar} onClick={(e) => (e.stopPropagation(), star(x.id))}>
+                              <Icon name={isStar ? 'star-fill' : 'star'} size={13} />
+                            </button>
+                          )}
+                          {on && <Icon name="check" size={13} sw={2.2} />}
+                        </div>
+                      </Fragment>
+                    );
+                  })}
+                  {long && hiddenModels > 0 && <span className="tm-item tm-none faint" data-models-more>{ql ? `${hiddenModels} more · keep typing to narrow` : `${hiddenModels} more · search to find them`}</span>}
+                  {long && ql && !matches.length && <span className="tm-item tm-none faint">No model matches “{q.trim()}”</span>}
+                  {bHere && !!model && !bModels.some((x) => x.id === model) && (
+                    <button role="option" aria-selected className="tm-item on" onClick={onClose}>
+                      <span>{modelName(b, model, modelsOf(agents.view, b))}</span>
+                      <Icon name="check" size={13} sw={2.2} />
+                    </button>
+                  )}
+                  <ModelsStatus a={bv} agent={b} none={!allModels.length} asking={asking} onRetry={() => ask([b])} />
+                </>
+              ) : (
+                <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : b === 'custom' ? 'Add an endpoint…' : `Connect ${agentLabel(b)}…`}</button>
+              )}
+            </div>
+            <PickerUsageCard usage={ctx.snap?.usage?.[b]} agent={b} />
+          </div>
+        </div>
+        <div className="tm-bottom">
+          {bHere && m && m.efforts.length > 1 ? (
+            <EffortSeg value={pickEffort(m, effort)} stops={m.efforts} onChange={onEffort} />
+          ) : (
+            <div className="tm-eff" data-model-says>
+              <span className="tm-says">{!bHere ? `${def?.on ? 'Its default' : using} stays in use until you pick a model` : m ? `${using} has no effort levels` : ''}</span>
+            </div>
+          )}
+          <div className="tm-foot">
+            <span className="faint tm-note">
+              {!rail && more ? <button type="button" className="linkbtn inline" onClick={connect} data-models-connect>Connect another AI</button> : note && <span>{note}</span>}
+            </span>
+            {anyUsage && <button type="button" className="linkbtn tm-plans" onClick={() => (onClose(), ctx.openSettings('usage'))} data-picker-all-usage>All plans →</button>}
+            <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={() => ask(readyIds)} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh><Icon name="reload" size={15} sw={1.6} className={asking ? 'tm-refresh-spin' : undefined} /></button>
+          </div>
+        </div>
       </div>
     </div>
   );
