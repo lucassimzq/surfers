@@ -635,13 +635,13 @@ function ReposPage({ ctx, project }: { ctx: Ctx; project: Project }) {
                       {f.host !== 'none' ? f.host : 'local'} · {wtCount ? `${wtCount} active worktree${wtCount === 1 ? '' : 's'}` : 'clean'}
                     </span>
                   </span>
-                  {repoPrs.length > 0 && <span className="faint" style={{ fontSize: 12.5 }}>{repoPrs.length} PR{repoPrs.length === 1 ? '' : 's'}</span>}
+                  {repoPrs.length > 0 && <span className="faint" style={{ fontSize: 12 }}>{repoPrs.length} PR{repoPrs.length === 1 ? '' : 's'}</span>}
                 </div>
               );
             })}
           </div>
         ) : (
-          <p className="muted" style={{ fontSize: 13.5, margin: '4px 4px 0' }}>No git repositories attached yet.</p>
+          <p className="muted" style={{ fontSize: 13, margin: '4px 4px 0' }}>No git repositories attached yet.</p>
         )}
       </div>
 

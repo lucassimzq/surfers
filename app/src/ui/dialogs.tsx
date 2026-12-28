@@ -464,7 +464,7 @@ export function NewGroup({ ctx, group, closing, onClose, onSaved }: { ctx: Ctx; 
               />
               <div className="ng-inline-foot">
                 <span className="faint">Added to this group without cluttering your sidebar.</span>
-                <span className="row" style={{ gap: 6 }}>
+                <span className="row" style={{ gap: 8 }}>
                   {bots.length > 0 && (
                     <button type="button" className="btn small quiet" onClick={() => setCreating(false)}>Cancel</button>
                   )}
@@ -804,7 +804,7 @@ function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
       {(off || installs.length > 0) && <span className="sr-v">{off || activeText + (st.relayConnected ? '' : ' · offline')}</span>}
       {st.relaySignedIn && st.configured && (
         installs.length > 0 ? (
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 8 }}>
             <button type="button" className="btn small quiet" disabled={busy} onClick={() => void enable()}>Manage</button>
             <button type="button" className="btn small quiet" disabled={busy} onClick={() => void turnOff(installs.map((i) => i.installationId))}>Turn off</button>
           </div>
@@ -860,10 +860,10 @@ function GitHubSignIn({ ctx }: { ctx: Ctx }) {
 
   if (st.status === 'waiting') {
     return (
-      <div className="grow" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10, padding: '12px 12px 12px 14px' }}>
+      <div className="grow" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12, padding: '12px 12px 12px 14px' }}>
         <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{copied ? 'Code copied. Paste it on the GitHub page that opened' : 'Enter this code on the GitHub page that opened'}</span></span>
         <div className="row" style={{ gap: 12 }}>
-          <span className="mono" aria-label="Your code" style={{ fontSize: 22, fontWeight: 600, letterSpacing: '0.08em', userSelect: 'all' }}>{st.userCode}</span>
+          <span className="mono" aria-label="Your code" style={{ fontSize: 18, fontWeight: 600, letterSpacing: '0.08em', userSelect: 'all' }}>{st.userCode}</span>
         </div>
         <div className="row">
           <span className="faint" style={{ fontSize: 13, flex: 1 }} role="status">Waiting for your approval…</span>

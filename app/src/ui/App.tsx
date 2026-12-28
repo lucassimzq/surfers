@@ -1790,7 +1790,7 @@ export function App() {
           <div className="welcome">
             <Motto />
             <p className="muted">You're the captain. Start a group or add a crew member and tell them what you need: write code, keep the books, find a job, post on social media.</p>
-            <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
+            <div className="row" style={{ justifyContent: 'center', gap: 12 }}>
               {projects.length >= 2 && <button className="btn quiet" onClick={() => setModal('newgroup')}>New group</button>}
               <button className="btn" onClick={() => setModal('newbot')}>{projects.length ? 'New crew member' : 'Add your first crew member'}</button>
             </div>

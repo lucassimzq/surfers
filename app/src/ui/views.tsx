@@ -1815,7 +1815,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 14 }}>
+          <div className="chatcol feed" style={{ gap: 16 }}>
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
