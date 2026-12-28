@@ -29,8 +29,9 @@ import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
-import { PrsListPill, PrsPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
-import { PrWorkspaceHost } from './pr-workspace';
+import { hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
+import { PrWorkspaceHost, openPrWorkspace, usePrWorkspaceOpen } from './pr-workspace';
+import { prStatus } from '../shared/pr-status';
 import { NotesTray, mergeable } from './job';
 import { ChecklistCard, IdeaRow, NextCard } from './task-cards';
 import { TapButton, TapLand, TapStatus, type Tap } from './tap';
@@ -368,7 +369,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       {plain && madeBy(lead).filter((id) => id !== ctx.taskId).map((id) => (
         <ArtifactWindow key={id} chat={'task:' + id} msgs={taskMessages(ctx.snap.messages, id).filter((m) => m.role === 'artifact' || m.role === 'assistant')} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
       ))}
-      {/* The bot chat's PRs pill: direct open pull requests of the bot; + in the viewer adds the project's others. */}
+      {/* A project's pull requests, from Details; + in the viewer adds the others. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'lead:' + project.id}
@@ -1507,7 +1508,7 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
     return (
       <span className="row">
         <span className="card-line" style={{ flex: 1 }}>{replyText(q.text)}</span>
-        <button className="btn" onClick={(e) => (e.stopPropagation(), ctx.openTask(task.id))}>Answer</button>
+        <button className="btn small" onClick={(e) => (e.stopPropagation(), ctx.openTask(task.id))}>Answer</button>
       </span>
     );
   }
@@ -1523,11 +1524,11 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
         <b style={{ overflowWrap: 'anywhere' }}>{q.text}</b>
         {q.detail && <span className="muted" style={{ overflowWrap: 'anywhere' }}>{q.detail}</span>}
         <span className="answers">
-          <button className="btn" data-take-over onClick={takeOver}>
+          <button className="btn small" data-take-over onClick={takeOver}>
             {q.computer?.site ? 'Take over to sign in' : 'Take over'}
           </button>
-          <button className="btn quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done, hand back</button>
-          <button className="btn quiet" {...sendingProps('Skip for now')} onClick={(e) => (e.stopPropagation(), void answer('Skip for now'))}>Skip for now</button>
+          <button className="btn small quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done, hand back</button>
+          <button className="btn small quiet" {...sendingProps('Skip for now')} onClick={(e) => (e.stopPropagation(), void answer('Skip for now'))}>Skip for now</button>
         </span>
       </>
     );
@@ -1541,7 +1542,8 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
           {q.options.map((o, i) => (
             <button
               key={o}
-              className={'btn' + ((q.kind === 'permission' || q.step) && i > 0 ? ' quiet' : '')}
+              // A choice between answers has no favourite; allowing, continuing and trying again do.
+              className={'btn small' + (q.kind === 'question' && !q.step ? ' quiet' : i > 0 ? ' quiet' : '')}
               {...sendingProps(o)}
               onClick={(e) => (e.stopPropagation(), void answer(o))}
             >
@@ -1550,7 +1552,7 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
           ))}
           {alt && (
             <button
-              className="btn quiet"
+              className="btn small quiet"
               disabled={sending !== undefined}
               onClick={(e) => (e.stopPropagation(), void continueOn(alt.id))}
             >
@@ -1596,7 +1598,8 @@ function JobsPill({ jobs, open, onToggle }: { jobs: BackgroundJob[]; open: boole
   );
 }
 
-/** The task's pills over its message box: its pull requests, background jobs, computer, and the artifacts it showed. */
+/** The task's pills over its message box: its background jobs, computer, and the artifacts it showed. Its changes are a
+ * button at the end of its talk (NextCard). */
 function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs: Message[]; onComputer?: () => void }) {
   const [open, setOpen] = useState<'' | 'jobs' | 'artifacts' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
@@ -1608,11 +1611,9 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   const livePc = hasComputer && usingComputer(task);
   // A group thread's task shows the thread's pills instead; Apps belong to the bot's own chats.
   const hasApps = !task.threadId && botApps(appMessages(ctx.snap.messages), task.projectId).length > 0;
-  const changed = hasChanges([task]);
-  if (!taskPrs(ctx.snap, task.id).length && !changed && !hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
+  if (!hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
   return (
     <div className="pills" ref={ref}>
-      <PrsPill ctx={ctx} task={task} />
       {hasJobs && <JobsPill jobs={jobs} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />}
       {hasComputer && (
         <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
@@ -1633,12 +1634,10 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   const ref = useOutside(!!open, () => setOpen(''));
   // A bot's work for a group thread shows in that thread only.
   const going = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
-  const prs = projectDirectPrs(ctx.snap, project.id);
   useComputerExpiry(going);
   const livePc = !!project.computer && going.some((t) => usingComputer(t));
   return (
     <div className="pills" ref={ref}>
-      <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
         <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
           {livePc && <span className="g-livedot" aria-hidden="true" />}
@@ -1713,6 +1712,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
   const lastReply = lastReplyId(msgs);
+  const beside = usePrWorkspaceOpen('task:' + taskId);
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
   const hasRuns = msgs.some((m) => m.role === 'run');
@@ -1727,7 +1727,13 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const offer = (key: string) => (label: string): Tap => ({ chat: 'task:' + t.id, key, label, text: label, run: () => api('POST', `/api/tasks/${t.id}/messages`, { text: label, idempotencyKey: key }), stale: () => staleStep(t.id, label) });
   const step = (label: string) => offer(tapKey.step(t.id, lastMine, label))(label);
   const next = nextCardPlace(t, msgs);
-  const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} tap={step} /> : null;
+  // What it changed, one press away whatever the task is doing; while the changes stand beside this chat they have the
+  // only Merge.
+  const pr = prs.find((x) => x.state === 'open') || prs[0];
+  const changes = prs.length || hasChanges([t]) ? { open: () => openPrWorkspace('task:' + t.id), tip: pr ? `${prLabel(pr)} · ${prStatus(pr)}` : 'Not in a pull request yet' } : undefined;
+  const steps = (next && t.nextSteps) || [];
+  const toMerge = takesSteps(t) && t.status !== 'done' && !steps.some((x) => stepAction(x.label) === 'merge') ? mergeable(prs) : undefined;
+  const nextCard = <NextCard steps={steps} tap={step} changes={changes} beside={beside} merge={toMerge && { tap: mergeTap(t, toMerge), tip: 'Asks the crew to merge ' + prLabel(toMerge) }} />;
   // Handoff and crew-talk rows show other crew members' names and faces, not what they are doing.
   const crewKey = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const ranFor = runsUnder(msgs);
@@ -1735,7 +1741,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1789,7 +1795,6 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
                 <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}<Under at={m.at} run={ranFor.get(m.id)} /></div>
               )))}
-            {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
             {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
@@ -1812,6 +1817,8 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             )}
             {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
+            {/* No reply to hang it under (it works, asks, or has nothing to offer but its changes): the row ends the talk. */}
+            {!next?.replyId && (steps.length > 0 || changes || toMerge) && <div className="reply task-end">{nextCard}</div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
           </div>
@@ -1868,7 +1875,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
  * An open task. It takes its crew's chat's place (owner's pick 2026-12-07): the whole chat area, with Back to the
  * crew's chat in its header. What it made opens beside it, so you can read and reply while looking at it.
  */
-export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, onComputer, onLargeComputer, onClose }: {
+export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, onComputer, onLargeComputer, work, onClose }: {
   ctx: Ctx;
   stable: Ctx;
   taskId: string;
@@ -1878,6 +1885,8 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
   onPill?: () => void;
   onComputer?: (on: boolean) => void;
   onLargeComputer?: () => void;
+  /** The word Work, while the column beside it isn't out. */
+  work?: ReactNode;
   onClose: () => void;
 }) {
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
@@ -1896,10 +1905,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
   });
   if (!t) return null;
   const agent = t.agent || 'claude';
-  const prs = taskPrs(ctx.snap, t.id);
-  // One Merge on screen: while the next steps under the reply offer it, the header doesn't.
-  const offered = takesSteps(t) && !!t.nextSteps?.some((s) => stepAction(s.label) === 'merge');
-  const toMerge = t.status !== 'done' && !offered ? mergeable(prs) : undefined;
   return (
     <>
       <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
@@ -1927,14 +1932,8 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
         >
           {!showComputer && <span className="g-pmeta"><JobMark t={t} usage={ctx.snap.usage} /></span>}
           <b>{showComputer ? project.name + "'s computer" : t.title}</b>
-          {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
         </button>
         <div className="head-side head-end">
-        {!showComputer && toMerge && (
-          <TapButton tap={mergeTap(t, toMerge)} className="btn primary" tip={'Asks the crew to merge ' + prLabel(toMerge)}>
-            <Icon name="merged" size={14} />Merge
-          </TapButton>
-        )}
         {t.status !== 'done' && (
           <button
             className="iconbtn"
@@ -1951,6 +1950,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
             <Icon name="more" size={16} />
           </button>
         )}
+        {work}
         </div>
       </header>
       {showComputer ? (
@@ -2027,7 +2027,7 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         type="button"
         className="grow ps-row"
         aria-expanded={open}
-        aria-label={`Agent: ${agentLabel(agent)}, ${name}. Change`}
+        aria-label={`AI: ${agentLabel(agent)}, ${name}. Change`}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           // Under the row, or above it when a short window has more room there; the menu is never taller than its room.
@@ -2045,8 +2045,8 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         }}
         data-model-picker={agent}
       >
-        <span className="lbl">Agent</span>
-        <span className={'ps-val' + (off ? ' off' : '')}><AgentMark id={agent} /><span>{name}</span></span>
+        <span className="lbl">AI</span>
+        <span className={'ps-val' + (off ? ' off' : '')}><span>{name}</span></span>
         <Icon name="chev" size={14} />
       </button>
       {shown && (

@@ -30,8 +30,9 @@ import { FindBar } from './find';
 import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
 import { resetComputersForAccount } from './computers';
-import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
-import { closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
+import { CHAT_MIN_W, Head, PANEL_W, SidePanel, WorkButton, panelTabs, type Column, type PanelTab } from './frame';
+import type { DetailsPage } from './details';
+import { PR_VIEW, closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
 import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
@@ -75,7 +76,7 @@ export interface Ctx {
   refreshAcc: () => Promise<void>;
   /** steps: open a plain chat's task anyway (its right-click 'Show the steps'); otherwise its crew's chat opens. */
   openTask: (id: string | null, opts?: { computer?: boolean; steps?: boolean }) => void;
-  /** Show the project's sandbox in the side panel's Computer tab. An open task stays open. */
+  /** Show the project's sandbox, on the Computer page of Details. An open task stays open. */
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
   openLink: (projectId: string, url: string, where?: 'here' | 'external', fromTask?: boolean) => void;
@@ -85,8 +86,10 @@ export interface Ctx {
   openSettings: (section?: SettingsSection) => void;
   /** Shows the project's Memory, with one note open to edit when given. */
   openMemory: (editNoteId?: string) => void;
-  /** The open project's settings (its AI, model and effort, folders…), in the side panel's Details. */
+  /** The open project's settings (its AI, model and effort, folders…), in Details. */
   openProjectSettings: () => void;
+  /** The project's tasks, in the column beside its chat. The changes standing in its place close. */
+  openWork: () => void;
   /** Back to the chat, for example after "Ask about this" filled in the message box. */
   openChat: () => void;
   /** Developer mode: the raw requests of one recorded turn. */
@@ -99,7 +102,7 @@ export interface Ctx {
 }
 
 /** Every function on Ctx, for the window's stable copy of it. */
-const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector', 'switchAccount'] as const satisfies readonly (keyof Ctx)[];
+const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openWork', 'openChat', 'openInspector', 'switchAccount'] as const satisfies readonly (keyof Ctx)[];
 
 /**
  * Accounts until /api/accounts answers (it waits on the Keychain and a GitHub call). The window draws as soon as the
@@ -147,6 +150,8 @@ const SIDE_DEFAULT_W = SIDE_MIN_W;
 const SIDE_MAX_W = 404;
 // Dragging the sidebar narrower than this closes it.
 const SIDE_SNAP_CLOSE = 190;
+/** Whether you put the Work column away ('away'). */
+const WORK_KEY = 'surfers-work';
 const SECTIONS_KEY = 'surfers-side-folded';
 const FOLDED_KEY = 'surfers-projects-folded';
 const UNFOLDED_KEY = 'surfers-projects-unfolded';
@@ -171,7 +176,7 @@ interface Place {
   view: Exclude<View, 'settings'>;
   taskComputerFor: string | null;
   browser: boolean;
-  panel: { open: boolean; tab: PanelTab };
+  column: Column;
   groupPanelOpen: boolean;
   shut: SideSection[];
   folded: string[];
@@ -233,10 +238,16 @@ export function App() {
   const [taskId, setTaskId] = useState<string | null>(() => (!gid && pid && opened[pid]) || null);
   // Task panel showing its crew's computer screen (holds the taskId it was opened for, mirroring GroupMain).
   const [taskComputerFor, setTaskComputerFor] = useState<string | null>(null);
-  // The sandbox lives in the side panel's Computer tab; Open large shows it in the chat's place.
+  // The sandbox lives on the Computer page of Details; Open large shows it in the chat's place.
   const [browser, setBrowser] = useState(false);
-  // The side panel: open or closed and its tab, kept for the window rather than per chat.
-  const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: panelPlace(recall('surfers-panel-tab')) }));
+  // The column beside the chat (frame.tsx): a project's Work stays out unless you put it away; Details opens in it.
+  const [column, setColumn] = useState<Column>(() => ({ work: recall(WORK_KEY) !== 'away', details: false, n: 0, peek: false }));
+  const [winW, setWinW] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => setWinW(window.innerWidth);
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
   // The sidebar: drag its edge to resize it (302–404px); drag it under 190px, press its button or ⌘\ to close it.
@@ -339,15 +350,11 @@ export function App() {
   const openArt = useOpenArtifact();
   const artMode = openArt?.mode ?? null;
   useEffect(() => {
-    if (artMode === 'split') {
-      setPanel((p) => (p.open ? { ...p, open: false } : p));
-      setGroupPanelOpen(false);
-    }
+    if (artMode === 'split') setGroupPanelOpen(false);
   }, [artMode]);
   useEffect(() => {
-    keep('surfers-panel', panel.open ? 'open' : 'closed');
-    keep('surfers-panel-tab', panel.tab);
-  }, [panel]);
+    remember(WORK_KEY, column.work ? null : 'away');
+  }, [column.work]);
   // A memory file picked in the panel, for Memory to open; and the one it has open, for the panel to mark.
   const [memWant, setMemWant] = useState<{ id: string; n: number } | undefined>(undefined);
   const [memOpen, setMemOpen] = useState('');
@@ -564,7 +571,7 @@ export function App() {
         setView(back ? back.view : 'chat');
         setBrowser(!!back?.browser);
         setTaskComputerFor(back ? back.taskComputerFor : null);
-        setPanel((p) => back?.panel || (p.open ? { ...p, open: false } : p));
+        setColumn((c) => back?.column || (c.details || c.peek ? { ...c, details: false, peek: false } : c));
         setGroupPanelOpen(!!back?.groupPanelOpen);
         setShut(back ? back.shut : foldedSections(nextId ? null : recall(SECTIONS_KEY)));
         setFolded(back ? back.folded : []);
@@ -746,6 +753,8 @@ export function App() {
   };
   const pick = (p: Project, atTaskId?: string | null) => {
     if (p.id !== pid) setNewSince(null);
+    // Someone else: the column is back to what it is at rest. The same one again: only what lay over the chat goes.
+    setColumn((c) => (p.id !== pid || gid ? { ...c, details: false, peek: false } : c.peek ? { ...c, peek: false } : c));
     setGid(null);
     keep('surfers-group', '');
     setGroupPanelOpen(false);
@@ -784,19 +793,37 @@ export function App() {
     else delete opened[at];
     keep(OPENED_KEY, JSON.stringify(opened));
   }, [opened, gid, pid, threadId, taskId]);
-  // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
-  const showPanel = (tab: PanelTab) => {
-    if (tab === 'computer') setBrowser(false);
-    // The side panel sits beside an open task as it does beside the chat: the task has the chat's place now.
+  // The column beside the chat. It has no room of its own on a narrow window: there it opens over the chat.
+  const hasWork = !!project && !group && chatShape(project) !== 'plain';
+  const narrow = winW - (sideCollapsed ? 0 : sideW) < CHAT_MIN_W + PANEL_W;
+  const columnOpen = column.details || (hasWork && (narrow ? column.peek : column.work));
+  const columnTab: PanelTab = column.details || !hasWork ? 'details' : 'work';
+  // An artifact or the changes stand in the column's place. It is back by itself once they close.
+  const columnAway = artMode === 'split';
+  const showWork = () => {
+    if (columnAway) closeArtifact();
     setTaskComputerFor(null);
-    if (artMode === 'split') closeArtifact();
-    setPanel({ open: true, tab });
+    setColumn((c) => ({ ...c, details: false, ...(narrow ? { peek: true } : { work: true }) }));
   };
-  const togglePanel = (tab: PanelTab) => (panel.open && panel.tab === tab ? setPanel({ open: false, tab }) : showPanel(tab));
-  const closePanel = () => {
-    setPanel((p) => ({ ...p, open: false }));
-    // Focus goes back to the pill that opens it.
+  const showDetails = (page?: DetailsPage) => {
+    if (columnAway) closeArtifact();
+    setTaskComputerFor(null);
+    setColumn((c) => ({ ...c, details: true, page, n: c.n + 1 }));
+  };
+  /** Out of Details (Work is back, if it was out), or off the chat it lay over. */
+  const leaveColumn = () => {
+    setColumn((c) => ({ ...c, details: false, peek: false }));
+    // Focus goes back to the name that opens it.
     document.querySelector<HTMLElement>('.task-pill, .head-pill')?.focus({ preventScroll: true });
+  };
+  const hideColumn = () => {
+    leaveColumn();
+    if (hasWork && !narrow) setColumn((c) => ({ ...c, work: false }));
+  };
+  const toggleColumn = (tab: PanelTab) => {
+    const on = columnOpen && !columnAway && columnTab === tab;
+    if (tab === 'work') on ? hideColumn() : showWork();
+    else on ? leaveColumn() : showDetails();
   };
 
   const [palette, setPalette] = useState(false);
@@ -847,7 +874,7 @@ export function App() {
       nav.current?.needs();
     } else if (cmd(e) && e.key.toLowerCase() === 'i') {
       if (!modal && group) toggleGroupPanel();
-      else if (!modal && project) togglePanel('details');
+      else if (!modal && project) toggleColumn('details');
     } else if (cmd(e) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) && !modal && !palette) {
       e.preventDefault();
       nav.current?.pin(Number(e.key) - 1);
@@ -856,7 +883,7 @@ export function App() {
       const tab = panelTabs(project)[Number(e.code.slice(5)) - 1];
       if (!tab) return;
       e.preventDefault();
-      togglePanel(tab);
+      toggleColumn(tab);
     } else if (cmd(e) && e.key === '[' && !modal && gid && threadId) {
       e.preventDefault();
       closeArtifact();
@@ -932,7 +959,7 @@ export function App() {
     }
     if (lastFocusKey.current === focusKey) return;
     lastFocusKey.current = focusKey;
-    if (!focusKey || modal || palette || panel.open || groupPanelOpen || renaming || browser || view !== 'chat') return;
+    if (!focusKey || modal || palette || column.details || groupPanelOpen || renaming || browser || view !== 'chat') return;
     const frame = requestAnimationFrame(() => {
       const target =
         (threadId || taskId ? document.querySelector<HTMLElement>('.g-panel .composer .rich') : null) ||
@@ -942,7 +969,7 @@ export function App() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusKey, modal, palette, panel.open, groupPanelOpen, renaming, browser, view, threadId, taskId]);
+  }, [focusKey, modal, palette, column.details, groupPanelOpen, renaming, browser, view, threadId, taskId]);
 
   // Unread badges. You are "looking" at the open chat while the window is in front and the chat is on screen.
   const looking = useLooking();
@@ -1001,7 +1028,7 @@ export function App() {
 
   // Dialogs, Settings and the side panel stay a moment after closing so they can animate out.
   const [shownModal, modalClosing] = usePresence(modal, D.d1);
-  const [panelShown] = usePresence(panel.open, D.d3);
+  const [columnShown] = usePresence(columnOpen, D.d3);
   // Notifications skip the chat you're looking at, so the server hears which one that is: none of this computer's
   // while you are in another account.
   const viewingChat = !activeRemoteId && looking && !modal && (focusTask || (chatShown && pid)) ? `${pid}:${focusTask || ''}` : '';
@@ -1084,7 +1111,7 @@ export function App() {
   // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
   useMinute();
 
-  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, panel, groupPanelOpen, shut, folded, unfolded, memOpen, skillOpen, newSince, art: null };
+  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, folded, unfolded, memOpen, skillOpen, newSince, art: null };
 
   if (!token) {
     return (
@@ -1145,9 +1172,11 @@ export function App() {
       if (id && artMode === 'split' && openArt?.chat.startsWith('lead:')) closeArtifact();
       setTaskId(id);
       setTaskComputerFor(id && opts?.computer ? id : null);
+      // Over the chat, the column makes way for what you opened.
+      setColumn((c) => (c.peek ? { ...c, peek: false } : c));
     },
     openBrowser: () => {
-      if (!browser) showPanel('computer');
+      if (!browser) showDetails('computer');
     },
     openLink: (projectId, url, where = 'here', fromTask = false) =>
       void run(async () => {
@@ -1197,7 +1226,8 @@ export function App() {
       setView('chat');
       setBrowser(false);
     },
-    openProjectSettings: () => showPanel('details'),
+    openProjectSettings: () => showDetails(),
+    openWork: () => showWork(),
     openInspector: (projectId, rec) => {
       setInspecting({ projectId, rec });
       setModal('inspect');
@@ -1275,7 +1305,7 @@ export function App() {
     return [
       ...(!isOpen ? [{ label: 'Open', run: () => pick(p) }, '-' as const] : []),
       { label: 'Rename…', run: () => setRenaming(p.id) },
-      { label: spaceOf(p) === 'projects' ? 'Project settings…' : 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
+      { label: spaceOf(p) === 'projects' ? 'Project settings…' : 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showDetails()) },
       ...(show.length ? ['-' as const, ...show] : []),
       '-',
       { label: p.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt })) },
@@ -1668,6 +1698,11 @@ export function App() {
     </button>
   );
 
+  // The word that brings Work back, while the column isn't out. The changes have their own way back to it.
+  const workWord = hasWork && project && !(columnOpen && !columnAway) && openArt?.id !== PR_VIEW ? (
+    <WorkButton needs={tasksOf(project).some((t) => t.id !== taskId && needsNow(t, Date.now()))} fresh={rowTasksUnread(project, tasksOf(project).filter((t) => t.id !== taskId), jobNew)} onOpen={showWork} />
+  ) : undefined;
+
   return (
     <div
       ref={appRef}
@@ -1802,18 +1837,18 @@ export function App() {
             <Head
               ctx={ctx}
               project={project}
-              task={null}
               where={browser ? 'Computer' : view === 'chat' ? undefined : view.charAt(0).toUpperCase() + view.slice(1)}
               leadNew={leadNew}
-              panelOpen={panel.open}
-              onPill={() => (panel.open ? closePanel() : showPanel(panel.tab))}
+              panelOpen={columnOpen && columnTab === 'details'}
+              onPill={() => toggleColumn('details')}
               onBack={browser || view !== 'chat' ? ctx.openChat : undefined}
               menu={() => projectMenu(project, true)}
               live={!browser && livePcTask ? { bot: project, onOpen: () => ctx.openTask(livePcTask.id, { computer: true }) } : undefined}
+              work={workWord}
             />
             {browser ? (
               <section className="col" aria-label="Sandbox">
-                <ComputerPane ctx={ctx} project={project} large onLarge={() => showPanel('computer')} onClose={() => setBrowser(false)} />
+                <ComputerPane ctx={ctx} project={project} large onLarge={() => (setBrowser(false), showDetails('computer'))} onClose={() => setBrowser(false)} />
               </section>
             ) : (
               <section className="col" aria-label={view === 'chat' ? 'Chat' : view}>
@@ -1830,22 +1865,32 @@ export function App() {
               stable={taskCtx!}
               taskId={focusTask}
               computer={taskComputerFor === focusTask}
-              panelOpen={panel.open}
-              onPill={() => (panel.open ? closePanel() : showPanel(panel.tab))}
+              panelOpen={columnOpen && columnTab === 'details'}
+              onPill={() => toggleColumn('details')}
               onComputer={(on) => (on && closeArtifact(), setTaskComputerFor(on ? focusTask : null))}
               onLargeComputer={() => (setTaskComputerFor(null), setBrowser(true))}
+              work={workWord}
               onClose={() => (closeArtifact(), setTaskComputerFor(null), setTaskId(null))}
             />
           )}
           <div id="artifact-split-slot" className="aw-split-slot" />
           <SidePanel
+            // One per crew: another one's column stands there at once, nothing slides.
+            key={project.id}
             ctx={ctx}
             project={project}
-            open={panel.open}
-            shown={panel.open || panelShown}
-            tab={panel.tab}
-            onTab={(tab) => showPanel(tab)}
-            onClose={closePanel}
+            open={columnOpen}
+            shown={columnOpen || columnShown}
+            away={columnAway}
+            over={narrow}
+            tab={columnTab}
+            page={column.page}
+            asked={column.n}
+            tasks={tasksOf(project)}
+            newIn={(t) => (taskId === t.id && looking ? 0 : jobNew(t))}
+            onTab={(tab) => (tab === 'work' ? showWork() : showDetails())}
+            onHide={hideColumn}
+            onLeave={leaveColumn}
             onMemoryFile={(id) => {
               setMemWant((w) => ({ id, n: (w?.n || 0) + 1 }));
               ctx.openMemory();
@@ -1858,7 +1903,7 @@ export function App() {
               setView('skills');
             }}
             skillCurrent={view === 'skills' && !browser ? skillOpen : undefined}
-            onLargeComputer={() => (setBrowser(true), setPanel((p) => ({ ...p, open: false })))}
+            onLargeComputer={() => (setBrowser(true), setColumn((c) => ({ ...c, details: false, peek: false })))}
             onDelete={() => del(project)}
           />
         </>
@@ -1921,7 +1966,7 @@ export function App() {
           onClose={() => setPalette(false)}
           onNew={(k) => (setPalette(false), setModal(k))}
           onNav={(k) => (k === 'needs' ? nav.current?.needs() : k === 'pin' ? nav.current?.pin(0) : nav.current?.step(k === 'prev' ? -1 : 1))}
-          onView={(v) => (setPalette(false), v === 'chat' ? ctx.openChat() : showPanel(v))}
+          onView={(v) => (setPalette(false), v === 'chat' ? ctx.openChat() : v === 'computer' ? ctx.openBrowser() : v === 'work' ? showWork() : showDetails())}
           onOpen={(p, at) => {
             setPalette(false);
             pick(p, at?.taskId);

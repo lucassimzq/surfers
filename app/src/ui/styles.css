@@ -54,7 +54,7 @@
      box's own background would paint over; nothing is rounded or inset. Adjust it here. */
   /* Keyboard focus, everywhere: a ring around buttons and rows, the same colour as a border on text fields. */
   --focus: var(--work);
-  --side-w: 302px; --panel-w: clamp(320px, 28vw, 400px);
+  --side-w: 272px; --panel-w: 352px;
   /* Control scale (owner's pick, 2026-12-21): every button, icon button, chip and tab is one of two heights. S for
      anything inside a card, a row or the message box; M for bars and headers and the one main action of a card. All
      are round, and buttons side by side sit 8px apart. make control-scale-e2e measures every screen against it. */
@@ -212,7 +212,8 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .prow:has(:is(.prow-pinbtn, .proj-fold):active) { transform: none; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
 /* Unread badge: finished work you haven't seen. Neutral ink, because yellow only means "needs you". */
-.nb { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; animation: nb-in var(--d3) var(--e-spring); }
+/* How much is new: a plain number, no disc behind it (owner's pick, 2026-12-28). */
+.nb { flex: none; min-width: 18px; height: 18px; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; animation: nb-in var(--d3) var(--e-spring); }
 @keyframes nb-in { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 /* A number that rolls (Num in num.tsx): only while it does, each character is an <em>, and one that changed holds the old
    one as ::before. The old one leaves the way the new one comes: up when the number grew, down when it fell. */
@@ -263,7 +264,7 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 
 /* The sheet: the chat (or a task, Memory, Board, Results, the large sandbox) under the header, flush to the window's
    top, right and bottom, with one 1px divider on its left against the sidebar. The side panel, when open, sits to its right. */
-.main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; position: relative; }
+.main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; position: relative; }
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
    The 36px pill is centred in the --top-h band (26px down, 8px of air above it). */
@@ -742,7 +743,10 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
    full-column width (712px), so they don't stretch across a wide window. Never below 100%: a small window is unchanged. */
 /* Cards in a chat are as wide as the message box, so their edges line up all the way down (2026-12-22). */
 .chatcol > .qblock { max-width: 100%; }
-.qblock { display: flex; flex-direction: column; gap: 12px; background: var(--raised); border-radius: 16px; padding: 16px 18px; }
+/* What it asks: said like any other reply, with the answers under it. */
+.qblock { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.qblock > :is(span, b):first-child:not(.answers, .signin-q) { max-width: min(600px, 100%); padding: 8px 14px; border-radius: 18px; background: var(--crew); font-size: 15px; line-height: 22px; font-weight: 400; }
+.qblock > .signin-q { padding: 12px 14px; border-radius: 18px; background: var(--crew); }
 .report-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .report-head em { font-style: normal; font-size: 13px; color: var(--ink3); }
 .report.closed { background: transparent; border: 1px solid var(--line); }
@@ -2398,52 +2402,87 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
   .panel-in { transition: opacity 100ms var(--e-in), visibility 0s 100ms; }
   .panel.in .panel-in { transition: opacity 100ms var(--e-out); }
 }
-.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - var(--ctl-m) / 2) 8px 0; }
+/* Work and Details: two words on the window's top band, the open one in ink. */
+.panel-top { flex: none; height: var(--top-h); display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 24px; }
 .panel-top .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
-/* The panel's header is one line (owner's pick, 2026-12-21): the 40px face, the name and one quiet line beside it, so
-   the computer starts near the top. The faces open under it, full width. */
-.panel-id { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 0; margin-top: calc(-1 * var(--top-h) + var(--top-h) / 2 - 20px); padding: 0 calc(var(--ctl-m) + 20px) 12px 14px; }
-.panel-id .faint { font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pn-id-t { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.panel-id .pn-pick { flex-basis: 100%; order: 3; }
-/* The header sits up in the top band beside Close: its empty space lets clicks through to Close and the window drag. */
-.panel-id { pointer-events: none; }
-.panel-id > * { pointer-events: auto; }
-/* The avatar is the look setting: hovering shows a soft "Change", a click opens the faces under it. */
-.pn-av { position: relative; border: 0; padding: 0; background: transparent; border-radius: 50%; display: grid; place-items: center; }
-.pn-av-hint { display: none; position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--ink2); font-size: 12px; font-weight: 500; opacity: 0; transition: opacity var(--d2) var(--e-out); pointer-events: none; }
-.pn-av:hover .pn-av-hint, .pn-av:focus-visible .pn-av-hint, .pn-av[aria-expanded='true'] .pn-av-hint { opacity: 1; }
-.pn-pick { align-self: stretch; display: flex; flex-direction: column; gap: 12px; margin: 8px -6px 4px; padding: 12px; border-radius: 14px; background: var(--raised); text-align: left; animation: drop-down var(--d2) var(--e-out); transform-origin: top center; }
-.pn-pick.closing { animation: fade-out var(--d1) var(--e-in) forwards; }
-.pn-pick-grid { max-height: 196px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px; }
-.pn-pick .avatar-opt { padding: 4px 2px; }
-.pn-pick .avatar-opt:hover { background: var(--hover); }
-.pn-pick .avatar-opt[aria-checked='true'] { background: var(--hover); }
+.panel-tabs { display: flex; align-items: center; gap: 20px; }
+.panel-tabs button { height: var(--ctl-s); padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); font-size: 14px; line-height: 20px; font-weight: 500; transition: color var(--d1) var(--e-io); }
+.panel-tabs button:hover, .panel-tabs button[aria-selected='true'] { color: var(--ink); }
+/* Beside the chat the column is part of the window, so the button that puts it away waits for the pointer. */
+.panel-hide { opacity: 0; transition: opacity var(--d1) var(--e-io), background var(--d1) var(--e-io); }
+.panel-top:hover .panel-hide, .panel-hide:focus-visible, .panel.over .panel-hide { opacity: 1; }
+/* No room for it (a narrow window): it lies over the chat, and a press on the chat puts it away. */
+.panel.over { z-index: 12; }
+.panel.over::before { display: none; }
+.panel.over .panel-in { border-left: 0; box-shadow: var(--shadow); }
+.panel-out { position: absolute; inset: 0; z-index: 11; }
+/* An artifact or the changes stand in its place. */
+.panel.away { display: none; }
+/* The word that brings it back, at the chat's top right. */
+.work-open { display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-m); padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); font-size: 14px; line-height: 20px; font-weight: 500; transition: background var(--d1) var(--e-io), color var(--d1) var(--e-io); }
+.work-open:hover { background: var(--raised); color: var(--ink); }
+.work-open .need-mark { width: 18px; height: 18px; }
+/* Its name and face, on a page of More settings. */
+.pn-who { display: flex; flex-direction: column; gap: 16px; }
+.pn-who-top { display: flex; align-items: center; gap: 12px; }
+.panel-id { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; padding: 0 0 12px; }
 /* The name is the name setting: plain text, a soft ground on hover, a field on click. */
-.pn-id-t > .pn-name, .pn-id-t > .pn-name-input { align-self: stretch; }
 .pn-name { display: flex; align-items: center; min-width: 0; margin: 0; max-width: 100%; font-size: 15px; line-height: 22px; font-weight: 600; }
 .pn-name button { min-width: 0; max-width: calc(100% + 8px); margin-left: -8px; border: 0; border-radius: 999px; padding: 0 8px; background: transparent; color: var(--ink); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--d1) var(--e-io); }
 .pn-name button:hover { background: var(--raised); }
 .pn-name-input { margin: 0 0 0 -8px; max-width: 100%; min-width: 80px; border: 0; outline: none; border-radius: 999px; padding: 0 8px; background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); color: var(--ink); font-size: 18px; font-weight: 600; line-height: 1.45; text-align: center; }
-.panel-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 2px 14px 20px; animation: msg-in-soft var(--d2) var(--e-out); }
-.panel-body { display: flex; flex-direction: column; gap: 16px; }
-/* Setup: one folded row under the computer. Open, the settings follow it; a page (Memory, Usage…) takes the panel. */
-.pn-sec { flex: none; display: flex; flex-direction: column; }
-.pn-setup { flex: none; display: flex; flex-direction: column; gap: 16px; scroll-margin-bottom: 20px; }
-.pn-setup-btn { width: 100%; border: 0; border-radius: 16px; background: var(--raised); color: var(--ink); font-size: 14px; text-align: left; gap: 8px; transition: background var(--d1) var(--e-io); }
-.pn-setup-btn:hover { background: var(--hover); }
-.pn-setup-btn .lbl { width: auto; flex: none; color: var(--ink); font-weight: 500; }
-.pn-setup-btn .ps-adv-chev { margin-left: 0; }
-/* Details: the project's or bot's settings, one box after another with gaps between, no lines. */
+/* 24px of air on both sides; the scroll bar's 8px are part of the right one. */
+.panel-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; padding: 12px 16px 20px 24px; display: flex; flex-direction: column; gap: 16px; animation: msg-in-soft var(--d2) var(--e-out); }
+
+/* ---------- Work (work.tsx) ----------
+   A project's tasks beside its chat: a mark, a name and one line each, with what you can do right under it. No boxes: a
+   task gets a ground only under the pointer or while it is open, 12px wider than its words on both sides. */
+.work { display: flex; flex-direction: column; gap: 20px; user-select: none; }
+.work section { display: flex; flex-direction: column; gap: 4px; }
+.work h3 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); }
+.wrow { display: flex; align-items: flex-start; gap: 12px; margin: 0 -12px; padding: 8px 12px; border-radius: 12px; cursor: pointer; transition: background var(--d1) var(--e-io); }
+.wrow:hover, .wrow.on { background: var(--raised); }
+.wrow-ic { flex: none; width: 18px; height: 20px; display: grid; place-items: center; }
+.wrow-ic .sicon { width: 18px; height: 18px; }
+.wrow-m { flex: 1; min-width: 0; }
+.wrow-top { display: flex; align-items: flex-start; gap: 8px; }
+.wrow-t { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+:is(.wrow.idle, .wrow.resolved) .wrow-t { color: var(--ink2); font-weight: 400; }
+.wrow .nb { line-height: 20px; height: 20px; }
+.wrow-ln, .wrow-q > span:not([class]) { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.wrow-q { cursor: default; font-size: 13px; line-height: 20px; }
+.wrow-q > span:not([class]) { -webkit-line-clamp: 6; }
+.wrow-ln.bad { color: var(--del); }
+.wrow-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ctl-gap); margin-top: 8px; }
+.wrow-q .answers { margin-top: 8px; }
+.wrow-q .cmd { margin-top: 8px; }
+.work-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-s); margin-left: 18px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.work-more:hover { background: var(--raised); color: var(--ink); }
+.work-more .nb { margin-left: 4px; }
+.work-none { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink3); }
+/* Quiet buttons on the sheet's own ground: one tone up, and one more under the pointer or on a row that has its own. */
+:is(.wrow-acts, .answers, .next-card) .btn.quiet { background: var(--raised); }
+:is(.wrow:hover .wrow-acts, .wrow:hover .answers, .ab .answers, .block-card .answers) .btn.quiet, :is(.wrow-acts, .answers, .next-card) .btn.quiet:hover { background: var(--hover); }
+
+/* Details: what you set once, as one plain list. A row is its name, its value and a chevron, with no box or line; its
+   ground shows only under the pointer. The pages behind the rows are plain in the same way. */
 .ps-stack { display: flex; flex-direction: column; gap: 16px; user-select: none; }
 .ps-stack .grow .lbl { width: 84px; }
 .ps-list .grow .lbl { width: auto; flex: none; white-space: nowrap; }
-/* One list: each row a label, its value in ink2 and a chevron. Rows are split by the ground showing through (.grow + .grow),
-   also across the wrappers that hold a row and its menu. */
-.ps-list > * + * { box-shadow: inset 0 1px 0 var(--bg); }
-.ps-list > .ps-cell > .grow { box-shadow: none; }
+.panel .ps-list { display: flex; flex-direction: column; }
+.panel :is(.group, .ps-list) { background: transparent; border-radius: 0; overflow: visible; }
+.panel .grow { width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; border-radius: 12px; }
+.panel .grow + .grow { box-shadow: none; }
+.panel .grow:has(> .frow-name, > textarea) { padding-block: 8px; }
+.panel .gcap { padding: 0 0 4px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); }
+.ps-cell { margin: 0; }
 .grow.ps-row { width: 100%; border: 0; background: transparent; color: var(--ink); font-size: 14px; text-align: left; gap: 8px; transition: background var(--d1) var(--e-io); }
 button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(--hover); }
+.panel button.grow.ps-row:hover, .panel .grow.ps-row[aria-expanded='true'] { background: var(--raised); }
+.panel .grow.ps-row { width: calc(100% + 24px); }
+.panel .ps-row .lbl { color: var(--ink); }
+.panel .ps-val { color: var(--ink2); }
+.panel .ps-pr .frow-name { min-width: 0; }
 .ps-row > svg { flex: none; color: var(--ink3); }
 .ps-val { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .ps-val > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -2468,11 +2507,11 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 .ps-chip-field { flex: 1 1 180px; }
 .ps-chip-field input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; padding: 0; }
 /* Delete: a quiet red link at the bottom. It still asks first. */
-.ps-delete { align-self: center; margin-top: 14px; height: var(--ctl-s); border: 0; padding: 0 12px; border-radius: 999px; background: transparent; color: var(--del); font-size: 13px; font-weight: 500; }
+.ps-delete { align-self: flex-start; margin: 4px 0 0 -12px; height: var(--ctl-s); border: 0; padding: 0 12px; border-radius: 999px; background: transparent; color: var(--del); font-size: 13px; font-weight: 500; }
 .ps-delete:hover { background: color-mix(in srgb, var(--del) 12%, transparent); }
 /* A page inside Details (More's rows), with a back arrow. */
 .ps-sub { display: flex; flex-direction: column; gap: 12px; user-select: none; animation: msg-in-soft var(--d2) var(--e-out); }
-.ps-back { align-self: flex-start; display: flex; align-items: center; gap: 8px; margin-left: -6px; border: 0; border-radius: 999px; padding: 5px 12px 5px 4px; background: transparent; color: var(--ink); font-size: 15px; font-weight: 600; }
+.ps-back { align-self: flex-start; display: flex; align-items: center; gap: 4px; margin-left: -8px; border: 0; border-radius: 999px; padding: 5px 12px 5px 4px; background: transparent; color: var(--ink); font-size: 15px; font-weight: 600; }
 .ps-back > svg { color: var(--ink2); }
 .ps-back:hover { background: var(--raised); }
 .ps-sub .gcap:has(> span:first-child:empty) { margin-top: -4px; }
@@ -2841,7 +2880,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 
 /* ───────────── Routines (Details panel, Settings, Chat card) ───────────── */
 .rt-panel, .rt-detail, .rt-settings { display: flex; flex-direction: column; gap: 12px; }
-.pn-routines { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .rt-sec-title { font-size: 13px; font-weight: 500; color: var(--ink); }
 .rt-sec-title .faint { font-weight: 400; font-size: 12px; }
 .rt-panel[data-computer-routines] > .rt-panel-top, .rt-panel[data-computer-routines] > p { padding-left: 14px; }
@@ -3133,11 +3171,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .nb-face { display: flex; align-items: center; gap: 16px; }
 .nb-more { align-self: flex-start; margin: 2px 2px 8px; font-size: 14px; }
 /* Advanced stands alone, so it is its own box, as round as the lists above it. */
-.grow.ps-row.ps-adv { background: var(--raised); border-radius: 12px; }
-button.grow.ps-row.ps-adv:hover { background: var(--hover); }
-.ps-adv + .group { margin-top: 8px; }
-.ps-adv-chev { margin-left: auto; color: var(--ink3); transition: transform var(--d2) var(--e-io); transform: rotate(-90deg); }
-.ps-adv-chev.open { transform: rotate(0deg); }
 .nb-face-btn { border: 0; padding: 0; background: none; border-radius: 50%; cursor: pointer; }
 .nb-face-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .nb-face-t { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
@@ -3211,7 +3244,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .main.g-main-away { display: none; }
 .g-panel { container: sheet / inline-size; flex: none; width: clamp(360px, 34vw, 480px); position: relative; display: flex; flex-direction: column; min-width: 0; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; animation: aw-split-in var(--d3) var(--e-out); transition: width var(--d3) var(--e-out); }
 .g-panel.wide { width: clamp(480px, 52vw, 860px); }
-.g-panel.g-promoted { flex: 1; width: auto; min-width: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
+.g-panel.g-promoted { flex: 1; width: auto; min-width: 0; border-left: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
 @keyframes g-promote-in { from { opacity: .7; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .g-panel.g-promoted { animation: none; } }
 .g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 4px 8px; user-select: none; -webkit-user-select: none; }
@@ -3236,8 +3269,8 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .task-panel > .g-phead .g-back { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
 /* The crew's face on Back (owner's pick 2026-12-08), so whose task this is reads without looking at the sidebar. */
 .task-panel > .g-phead .g-back { gap: 8px; }
-.task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: var(--ctl-m); padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); cursor: pointer; transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
-.task-pill:hover, .task-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
+.task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: var(--ctl-m); padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; transition: background var(--d2) var(--e-io); }
+.task-pill:hover { background: var(--raised); }
 .task-pill b { min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .task-pill .g-pmeta { flex: none; }
 /* Same bottom inset as the chat's own dock, so the two message boxes side by side share one bottom edge. */
@@ -3476,18 +3509,16 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .act-strip.open .act-chev { transform: none; color: var(--ink2); }
 
 /* The suggested next steps: a row of buttons, the recommended one first and filled (owner's pick, 2026-12-22). */
-.next-card { display: flex; flex-wrap: wrap; gap: var(--ctl-gap); margin-top: 8px; }
+.next-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ctl-gap); margin-top: 8px; }
+.next-card .btn { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.task-end .next-card { margin-top: 0; }
 .reply:has(> .next-card) { width: 100%; }
-.next-card .choice { width: auto; flex: none; flex-direction: row; align-items: center; gap: 8px; height: var(--ctl-m); max-width: 100%; padding: 0 16px; border: 0; border-radius: 999px; background: var(--raised); font-weight: 500; line-height: 20px; }
-.next-card .choice b { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.next-card .choice.rec { background: var(--ink); }
 .next-card .choice:disabled { opacity: .45; }
 
 /* Tapping an offer (tap.tsx): the pressed button goes grey at once and fills back up over two seconds, Undo beside it.
    The fill carries the label again in its own colour and is uncovered from the left, so the words stay readable. */
 .tap-held, .btn.tap-held, .btn.tap-held:hover, .next-card .choice.tap-held, .reply .next button.tap-held, .reply .next button.tap-held:hover { position: relative; overflow: hidden; transition: none; box-shadow: none; background: var(--tap-wait); color: var(--ink2); filter: none; transform: none; cursor: default; }
 .tap-fill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: inherit; gap: inherit; padding: inherit; background: var(--ink); color: var(--on-ink); clip-path: inset(0 100% 0 0); animation: tap-fill 2s linear forwards; pointer-events: none; }
-.prw-merge > .tap-fill { background: var(--add); color: var(--paper); }
 @keyframes tap-fill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 .tap-undo, .reply .next .tap-undo { flex: none; min-height: var(--ctl-m); padding: 0 14px; border: 0; border-radius: 999px; background: var(--raised); box-shadow: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; transition: background var(--d1) var(--e-out); animation: fade var(--d1) var(--e-out); }
 .tap-undo.small, .reply .next .tap-undo { min-height: var(--ctl-s); padding: 0 12px; font-size: 13px; line-height: 18px; }
@@ -3674,9 +3705,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* The tabs sit on the darker ground and the open one joins the page under it. A tab is 44px of the 52px band with its
    words 8px above its foot, so they centre 26px down like the whole top band. */
-.prw-top { position: relative; flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 8px 0 0; background: var(--ground); user-select: none; -webkit-user-select: none; }
+.prw-top { position: relative; flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 12px 0 16px; background: var(--ground); user-select: none; -webkit-user-select: none; }
 .prw-top.one { background: var(--bg); }
-.prw-top > .iconbtn { width: var(--ctl-m); height: var(--ctl-m); flex: none; }
+/* ‹ Work: the way back to the column these changes stand in for. */
+.prw-out { flex: none; display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-s); padding: 0 8px 0 4px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 500; }
+.prw-out:hover { background: var(--raised); }
+.prw-out > svg { color: var(--ink2); }
+.prw-top > .iconbtn { flex: none; }
+.aw-full > .prw-top { padding-left: 12px; }
 .prw-top > .iconbtn.open { background: var(--raised); }
 .prw-top > .iconbtn.prw-add { width: var(--ctl-s); height: var(--ctl-s); }
 .prw-grow { flex: 1; }
@@ -3739,15 +3775,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* The one row: the four parts, then the main button and the menu. The menu's button ends 12px in, so its middle is under
    Close's. */
 .prw-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.prw-bar { flex: none; height: 40px; display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 12px 0 8px; user-select: none; -webkit-user-select: none; }
-.prw-subs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
-.prw-sub { flex: none; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--ink2); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.prw-bar { flex: none; height: 40px; display: flex; align-items: center; gap: var(--ctl-gap); padding: 0 24px; user-select: none; -webkit-user-select: none; }
+.prw-subs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 20px; }
+.prw-sub { flex: none; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--ink3); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 .prw-sub:hover { color: var(--ink); }
-.prw-sub.on { background: var(--raised); color: var(--ink); font-weight: 500; }
+.prw-sub.on { color: var(--ink); }
 .prw-sub-n { font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .prw-sub-bad { font-weight: 500; color: var(--del); font-variant-numeric: tabular-nums; }
 .prw-acts { flex: none; display: flex; align-items: center; gap: var(--ctl-gap); }
-.btn.prw-merge { background: var(--add); color: var(--paper); }
 .prw-af-spin { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: run-spin .9s linear infinite; }
 .btn.prw-fixing:disabled { opacity: 1; color: var(--ink2); }
 
@@ -3837,9 +3872,23 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-fdir { flex: 1; min-width: 0; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-fsay { flex: none; color: var(--ink3); white-space: nowrap; }
 .prw-fsay.bad { color: var(--del); }
+/* A few files in a narrow viewer: their names in a row of words, the open one's changes under them. */
+@container (max-width: 680px) {
+  .prw-files.few { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .few .prw-side { border: 0; }
+  .few .prw-tree { display: flex; flex-wrap: wrap; gap: 0 20px; padding: 4px 24px 8px; overflow: visible; }
+  .few .prw-group { display: contents; }
+  .few :is(.prw-dir, .prw-tree-note, .prw-st, .prw-file .prw-fstat, .prw-fh b) { display: none; }
+  .few .prw-file { width: auto; max-width: 100%; padding: 0; color: var(--ink3); }
+  .few .prw-file:hover, .few .prw-file.on { background: transparent; color: var(--ink); }
+  .few .prw-fh { height: 24px; padding: 0 24px; }
+  /* The words over it name the file, and the changes speak for themselves. */
+  .few .prw-fh:not(:has(.prw-fsay)) { display: none; }
+  .few .prw-fh > :is(.prw-fdir, .prw-fstat) { display: none; }
+}
 @container (max-width: 520px) {
-  .prw-files { grid-template-columns: 1fr; grid-template-rows: minmax(90px, 32%) minmax(0, 1fr); }
-  .prw-side { border-right: 0; border-bottom: 1px solid var(--divider); }
+  .prw-files:not(.few) { grid-template-columns: 1fr; grid-template-rows: minmax(90px, 32%) minmax(0, 1fr); }
+  .prw-files:not(.few) .prw-side { border-right: 0; border-bottom: 1px solid var(--divider); }
 }
 
 /* A file's changes (diff-view.tsx). Rows are a whole-pixel 20px; unchanged lines get a faint zebra band on every other

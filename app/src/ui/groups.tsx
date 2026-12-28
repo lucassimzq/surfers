@@ -19,7 +19,7 @@ import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../sha
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
-import { Avatar, StillFaces } from './avatar';
+import { Avatar, StillFaces, ProjectAvatar } from './avatar';
 import { appMessages, taskMessages, threadMsgs } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { forgetIn, onForgetProfile, scoped } from './active-remote';
@@ -46,7 +46,7 @@ import { RowEnd, SIDE_FACE, rowTip } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
-import { PanelId, ProjectSettings } from './details';
+import { ProjectSettings } from './details';
 import { effortLabel } from './ui';
 import { keys, drag } from './platform';
 
@@ -852,14 +852,10 @@ function GroupSidePanel({
 
         {shown && (inspectBot ? (
           <div className="panel-body" key={inspectBot.id}>
-            <PanelId
-              ctx={ctx}
-              project={inspectBot}
-              line={[
-                'Crew member',
-                inspectBot.folders.length ? `${inspectBot.folders.length} folder${inspectBot.folders.length === 1 ? '' : 's'}` : '',
-              ].filter(Boolean).join(' · ')}
-            />
+            <div className="pn-who-top">
+              <ProjectAvatar project={inspectBot} size={40} />
+              <h2 className="pn-name">{inspectBot.name}</h2>
+            </div>
             <div className="gp-dm-bar">
               <button
                 type="button"
@@ -873,6 +869,7 @@ function GroupSidePanel({
             <ProjectSettings
               ctx={ctx}
               project={inspectBot}
+              onClose={() => setInspectBotId(null)}
               onDelete={() => onDeleteCrew(inspectBot)}
               onMemoryFile={(id) => (onClose(), onMemoryFile(inspectBot, id))}
             />

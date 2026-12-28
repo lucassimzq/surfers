@@ -10,6 +10,8 @@ import { FINDER } from './platform';
    pr-files.ts, already read, so picking one only draws it. */
 
 const STATUS: Record<string, string> = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed' };
+/** Up to this many files, a narrow viewer names them in a row of words over the changes instead of a list. */
+const FEW = 6;
 /** From this many files on, the list has a field to find one. */
 const FIND_FROM = 12;
 const ROW_H = 28;
@@ -131,8 +133,8 @@ export function Files({ files, spot, comments, onAsk, jump, empty, hostName, onH
     const inField = (e.target as Element).matches('input');
     const sc = paneRef.current?.querySelector('[data-diff-scroll]');
     const page = (n: number) => sc?.scrollBy({ top: n * (sc.clientHeight - 40) });
-    if (e.key === 'ArrowDown') step(1);
-    else if (e.key === 'ArrowUp') step(-1);
+    if (e.key === 'ArrowDown' || (e.key === 'ArrowRight' && !inField)) step(1);
+    else if (e.key === 'ArrowUp' || (e.key === 'ArrowLeft' && !inField)) step(-1);
     else if (inField) {
       if (e.key !== 'Enter' || !found.length) return;
       open(found[0].files[0].path);
@@ -150,7 +152,7 @@ export function Files({ files, spot, comments, onAsk, jump, empty, hostName, onH
   const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   const [start, end] = splitName(path);
   return (
-    <div className="prw-files">
+    <div className={'prw-files' + (flat.length <= FEW ? ' few' : '')}>
       <div className="prw-side" onKeyDown={onKey}>
         {flat.length >= FIND_FROM && (
           <div className="prw-find">

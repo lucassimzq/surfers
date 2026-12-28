@@ -248,12 +248,12 @@ const MARK_OF: Record<TaskStatus, Mark> = { working: 'working', needs: 'needs', 
  * own times say (markOf), over its plain status. of: the task it belongs to, where the same place can show another one.
  * Its word is the label and the hover tip; bare: the word is already next to it.
  */
-export function StatusIcon({ status, mark, bare, says, of }: { status: TaskStatus; mark?: MarkName; bare?: boolean; says?: string; of?: string }) {
+export function StatusIcon({ status, mark, bare, says, tip, of }: { status: TaskStatus; mark?: MarkName; bare?: boolean; says?: string; /** More to say when you point at it, after its word. */ tip?: string; of?: string }) {
   const m = mark || MARK_OF[status];
   const word = says || (m === 'paused' ? 'Working' : MARK_LABEL[m]);
   const { svg, was, moved } = useMark(m, of);
   return (
-    <span className={`sicon ${status} mk-${m}${moved ? ' moved' : ''}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
+    <span className={`sicon ${status} mk-${m}${moved ? ' moved' : ''}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': tip ? `${word} · ${tip}` : word })}>
       <svg ref={svg} className={was ? 'going' : undefined} viewBox="0 0 18 18" aria-hidden="true">
         {was && <g key={was} className="was">{MARKS[was]}</g>}
         <g key={m} className="now">{MARKS[m]}</g>
@@ -483,9 +483,9 @@ export { messageTime };
  * `breaks` keeps single line breaks, for your own messages, which you wrote line by line.
  */
 /** A job's status on its row, or a pause while its AI's plan has run out and it waits for the reset. */
-export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
+export function JobMark({ t, usage, tip }: { t: Task; usage: Snapshot['usage']; tip?: string }) {
   const until = pausedUntil(t, usage);
-  if (!until) return <StatusIcon of={t.id} status={t.status} mark={markOf(t, Date.now())} />;
+  if (!until) return <StatusIcon of={t.id} status={t.status} mark={markOf(t, Date.now())} tip={tip} />;
   return <StatusIcon of={t.id} status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 

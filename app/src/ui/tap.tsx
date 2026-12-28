@@ -125,7 +125,7 @@ export function Undo({ chat, at, className = '' }: { chat: string; at: number; c
 }
 
 /** A button that waits two seconds with Undo, then sends (see the top of this file). Drawn as `className` says otherwise. */
-export function TapButton({ tap, className, children, sending, disabled, tip }: { tap: Tap; className: string; children: ReactNode; sending?: ReactNode; disabled?: boolean; tip?: string }) {
+export function TapButton({ tap, className, children, sending, disabled, tip, label }: { tap: Tap; className: string; children: ReactNode; sending?: ReactNode; disabled?: boolean; tip?: string; /** Its full words, when the button shows fewer. */ label?: string }) {
   const { at, going, busy } = useTap(tap.chat, tap.key, tap.label);
   const small = /\bsmall\b/.test(className);
   return (
@@ -134,6 +134,7 @@ export function TapButton({ tap, className, children, sending, disabled, tip }: 
         type="button"
         className={className + (at ? ' tap-held' : '')}
         data-tap={idOf(tap)}
+        aria-label={label}
         data-tip={at ? undefined : tip}
         disabled={disabled || busy}
         aria-disabled={at ? true : undefined}
