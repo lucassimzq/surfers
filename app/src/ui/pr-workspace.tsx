@@ -6,7 +6,7 @@ import { autofixLabel, autoMergeLabel, checkCounts, reviewVerdict, took } from '
 import { api, apiFor } from './api';
 import { forgetIn, getActiveRemote, onForgetProfile, scoped } from './active-remote';
 import type { Ctx } from './App';
-import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenArtifact } from './artifact-window';
+import { PR_VIEW, closeArtifact, openNow, openPrView, prViewOf, setArtifactMode, useOpenArtifact } from './artifact-window';
 import { fitSplitWidth } from './artifact-place';
 import { useEscape } from './escape';
 import { copyToast, openMenuUnder, toast, toastError, type MenuItem } from './menu';
@@ -64,8 +64,7 @@ export function togglePrWorkspace(chat: string) {
 
 /** Whether the workspace is open beside this chat (the pill shows pressed). */
 export function usePrWorkspaceOpen(chat: string): boolean {
-  const o = useOpenArtifact();
-  return o?.id === PR_VIEW && o.chat === chat;
+  return prViewOf(useOpenArtifact())?.chat === chat;
 }
 
 /** A request to the crew member that works on it, as a tap (tap.tsx): in a task's chat, or as a thread reply to its bot. */
@@ -145,8 +144,8 @@ function useLoad<T>(key: string | null, load: () => Promise<T>, kept?: Map<strin
  * ones, which + adds as tabs. tasks: whose work not in a pull request shows too.
  */
 export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; group?: string; tasks: Task[]; ask: AskCrew }) {
-  const o = useOpenArtifact();
-  if (!o || o.id !== PR_VIEW || o.chat !== props.chat) return null;
+  const o = prViewOf(useOpenArtifact());
+  if (!o || o.chat !== props.chat) return null;
   return <Workspace key={props.chat} {...props} mode={o.mode === 'full' ? 'full' : 'split'} />;
 }
 

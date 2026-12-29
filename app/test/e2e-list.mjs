@@ -12,6 +12,7 @@ import path from 'node:path';
 export const E2E = {
   'ai-account': { covers: ['ui/agents.tsx', 'ui/connect-stage.ts', 'shared/ai-account.ts', 'server/sign-in-errors.ts'] },
   'artifact-window': { covers: ['ui/artifact-window.tsx', 'ui/artifact-place.ts', 'ui/artifact.tsx', 'shared/artifact-notes.ts', 'shared/page-frame.ts'] },
+  'artifact-close': { covers: ['ui/artifact-window.tsx', 'ui/pr-workspace.tsx', 'ui/App.tsx'] },
   attach: { covers: ['ui/attach.tsx', 'ui/sent-previews.ts'] },
   'box-room': { covers: ['ui/ui.tsx', 'ui/box-motion.ts', 'ui/editor.tsx'] },
   'box-grow': { covers: ['ui/box-motion.ts', 'ui/editor.tsx', 'ui/attach.tsx'], alone: true },

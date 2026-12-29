@@ -1,7 +1,8 @@
 // The artifact viewer on the fake engine in Chromium: slides into the resizable right split panel without stealing
 // focus from the chat composer, switches to draggable/resizable Picture in Picture, takes pinned notes and sends them
 // as one message, goes full screen (over the chat area, the sidebar kept), swaps in v2, and closes on Esc. Pressing a card opens
-// it full screen first: Minimize (or Esc) drops it to the split panel, and the next Esc closes it.
+// it full screen first: Dock to right moves it to the split panel, and Esc or Close closes it from either.
+// (What closing brings back, and docking without a reload, for every kind: artifact-close-e2e.mjs.)
 // Run: npm run build && node test/artifact-window-e2e.mjs   (or make artifact-window-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -55,7 +56,7 @@ try {
   assert.equal(await box.innerText(), 'still typing smoothly', 'composer kept focus while the artifact arrived');
   await box.fill('');
 
-  // A click opens it filling the chat area, with the sidebar kept; Minimize puts it in the split panel.
+  // A click opens it filling the chat area, with the sidebar kept; Dock to right puts it in the split panel.
   await card0.click();
   const full0 = page.locator('.aw.aw-full[aria-label="Server routing mock"]');
   await full0.waitFor();
@@ -63,7 +64,7 @@ try {
   const fullBox0 = await full0.boundingBox();
   const sideRect = await page.locator('.side').boundingBox();
   assert.ok(Math.abs(fullBox0.x - (sideRect.x + sideRect.width)) <= 1, `full screen starts where the sidebar ends: ${fullBox0.x} vs ${sideRect.x + sideRect.width}`);
-  await full0.getByRole('button', { name: /Minimize/ }).click();
+  await full0.getByRole('button', { name: 'Dock to right' }).click();
   const split = page.locator('.aw.aw-split[aria-label="Server routing mock"]');
   await split.waitFor();
   assert.equal(await page.locator('.fv-dim').count(), 0, 'no dimmed viewer');
@@ -110,7 +111,7 @@ try {
   assert.ok(Math.abs(up.y - (left.y + 30)) < 3 && Math.abs(up.y + up.height - (left.y + left.height)) < 3, 'top moves, bottom stays');
 
   // Dock back to split panel, test Comment pins and sending notes.
-  await pip.getByRole('button', { name: 'Dock to side panel' }).click();
+  await pip.getByRole('button', { name: 'Dock to right' }).click();
   await split.waitFor();
   const frame = page.frameLocator('.aw iframe');
   await frame.locator('button', { hasText: 'Save' }).first().waitFor();
@@ -157,7 +158,7 @@ try {
   assert.match(said, /On the "Save" button: Call it Apply/);
   assert.equal(await split.locator('.aw-pin').count(), 0, 'pins clear after sending');
 
-  // True Full Screen covers the entire app window; Esc returns to split.
+  // True Full Screen covers the entire app window; Esc closes it, also when it came from the split.
   await split.getByRole('button', { name: 'Full screen' }).click();
   const full = page.locator('.aw.aw-full[aria-label="Server routing mock"]');
   await full.waitFor();
@@ -167,6 +168,9 @@ try {
   const sideNow = await page.locator('.side').boundingBox();
   assert.ok(Math.abs(fullBox.x - (sideNow.x + sideNow.width)) <= 1 && fullBox.y === 0 && Math.abs(fullBox.x + fullBox.width - 1280) <= 0.5 && fullBox.height === 820, `full screen fills the chat area: ${JSON.stringify(fullBox)}`);
   await page.keyboard.press('Escape');
+  await page.locator('.aw').waitFor({ state: 'detached' });
+  await page.locator('.artifact-card.art-card').last().click();
+  await full.getByRole('button', { name: 'Dock to right' }).click();
   await split.waitFor();
 
   // A new version of the same title swaps in, in place.
@@ -179,15 +183,16 @@ try {
   await page.keyboard.press('Escape');
   await split.waitFor({ state: 'detached' });
 
-  // Pressing a card always opens full screen, with a spelled-out Minimize instead of the expand icon.
+  // Pressing a card always opens full screen, with a spelled-out Dock to right instead of the expand icon.
   const card = page.locator('.artifact-card.art-card').last();
   await card.click();
   await full.waitFor();
   await page.waitForTimeout(300);
   const fb = await full.boundingBox();
   assert.ok(Math.abs(fb.x - (sideNow.x + sideNow.width)) <= 1 && fb.y === 0 && fb.height === 820, `press opens it over the chat area: ${JSON.stringify(fb)}`);
-  const min = full.getByRole('button', { name: 'Minimize' });
-  assert.equal(await min.innerText(), 'Minimize');
+  const min = full.getByRole('button', { name: 'Dock to right' });
+  assert.equal(await min.innerText(), 'Dock to right');
+  assert.equal(await min.getAttribute('data-tip'), 'Dock to right');
   assert.equal(await full.getByRole('button', { name: 'Full screen' }).count(), 0, 'no expand icon in full screen');
   // Every header icon is centred in its button, and every button is centred on the header's line.
   const centring = await full.locator('.aw-head').evaluate((head) => {
@@ -207,19 +212,17 @@ try {
     await page.screenshot({ path: path.join(shots, `artifact-full-head-${scheme}.png`), clip: { x: 760, y: 0, width: 520, height: 46 } });
   }
   await page.emulateMedia({ colorScheme: 'light' });
-  // Minimize drops it into the split panel beside the chat, with focus there, so one Esc then closes it.
+  // Dock to right drops it into the split panel beside the chat, with focus there, so one Esc then closes it.
   await min.click();
   await split.waitFor();
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.aw-split')), true, 'focus moved into the split panel');
   await page.keyboard.press('Escape');
   await split.waitFor({ state: 'detached' });
-  // Esc from full screen also minimizes first, then closes.
+  // Esc from full screen closes it, with nothing left on the right.
   await card.click();
   await full.waitFor();
   await page.keyboard.press('Escape');
-  await split.waitFor();
-  await page.keyboard.press('Escape');
-  await split.waitFor({ state: 'detached' });
+  await page.locator('.aw').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
   console.log('artifact window e2e passed; screenshots in', shots);
 } finally {

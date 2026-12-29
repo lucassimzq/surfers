@@ -347,6 +347,38 @@ try {
   await side.getByText('Officeside crew 2').first().click();
   ok(true, 'the PR viewer shows each profile its own files, at the file you had open');
 
+  // 7c. An artifact open in both: docked in Personal, full screen in Work. Each comes back the way it was, and closing
+  // Work's closes it there only.
+  const made = async (m, mark) => {
+    await m.api('POST', `/api/projects/${id.project1}/messages`, { text: `make an artifact called "${mark} page"` });
+    await until(mark + ' page', async () => (await m.state()).messages.some((x) => x.role === 'artifact'), 20_000);
+  };
+  await made(personal, 'Homeside'), await made(work, 'Officeside');
+  const openPage = async (mark) => {
+    await side.getByText(`${mark} project 1`).first().click();
+    const card = page.locator('.main .artifact-card').filter({ hasText: `${mark} page` }).first();
+    await card.waitFor();
+    await card.evaluate((el) => el.click());
+    await page.locator('.aw.aw-full').waitFor();
+  };
+  await go('Work'), await openPage('Officeside');
+  await go('Personal'), await openPage('Homeside');
+  await page.locator('.aw').getByRole('button', { name: 'Dock to right' }).click();
+  await page.locator('.aw.aw-split').waitFor();
+  await go('Work');
+  await page.locator('.aw.aw-full[aria-label="Officeside page"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.aw').waitFor({ state: 'detached' });
+  await go('Personal');
+  await page.locator('.aw.aw-split[aria-label="Homeside page"]').waitFor();
+  await page.locator('.aw').getByRole('button', { name: 'Close' }).click();
+  await page.locator('.aw').waitFor({ state: 'detached' });
+  await go('Work');
+  assert.equal(await page.locator('.aw').count(), 0);
+  await mixed('an artifact open in both');
+  await side.getByText('Officeside crew 2').first().click();
+  ok(true, 'an artifact open in each profile comes back docked or full screen as it was, and closes there only');
+
   // 8. Personal's computer goes offline while you are in it, and comes back: today's offline screen, then your place.
   await go('Personal');
   await side.getByText('Homeside project 2').first().click();

@@ -32,7 +32,7 @@ import { ComputerPane } from './pane';
 import { resetComputersForAccount } from './computers';
 import { CHAT_MIN_W, Head, PANEL_W, SidePanel, WorkButton, panelTabs, type Column, type PanelTab } from './frame';
 import type { DetailsPage } from './details';
-import { closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
+import { closeArtifact, dockedOf, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
 import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
@@ -320,10 +320,11 @@ export function App() {
     [sideW],
   );
   const openArt = useOpenArtifact();
-  const artMode = openArt?.mode ?? null;
+  // What stands on the right, also while an artifact opened full screen covers it.
+  const docked = dockedOf(openArt);
   useEffect(() => {
-    if (artMode === 'split') setGroupPanelOpen(false);
-  }, [artMode]);
+    if (docked) setGroupPanelOpen(false);
+  }, [docked?.key]);
   useEffect(() => {
     remember(WORK_KEY, column.work ? null : 'away');
   }, [column.work]);
@@ -744,7 +745,7 @@ export function App() {
     setGroupPanelOpen((open) => {
       if (!open) {
         setThreadId(null);
-        if (artMode === 'split') closeArtifact();
+        if (docked) closeArtifact();
       }
       return !open;
     });
@@ -769,7 +770,9 @@ export function App() {
   const columnOpen = column.details || (hasWork && (narrow ? column.peek : column.work));
   const columnTab: PanelTab = column.details || !hasWork ? 'details' : 'work';
   // An artifact or the changes stand in the column's place. It is back by itself once they close.
-  const columnAway = artMode === 'split';
+  // One docked in another crew's chat waits there, and leaves this one's column alone.
+  const dockedHere = (chat: string) => chat === 'lead:' + project?.id || !!snap?.tasks.some((t) => t.projectId === project?.id && chat === 'task:' + t.id);
+  const columnAway = !!docked && dockedHere(docked.chat);
   const showWork = () => {
     if (columnAway) closeArtifact();
     setTaskComputerFor(null);
@@ -950,10 +953,10 @@ export function App() {
   // An open task takes the chat's place (owner's pick 2026-12-07, after Qoder's task list on the left): one chat,
   // one header and one message box on screen, never a task in half the window beside its crew's chat. The crew's
   // name in the sidebar, Back or Esc go back to its chat. An artifact the crew's own chat opened keeps the chat.
-  const leadArtOpen = !!project && !group && artMode === 'split' && openArt?.chat === 'lead:' + project.id;
+  const leadArtOpen = !!project && !group && docked?.chat === 'lead:' + project.id;
   const focusTask = !browser && !leadArtOpen && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
   // What the task made sits beside it, where the task's own computer view would be.
-  const taskArtOpen = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
+  const taskArtOpen = !!focusTask && docked?.chat === 'task:' + focusTask;
   useEffect(() => {
     if (taskArtOpen) setTaskComputerFor(null);
   }, [taskArtOpen]);
@@ -1143,7 +1146,7 @@ export function App() {
         return;
       }
       // The task takes the chat's place. An artifact the crew's own chat had open beside it goes with the chat.
-      if (id && artMode === 'split' && openArt?.chat.startsWith('lead:')) closeArtifact();
+      if (id && docked?.chat.startsWith('lead:')) closeArtifact();
       setTaskId(id);
       setTaskComputerFor(id && opts?.computer ? id : null);
       // Over the chat, the column makes way for what you opened.
@@ -1597,7 +1600,7 @@ export function App() {
   ].filter(Boolean).join(' · ');
   // One button at one place, open or closed: right after the traffic lights. With the sidebar closed, a full screen
   // artifact or PR (drawn on the page itself, over the whole app) covers that place, so the button goes on top of it.
-  const toggleOver = sideClosed && artMode === 'full';
+  const toggleOver = sideClosed && openArt?.mode === 'full';
   const sideToggle = (
     <button
       type="button"

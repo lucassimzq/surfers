@@ -119,7 +119,7 @@ try {
     await frame.locator('#leave').click();
     await win.waitForTimeout(500);
     assert.ok(!asked.includes('/away'), 'the frame stayed on its own address');
-    await win.locator('.aw').getByRole('button', { name: 'Minimize' }).click();
+    await win.locator('.aw').getByRole('button', { name: 'Dock to right' }).click();
     await win.locator('.aw.aw-split').getByRole('button', { name: 'Close' }).click();
     await win.locator('.aw').waitFor({ state: 'detached' });
   }
