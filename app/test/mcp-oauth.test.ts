@@ -283,6 +283,69 @@ describe('MCP gallery', () => {
   });
 });
 
+/** Here and not in accounts.test.ts, because test files run side by side and a sign-in listens on a fixed port. */
+describe('two sign-ins of one app', () => {
+  let work: FakeOAuth;
+  let restore: () => void;
+  beforeEach(async () => {
+    const { CATALOG } = await import('../src/server/mcp-catalog');
+    const notion = CATALOG.find((e) => e.id === 'notion')!;
+    const real = notion.url;
+    restore = () => void (notion.url = real);
+    work = await startFakeOAuth();
+    notion.url = fake.url;
+    const a = await api('POST', '/api/mcp-catalog/notion');
+    await browser(a.url);
+    home = a.server.id;
+    await until(async () => (await server(home)).status === 'connected');
+    notion.url = work.url;
+    second = await api('POST', '/api/mcp-catalog/notion', { account: 'Work', current: 'Home' });
+  });
+  afterEach(async () => {
+    restore();
+    await work.close();
+  });
+  let home: string;
+  let second: { server: { id: string }; url: string };
+  const token = (key: string) => app.mcp.relayTarget(key)!.token();
+
+  it('each has its own address and token, and signing out of one keeps the other', async () => {
+    const id = second.server.id;
+    expect(await server(home)).toMatchObject({ name: 'Notion Home', status: 'connected' });
+    await browser(second.url);
+    expect(await until(async () => (await server(id)).status === 'connected' && server(id))).toMatchObject({ name: 'Notion Work', key: 'notion-work' });
+    const [a, b] = [await token('notion-home'), await token('notion-work')];
+    expect(a).not.toBe(b);
+    expect(app.mcp.relayTarget('notion-home')!.url).toBe(fake.url);
+    expect(app.mcp.relayTarget('notion-work')!.url).toBe(work.url);
+    await api('POST', `/api/mcp/${id}/sign-out`);
+    expect(await token('notion-home')).toBe(a);
+    // Signing in again is about that account alone.
+    const again = await api('POST', '/api/mcp-catalog/notion', { server: id });
+    expect(again.server.id).toBe(id);
+    await browser(again.url);
+    await until(async () => (await server(id)).status === 'connected');
+    expect(await token('notion-home')).toBe(a);
+    expect((await api('GET', '/api/state')).mcpServers).toHaveLength(2);
+  });
+
+  it('one that cannot start leaves nothing behind', async () => {
+    const { CATALOG } = await import('../src/server/mcp-catalog');
+    CATALOG.find((e) => e.id === 'notion')!.url = 'http://127.0.0.1:1/mcp';
+    await expect(api('POST', '/api/mcp-catalog/notion', { account: 'Third' })).rejects.toMatchObject({ status: 502 });
+    expect((await api('GET', '/api/state')).mcpServers.map((s: any) => s.name)).toEqual(['Notion Home', 'Notion Work']);
+    expect(await server(home)).toMatchObject({ status: 'connected' });
+  });
+
+  it('one you cancel leaves everything as it was', async () => {
+    await api('POST', `/api/mcp/${second.server.id}/sign-in/cancel`);
+    const all = (await api('GET', '/api/state')).mcpServers;
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ id: home, name: 'Notion', key: 'notion', status: 'connected' });
+    expect(all[0].account).toBeUndefined();
+  });
+});
+
 describe('Google refusing a sign-in', () => {
   it('says what to set up in Google Cloud instead of showing the 401 body', async () => {
     const http = await import('node:http');

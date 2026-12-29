@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, BackgroundJob, Effort, Message, Project, RunHealth, Task } from '../shared/types';
+import { serversNamed } from '../shared/app-accounts';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { accountLine, needsNewKey } from '../shared/ai-account';
@@ -2598,7 +2599,10 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
   const [typing, setTyping] = useState(false);
   const [path, setPath] = useState(a.path || '');
   const send = (body: object) => ctx.run(() => api('POST', `/api/access/${m.id}`, body));
-  const server = a.kind === 'app' ? (ctx.snap.mcpServers || []).find((s) => s.name.toLowerCase().includes((a.app || '').toLowerCase()) || (a.app || '').toLowerCase().includes(s.name.toLowerCase())) : undefined;
+  // Each of the app's accounts it doesn't have yet, so you pick which one it gets.
+  const fits = a.kind === 'app' ? serversNamed(a.app, ctx.snap.mcpServers || []) : [];
+  const off = fits.filter((s) => !project.mcp?.includes(s.id));
+  const servers = off.length ? off : fits;
   const chosen = async (f: { path: string; name: string; isGit: boolean }) => (f.isGit ? void (await send({ path: f.path })) : setFolder(f));
   const pick = async () => {
     if (!ctx.acc.canPickFolder) return setTyping(true);
@@ -2678,7 +2682,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
         ) : (
           <span className="answers">
             {a.kind === 'folder' && <button className="btn" onClick={() => void pick()}>Choose folder…</button>}
-            {a.kind === 'app' && (server ? <button className="btn" onClick={() => void send({ mcp: server.id })}>Turn on {server.name}</button> : <button className="btn" onClick={() => ctx.openSettings('mcp')}>Connect…</button>)}
+            {a.kind === 'app' && (servers.length ? servers.map((s) => <button key={s.id} className="btn" onClick={() => void send({ mcp: s.id })}>Turn on {fits.length > 1 ? s.account || s.name : s.name}</button>) : <button className="btn" onClick={() => ctx.openSettings('mcp')}>Connect…</button>)}
             {a.kind === 'computer' && (project.computer ? <button className="btn" onClick={() => void send({ computer: project.computer })}>Use its computer</button> : <button className="btn" onClick={() => ctx.openSettings('computers')}>Set up a sandbox…</button>)}
             {a.kind === 'images' && <button className="btn" onClick={() => void send({})}>Turn on images</button>}
             <button className="btn quiet" onClick={() => void send({ give: false })}>Not now</button>

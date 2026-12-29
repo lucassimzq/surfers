@@ -10,6 +10,7 @@
 import path from 'node:path';
 
 export const E2E = {
+  accounts: { covers: ['ui/app-accounts.tsx', 'ui/mcp-gallery.tsx', 'ui/settings.tsx', 'shared/app-accounts.ts', 'server/accounts.ts', 'server/mcp.ts', 'server/grafana-mcp.ts'] },
   'ai-account': { covers: ['ui/agents.tsx', 'ui/connect-stage.ts', 'shared/ai-account.ts', 'server/sign-in-errors.ts'] },
   'artifact-window': { covers: ['ui/artifact-window.tsx', 'ui/artifact-place.ts', 'ui/artifact.tsx', 'shared/artifact-notes.ts', 'shared/page-frame.ts'] },
   attach: { covers: ['ui/attach.tsx', 'ui/sent-previews.ts'] },

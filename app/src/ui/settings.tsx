@@ -21,7 +21,10 @@ import { confirmFirst, copyText, onMenu, toast, copyToast } from './menu';
 import { LoadFailed, useLoaded } from './load-failed';
 import { SavedMark, useSaved } from './saved-mark';
 import { AgentMark } from './agents';
-import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
+import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, canAddAnother, useCatalog, type AddKind } from './mcp-gallery';
+import { LimitPick, OwnAccountSheet, limitWord } from './app-accounts';
+import { ACCOUNT_MAX, accountsOf, appGroups, appName, limitOf, toolRule, type AppGroup } from '../shared/app-accounts';
+import { safeHost } from '../shared/safe-host';
 import { Foam } from './surf';
 import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
 import { setTheme, themeMode, type ThemeMode } from './theme';
@@ -322,12 +325,28 @@ function useSecretsSet(servers: McpServer[]) {
   return set;
 }
 
+/** Where an account is, to tell it from its app's others. */
+const placeOf = (s: McpServer) => s.address || safeHost(s.url) || undefined;
+
+/** An app with several accounts: its name over them, and + for one more. */
+function AppHead({ g, onAnother }: { g: AppGroup; onAnother: () => void }) {
+  return (
+    <div className="grow acct-head" data-app={g.name}>
+      <Mono name={g.name} id={g.servers[0].catalogId} size="sm" />
+      <RowName title={g.name} />
+      <button type="button" className="iconbtn" aria-label={`Add another ${g.name} account`} data-tip="Add another account" onClick={onAnother}><Icon name="plus" size={14} /></button>
+    </div>
+  );
+}
+
 type McpView = 'home' | string | 'new' | `own:${AddKind}` | `setup:${string}`;
 
 function McpSettings({ ctx }: { ctx: Ctx }) {
   const servers = ctx.snap.mcpServers || [];
   const [sel, setSel] = useState<McpView>('home');
-  const [sheet, setSheet] = useState<{ entry: McpCatalogEntry | null; serverId?: string; form?: boolean } | null>(null);
+  const [sheet, setSheet] = useState<{ entry: McpCatalogEntry | null; serverId?: string; form?: boolean; another?: McpServer[] } | null>(null);
+  /** Another account of a server you added yourself. */
+  const [own, setOwn] = useState<McpServer | null>(null);
   const { cat } = useCatalog();
   // When no servers are connected yet and at home, go straight to the spacious list + gallery CTA.
   const view: McpView = sel === 'home' && servers.length === 0 ? 'new' : sel;
@@ -335,11 +354,19 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
   const saved = useSecretsSet(servers);
   const entryOf = (id: string) => cat?.entries.find((e) => e.id === id);
   const pick = (e: McpCatalogEntry) => {
-    const had = servers.find((s) => s.catalogId === e.id);
+    const have = servers.filter((s) => s.catalogId === e.id);
+    // Pressing an app you have means you want a second account of it.
+    if (canAddAnother(e, have)) return setSheet({ entry: e, form: !!e.form, another: have });
+    const had = have[0];
     if (had?.status === 'connected') return setSel(had.id);
     if (e.auth === 'google' && !cat?.googleRelay) return setSel(`setup:${e.id}`);
     if (e.auth === 'later') return setSel(`setup:${e.id}`);
-    setSheet({ entry: e, form: !!e.form });
+    setSheet({ entry: e, form: !!e.form, serverId: had?.id });
+  };
+  const addAnother = (s: McpServer) => {
+    const e = s.catalogId ? entryOf(s.catalogId) : undefined;
+    if (e) setSheet({ entry: e, form: !!e.form, another: accountsOf(s, servers) });
+    else if (!s.catalogId) setOwn(s);
   };
   const setupEntry = view.startsWith('setup:') ? entryOf(view.slice(6)) : undefined;
   return (
@@ -353,6 +380,7 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
           onBack={() => setSel('home')}
           onRemoved={() => setSel('home')}
           onSignIn={() => setSheet({ entry: current.catalogId ? entryOf(current.catalogId) || null : null, serverId: current.id })}
+          onAnother={current.auth === 'github' || accountsOf(current, servers).length > 1 ? undefined : () => addAnother(current)}
         />
       ) : view.startsWith('own:') ? (
         <AddServer key={view} ctx={ctx} initial={view.slice(4) as AddKind} onBack={() => setSel('new')} onAdded={(id) => setSel(id)} />
@@ -388,11 +416,11 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
               </button>
             </div>
             <div className="group">
-              {servers.map((s) => (
+              {appGroups(servers).flatMap((g) => (g.servers.length > 1 ? [<AppHead key={g.key} g={g} onAnother={() => addAnother(g.servers[0])} />] : []).concat(g.servers.map((s) => (
                 <button
                   key={s.id}
                   type="button"
-                  className="grow mcp-home-row"
+                  className={'grow mcp-home-row' + (g.servers.length > 1 ? ' acct-row' : '')}
                   onClick={() => setSel(s.id)}
                   onContextMenu={onMenu(() => [
                     ...(s.auth === 'oauth' ? [{ label: 'Sign in again', run: () => setSheet({ entry: s.catalogId ? entryOf(s.catalogId) || null : null, serverId: s.id }) }] : []),
@@ -402,12 +430,12 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
                   ])}
                   data-mcp={s.name}
                 >
-                  {s.catalogId ? <Mono name={s.name} id={s.catalogId} size="sm" /> : <span className={'cm-dot ' + dotClass(s)} />}
-                  <RowName title={s.name} />
-                  <span className={'sr-v' + (dotClass(s) === 'need' ? ' sr-warn' : dotClass(s) === 'bad' ? ' bad' : '')}>{statusText(s)}</span>
+                  {g.servers.length > 1 ? null : s.catalogId ? <Mono name={s.name} id={s.catalogId} size="sm" /> : <span className={'cm-dot ' + dotClass(s)} />}
+                  {g.servers.length > 1 ? <RowName title={s.account || s.name} help={placeOf(s)} /> : <RowName title={s.name} />}
+                  <span className={'sr-v' + (dotClass(s) === 'need' ? ' sr-warn' : dotClass(s) === 'bad' ? ' bad' : '')}>{[limitWord(s), statusText(s)].filter(Boolean).join(' · ')}</span>
                   <Icon name="fwd" size={14} className="faint" />
                 </button>
-              ))}
+              ))))}
             </div>
             <FoundBanner ctx={ctx} />
             <CliBridgeCard />
@@ -419,11 +447,14 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
           key={'form' + sheet.entry.id}
           ctx={ctx}
           entry={sheet.entry}
+          serverId={sheet.serverId}
+          another={sheet.another}
           onClose={() => setSheet(null)}
-          onCloud={() => setSheet({ entry: sheet.entry })}
+          onCloud={() => setSheet({ entry: sheet.entry, serverId: sheet.serverId, another: sheet.another })}
           onDone={(id) => {
+            const more = !!sheet.another;
             setSheet(null);
-            setSel(id);
+            setSel(more ? 'home' : id);
           }}
         />
       ) : sheet && (
@@ -432,10 +463,27 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
           ctx={ctx}
           entry={sheet.entry}
           serverId={sheet.serverId}
+          another={sheet.another}
           onClose={() => setSheet(null)}
           onDone={(id) => {
+            const more = !!sheet.another;
             setSheet(null);
-            setSel(id);
+            setSel(more ? 'home' : id);
+          }}
+        />
+      )}
+      {own && (
+        <OwnAccountSheet
+          from={own}
+          have={accountsOf(own, servers)}
+          onClose={() => setOwn(null)}
+          onDone={() => {
+            setOwn(null);
+            setSel('home');
+          }}
+          onSignIn={(id) => {
+            setOwn(null);
+            setSheet({ entry: null, serverId: id, another: accountsOf(own, servers) });
           }}
         />
       )}
@@ -512,7 +560,33 @@ function removeSecret(s: McpServer, label: string, run: () => Promise<unknown>) 
   });
 }
 
-function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: string; saved: boolean; onSave: (v: string) => Promise<boolean>; onRemove?: () => void; placeholder?: string }) {
+/** An account's name, changed in place. */
+function NameRow({ s, onSave }: { s: McpServer; onSave: (v: string) => Promise<boolean> }) {
+  const [v, setV] = useState<string | null>(null);
+  const save = async () => {
+    if (!v?.trim()) return;
+    if (v.trim() === s.account || (await onSave(v))) setV(null);
+  };
+  if (v === null)
+    return (
+      <div className="grow" data-account-name>
+        <span className="lbl">Name</span>
+        <span style={{ flex: 1, fontSize: 14 }}>{s.account}</span>
+        <button className="btn small quiet" onClick={() => setV(s.account || '')}>Rename</button>
+      </div>
+    );
+  return (
+    <div className="grow" data-account-name>
+      <label className="lbl" htmlFor="acct-name">Name</label>
+      <input id="acct-name" className="set-field" autoFocus value={v} maxLength={ACCOUNT_MAX} autoComplete="off" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? void save() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setV(null)))} />
+      <button className="btn small quiet" onClick={() => setV(null)}>Cancel</button>
+      <button className="btn small" disabled={!v.trim()} onClick={() => void save()}>Save</button>
+    </div>
+  );
+}
+
+/** `plain`: a label in words rather than a variable's name. `shown`: a value that is no secret, like an address. */
+function SecretRow({ label, saved, onSave, onRemove, placeholder, plain = label === 'Token', shown }: { label: string; plain?: boolean; shown?: string; saved: boolean; onSave: (v: string) => Promise<boolean>; onRemove?: () => void; placeholder?: string }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState('');
   const save = async () => {
@@ -525,10 +599,10 @@ function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: str
   if (editing)
     return (
       <div className="grow">
-        <span className="lbl mono" style={{ fontSize: 13 }}>{label}</span>
+        <span className={'lbl' + (plain ? '' : ' mono')} style={plain ? undefined : { fontSize: 13 }}>{label}</span>
         <input
           autoFocus
-          type="password"
+          type={shown ? 'text' : 'password'}
           placeholder={placeholder || 'Value'}
           value={v}
           onChange={(e) => setV(e.target.value)}
@@ -541,8 +615,8 @@ function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: str
     );
   return (
     <div className="grow">
-      <span className={'lbl' + (label === 'Token' ? '' : ' mono')} style={label === 'Token' ? undefined : { fontSize: 13 }}>{label}</span>
-      <span style={{ flex: 1, color: 'var(--ink2)', fontSize: 14 }}>{saved ? `Saved in ${vault('Keychain')}` : 'Not set'}</span>
+      <span className={'lbl' + (plain ? '' : ' mono')} style={plain ? undefined : { fontSize: 13 }}>{label}</span>
+      <span style={{ flex: 1, minWidth: 0, color: shown ? 'var(--ink)' : 'var(--ink2)', fontSize: 14, overflowWrap: 'anywhere' }}>{shown ? shown : saved ? `Saved in ${vault('Keychain')}` : 'Not set'}</span>
       {saved && onRemove && <button className="btn small quiet" onClick={onRemove}>Remove</button>}
       <button className={'btn small' + (saved ? ' quiet' : '')} onClick={() => setEditing(true)}>{saved ? 'Change' : 'Add'}</button>
     </div>
@@ -551,7 +625,10 @@ function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: str
 
 const SHOWN = 12;
 
-function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx; s: McpServer; saved: string[]; onBack: () => void; onRemoved: () => void; onSignIn: () => void }) {
+/** Grafana's settings by what they are, not by the names its server reads them under. */
+const GRAFANA_LABEL: Record<string, string> = { GRAFANA_URL: 'Address', GRAFANA_SERVICE_ACCOUNT_TOKEN: 'Token', GRAFANA_USERNAME: 'Username', GRAFANA_PASSWORD: 'Password', GRAFANA_ORG_ID: 'Org ID' };
+
+function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn, onAnother }: { ctx: Ctx; s: McpServer; saved: string[]; onBack: () => void; onRemoved: () => void; onSignIn: () => void; onAnother?: () => void }) {
   const patch = (b: object) => ctx.run(() => api('PATCH', `/api/mcp/${s.id}`, b));
   const [url, setUrl] = useState(s.url || '');
   const [cmd, setCmd] = useState(commandLine(s));
@@ -574,7 +651,9 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
   const waiting = s.signIn?.state === 'waiting';
   const tools = useMemo(() => s.tools.filter((t) => !q || (t.name + ' ' + t.description).toLowerCase().includes(q.toLowerCase())), [s.tools, q]);
   const shown = all || q ? tools : tools.slice(0, SHOWN);
-  const asks = s.tools.filter((t) => (s.rules[t.name] || s.newTools) === 'ask').length;
+  const asks = s.tools.filter((t) => toolRule(s, t.name) === 'ask').length;
+  const limit = limitOf(s);
+  const grafana = s.catalogId === 'grafana' && s.kind === 'local';
   return (
     <div className="set-detail" data-mcp-detail={s.name}>
       <div className="set-narrow">
@@ -620,6 +699,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
         <div>
           <Cap info={s.kind === 'local' ? `Runs on this ${MAC}. Its secrets are passed to it as environment variables.` : s.auth === 'oauth' ? <>Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this {MAC}.</> : undefined}>Connection</Cap>
           <div className="group">
+            {s.account && <NameRow s={s} onSave={(account) => patch({ account })} />}
             {s.kind === 'remote' && s.auth ? (
               <>
                 <div className="grow" data-account>
@@ -665,7 +745,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
                   </div>
                 )}
               </>
-            ) : (
+            ) : grafana ? null : (
               <div className="grow">
                 <label className="lbl" htmlFor="mcp-cmd">Command</label>
                 <input id="mcp-cmd" className="mono" value={cmd} aria-invalid={cmdSaved.state === 'failed' || undefined} onChange={(e) => setCmd(e.target.value)} onBlur={saveCmd} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
@@ -673,9 +753,9 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               </div>
             )}
             {!s.auth && extraSecrets.map((k) => (
-              <SecretRow key={k} label={k} saved={saved.includes(k)} onSave={(v) => patch({ secrets: { [k]: v } })} onRemove={() => removeSecret(s, k, () => api('PATCH', `/api/mcp/${s.id}`, { secrets: { [k]: '' } }))} />
+              <SecretRow key={k} label={(grafana && GRAFANA_LABEL[k]) || k} plain={grafana && !!GRAFANA_LABEL[k]} shown={grafana && k === 'GRAFANA_URL' ? s.address : undefined} saved={saved.includes(k)} onSave={(v) => patch({ secrets: { [k]: v } })} onRemove={grafana && k !== 'GRAFANA_ORG_ID' ? undefined : () => removeSecret(s, k, () => api('PATCH', `/api/mcp/${s.id}`, { secrets: { [k]: '' } }))} />
             ))}
-            {s.auth ? null : newKey !== null ? (
+            {s.auth || grafana ? null : newKey !== null ? (
               <div className="grow">
                 <input autoFocus className="mono set-field" style={{ flex: '0 0 160px' }} placeholder={s.kind === 'local' ? 'NAME' : 'Header'} value={newKey} onChange={(e) => setNewKey(e.target.value)} />
                 <input className="set-field" type="password" placeholder="Value" value={newVal} onChange={(e) => setNewVal(e.target.value)} autoComplete="off" />
@@ -695,7 +775,13 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               </button>
             )}
           </div>
-                  </div>
+        </div>
+        <div>
+          <LimitPick value={limit} onPick={(l) => void patch({ limit: l })} />
+          {limit !== 'all' && s.tools.length > 0 && !s.tools.some((t) => t.readOnly) && (
+            <p className="muted set-note" data-unmarked>{appName(s)} doesn't say which of its tools only read, so {limit === 'read' ? 'all of them are blocked' : 'each one asks first'}.</p>
+          )}
+        </div>
         <div className="group">
           <SetRow title="Who can use it" info="Tasks only leaves out the crew member's own chat."><Select label="Use by" value={s.useBy} options={USE_BY_LABEL} onChange={(useBy) => void patch({ useBy })} /></SetRow>
           <SwitchRow title="On for new crew members" info="You can still turn it off for each one." on={s.onByDefault} onSet={(onByDefault) => patch({ onByDefault })} />
@@ -723,7 +809,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               <div className="grow" key={t.name} data-tool={t.name}>
                 <b className="mono set-tool">{t.name}</b>
                 <span className="set-tool-desc" title={t.description}>{t.description}</span>
-                <Select label={'Rule for ' + t.name} value={s.rules[t.name] || s.newTools} options={RULE_LABEL} onChange={(r) => void patch({ rules: { [t.name]: r } })} />
+                {toolRule(s, t.name) !== (s.rules[t.name] || s.newTools) ? <span className="sr-v acct-ruled">{limit === 'read' ? 'Blocked' : 'Asks first'}</span> : <Select label={'Rule for ' + t.name} value={s.rules[t.name] || s.newTools} options={RULE_LABEL} onChange={(r) => void patch({ rules: { [t.name]: r } })} />}
               </div>
             ))}
             {!q && !all && tools.length > SHOWN && (
@@ -731,6 +817,14 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
             )}
           </div>
         </div>
+        {onAnother && (
+          <div className="group">
+            <button type="button" className="grow set-li" onClick={onAnother} data-add-account>
+              <Icon name="plus" size={14} />
+              <span className="frow-name set-stack"><b>Add another account</b><span>Like prod next to non-prod</span></span>
+            </button>
+          </div>
+        )}
         <div className="row" style={{ gap: 8 }}>
           <button className="btn small quiet danger-text" onClick={() => removeServer(s, onRemoved)}>Remove {s.name}…</button>
         </div>
@@ -889,7 +983,7 @@ export function ProjectMcp({ ctx, project, bare }: { ctx: Ctx; project: Project;
   const on = new Set(project.mcp || []);
   const toggle = (id: string, v: boolean) =>
     void ctx.run(() => api('PATCH', `/api/projects/${project.id}`, { mcp: v ? [...on, id] : [...on].filter((x) => x !== id) }));
-  const asking = servers.filter((s) => on.has(s.id) && s.useBy !== 'lead' && (s.newTools === 'ask' || Object.values(s.rules).includes('ask')));
+  const asking = servers.filter((s) => on.has(s.id) && s.useBy !== 'lead' && (s.newTools === 'ask' || limitOf(s) === 'ask' || Object.values(s.rules).includes('ask')));
   return (
     <div data-project-mcp>
       <div className="gcap">
@@ -903,13 +997,18 @@ export function ProjectMcp({ ctx, project, bare }: { ctx: Ctx; project: Project;
             <button className="btn small quiet" onClick={() => ctx.openSettings('mcp')}>Add one</button>
           </div>
         )}
-        {servers.map((s) => (
-          <label className="grow" key={s.id} style={{ cursor: 'pointer' }} data-mcp-switch={s.name}>
-            <span className={'cm-dot ' + dotClass(s)} />
-            <span className="frow-name"><b>{s.name}</b><span>{USE_BY_LABEL[s.useBy]}</span></span>
+        {appGroups(servers).flatMap((g) => (g.servers.length > 1 ? [
+          <div className="grow acct-head" key={g.key} data-app={g.name}>
+            <Mono name={g.name} id={g.servers[0].catalogId} size="sm" />
+            <span className="frow-name"><b>{g.name}</b></span>
+          </div>,
+        ] : []).concat(g.servers.map((s) => (
+          <label className={'grow' + (g.servers.length > 1 ? ' acct-row' : '')} key={s.id} style={{ cursor: 'pointer' }} data-mcp-switch={s.name}>
+            {g.servers.length > 1 ? null : <span className={'cm-dot ' + dotClass(s)} />}
+            <span className="frow-name"><b>{g.servers.length > 1 ? s.account || s.name : s.name}</b><span>{[limitWord(s), s.useBy !== 'all' || g.servers.length < 2 ? USE_BY_LABEL[s.useBy] : '', g.servers.length > 1 && s.status !== 'connected' ? statusText(s) : ''].filter(Boolean).join(' · ')}</span></span>
             <input type="checkbox" className="cm-switch" aria-label={'Use ' + s.name} checked={on.has(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} />
           </label>
-        ))}
+        ))))}
       </div>
       {asking.length > 0 && (
         <p className="muted set-note" style={{ marginTop: 6 }}>

@@ -44,6 +44,7 @@ import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { maybeReaction, oneEmoji } from '../shared/reactions.js';
 import { REACT_NEWS, REACT_RULE } from './react-words.js';
+import { accountNews, accountPlace, accountRules, accountStep } from './accounts.js';
 import { Reactions, TurnReaction, type ReactChat } from './reactions.js';
 import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
@@ -1355,8 +1356,8 @@ export class Orchestrator {
     const m = this.mcp?.ruleFor(p, 'lead', name);
     if (!m) return undefined;
     if (m.rule === 'allow') return { allow: true };
-    if (m.rule === 'block') return { allow: false, message: `${m.tool} is blocked in Settings.` };
-    return { allow: false, message: `${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
+    if (m.rule === 'block') return { allow: false, message: m.why! };
+    return { allow: false, message: `${m.server.name}: ${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
   }
 
   /** One turn of a lead or a bot. Whatever goes wrong, it never stays looking busy. */
@@ -1428,20 +1429,22 @@ export class Orchestrator {
         return r;
       },
     };
+    const accounts = accountRules(this.mcp, p, 'lead');
+    const heardOf = accountNews(accounts, { sessionId: switched ? undefined : p.leadSessionId, accountsTold: p.accountsTold });
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
       ...(plain ? { fullTools: true } : {}),
       ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heard + base,
+      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heardOf.news + heard + base,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
       cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects) + REACT_RULE,
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
@@ -1474,6 +1477,7 @@ export class Orchestrator {
         p.leadStep = '';
       },
       onStep: (s, tool) => {
+        s = accountStep(this.mcp, s, tool);
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
         p.leadStep = s;
@@ -1513,6 +1517,7 @@ export class Orchestrator {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
       p.reactSession = res.sessionId;
+      p.accountsTold = heardOf.told;
     }
     this.halted.delete('lead:' + p.id);
     // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
@@ -2371,12 +2376,14 @@ export class Orchestrator {
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, t.model, t.effort);
     const handover = switched ? await this.handover(t, agent) : '';
+    const accounts = accountRules(this.mcp, p, 'task');
+    const heardOf = accountNews(accounts, { sessionId: switched ? undefined : t.sessionId, accountsTold: t.accountsTold });
     const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, {
       role: 'task',
       agent,
       agentKey: await this.agents?.key(agent),
       writeRoots: this.writeRoots(t),
-      prompt: handover + prompt,
+      prompt: handover + heardOf.news + prompt,
       // If its program can't open the earlier session any more, the new one starts from a short recap and the list.
       ...(!switched && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
       attachments: files,
@@ -2386,7 +2393,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + REACT_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -2442,6 +2449,7 @@ export class Orchestrator {
         }
       },
       onStep: (s, tool) => {
+        s = accountStep(this.mcp, s, tool);
         const marked = notes.step(tool);
         if (tool && !ONLY_LOOKS.test(tool)) this.editedAt.set(t.id, Date.now());
         if (card && makesNotes(tool)) cardStale = true;
@@ -2490,6 +2498,7 @@ export class Orchestrator {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
       t.reactSession = res.sessionId;
+      t.accountsTold = heardOf.told;
       // The handover went; the old AI's context size says nothing about the new session.
       if (switched) {
         delete t.handover;
@@ -3879,10 +3888,13 @@ export class Orchestrator {
       if (t.allowShell || mode === 'all') return { decision: 'allow' };
       return checkCommand(command, p.allowCommands, mode !== 'ask').safe ? { decision: 'allow' } : undefined;
     }
-    if (t.allowedTools?.includes(name)) return { decision: 'allow' };
+    // What you block or take away counts at once, also over an earlier "Allow for this task".
+    const gone = this.mcp?.takenAway(p, name);
+    if (gone) return { decision: 'deny', message: gone };
     const m = this.mcp?.ruleFor(p, 'task', name);
+    if (m?.rule === 'block') return { decision: 'deny', message: m.why! };
+    if (t.allowedTools?.includes(this.mcp?.toolNameNow(name) ?? name)) return { decision: 'allow' };
     if (m?.rule === 'allow') return { decision: 'allow' };
-    if (m?.rule === 'block') return { decision: 'deny', message: `${m.tool} is blocked in Settings.` };
     if (m?.rule === 'ask') return { decision: 'ask' };
     return !t.readOnly && (p.commands || DEFAULT_COMMANDS) === 'all' ? { decision: 'allow' } : undefined;
   }
@@ -3926,11 +3938,13 @@ export class Orchestrator {
     }
     const m = this.mcp?.ruleFor(p, 'task', name);
     const label = m ? `${m.server.name}: ${m.tool}` : name;
-    const detail = label + ' ' + JSON.stringify(input).slice(0, 300);
+    // For an app with several accounts, also where it goes: the name is yours, the address is the account's own.
+    const place = m ? accountPlace(m.server, this.data.mcpServers || []) : '';
+    const detail = label + (place ? ` · ${place}` : '') + ' ' + JSON.stringify(input).slice(0, 300);
     const answer = await this.ask(t, { kind: 'permission', text: 'Use ' + label + '?', options: ['Allow', 'Allow for this task', 'Deny'], detail });
     if (answer.startsWith(OWNER_REPLY_PREFIX)) return { allow: false, message: 'The owner did not allow that and replied instead: ' + answer.slice(OWNER_REPLY_PREFIX.length) };
     if (answer === 'Allow for this task') {
-      (t.allowedTools ||= []).push(name);
+      (t.allowedTools ||= []).push(this.mcp?.toolNameNow(name) ?? name);
       return { allow: true };
     }
     return answer === 'Allow' ? { allow: true } : { allow: false, message: 'The owner said no.' };

@@ -65,7 +65,7 @@ import { readText, safeColour } from './task-files.js';
 import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
 import { isOwnServerUrl } from '../shared/links.js';
-import { McpLibrary } from './mcp.js';
+import { McpLibrary, type AccountPick } from './mcp.js';
 import { Recorder } from './recorder.js';
 import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from './gh-cli.js';
 import { RELAY_PATH, relay } from './mcp-relay.js';
@@ -1396,11 +1396,13 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/mcp\/found$/, async (_m, b) => mcp.importFound(b.picks)],
     ['PATCH', /^\/api\/mcp\/([\w-]+)$/, async (m, b) => mcp.update(m[1], b)],
     ['DELETE', /^\/api\/mcp\/([\w-]+)$/, async (m) => mcp.remove(m[1])],
+    // Another account of a server you added yourself. Gallery apps add theirs through the gallery.
+    ['POST', /^\/api\/mcp\/([\w-]+)\/accounts$/, async (m, b) => mcp.addAccount(m[1], b)],
     ['POST', /^\/api\/mcp\/([\w-]+)\/check$/, async (m) => mcp.check(m[1])],
     // The gallery and browser sign-in.
     ['GET', /^\/api\/mcp-catalog$/, async () => mcp.catalog()],
-    ['POST', /^\/api\/mcp-catalog\/grafana\/form$/, async (_m, b) => mcp.addGrafana({ url: b.url, token: b.token, username: b.username, password: b.password, orgId: b.orgId, onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault })],
-    ['POST', /^\/api\/mcp-catalog\/([\w-]+)$/, async (m, b) => mcp.addFromCatalog(m[1], { onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault, site: typeof b.site === 'string' && b.site ? b.site : undefined })],
+    ['POST', /^\/api\/mcp-catalog\/grafana\/form$/, async (_m, b) => mcp.addGrafana({ url: b.url, token: b.token, username: b.username, password: b.password, orgId: b.orgId, ...accountPick(b), onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault })],
+    ['POST', /^\/api\/mcp-catalog\/([\w-]+)$/, async (m, b) => mcp.addFromCatalog(m[1], { ...accountPick(b), onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault, site: typeof b.site === 'string' && b.site ? b.site : undefined })],
     ['POST', /^\/api\/mcp-google-client$/, async (_m, b) => mcp.setGoogleClient(String(b.clientId || ''), String(b.clientSecret || ''))],
     ['POST', /^\/api\/mcp\/([\w-]+)\/sign-in$/, async (m) => mcp.signIn(m[1])],
     ['POST', /^\/api\/mcp\/([\w-]+)\/sign-in\/cancel$/, async (m) => mcp.cancelSignIn(m[1])],
@@ -2842,4 +2844,10 @@ async function macFacts(): Promise<{ appVersion?: string; osVersion?: string; mo
   const [osVersion, hw] = await Promise.all([run('sw_vers', ['-productVersion']), run('system_profiler', ['SPHardwareDataType'])]);
   const model = /Model Name:\s*(.+)/.exec(hw)?.[1]?.trim();
   return { appVersion, ...(osVersion ? { osVersion: 'macOS ' + osVersion } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
+}
+
+/** Which account a gallery request is about: one you have, or a new one with its name and limit. */
+function accountPick(b: Record<string, unknown>): AccountPick {
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return { server: text(b.server), account: typeof b.account === 'string' ? b.account : undefined, current: text(b.current), limit: text(b.limit) };
 }

@@ -37,7 +37,7 @@ import type { McpRunConfig } from './mcp.js';
 import { NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { alive, clearTemp, isWin, killTree, MAC } from './platform.js';
-import { folderInstructions, leftRunning, opencodeAsk, opencodeEnv, opencodeMcpTool, ownServers, priceOf, refusedPrompt, SessionCosts, shellWrapper } from './opencode.js';
+import { folderInstructions, leftRunning, opencodeAsk, opencodeEnv, opencodeMcpTool, ownServers, priceOf, refusedPrompt, SessionCosts, shellWrapper, toolOf } from './opencode.js';
 import { type FolderPrograms, folderPrograms } from './folder-programs.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
@@ -137,8 +137,8 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   // Antigravity titles MCP tools "Run mcp_<server>_<tool>" with single underscores, so it only reads for servers we know.
   const agy = String(tc?.title || '').trim().match(/^(?:Run\s+)?mcp_(\S+)$/);
   if (agy) {
-    const s = [TOOLS_SERVER, ...servers].sort((a, b) => b.length - a.length).find((n) => agy[1].startsWith(n + '_') && agy[1].length > n.length + 1);
-    if (s) return { name: `mcp__${s}__${agy[1].slice(s.length + 1)}`, inputs: [raw] };
+    const own = toolOf(agy[1], servers);
+    if (own) return { name: own, inputs: [raw] };
   }
   const files: string[] = (Array.isArray(tc?.locations) ? tc.locations : []).map((l: any) => String(l?.path || '')).filter(Boolean);
   const named = String(raw.file_path || raw.path || raw.absolute_path || raw.target_file || '');

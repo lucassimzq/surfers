@@ -284,6 +284,30 @@ struct FolderList: Decodable {
 struct McpServer: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
+    /// Which of its app's accounts it is ("Prod"), once the app has several; `name` is then "Grafana Prod" and `app` "Grafana".
+    @Lenient var account: String? = nil
+    @Lenient var app: String? = nil
+    /// What makes several accounts one app: the gallery entry, or a group of your own servers.
+    @Lenient var catalogId: String? = nil
+    @Lenient var group: String? = nil
+    /// "ask" or "read" when agents are limited on it.
+    @Lenient var limit: String? = nil
+
+    var appName: String { app ?? name }
+    var appKey: String { catalogId.map { "gallery:" + $0 } ?? group.map { "group:" + $0 } ?? "one:" + id }
+    /// Beside an account in a list, only when it's limited. Same words as the Mac's.
+    var limitWord: String? { limit == "ask" ? "Asks first" : limit == "read" ? "Read only" : nil }
+
+    /// The library as apps, each with its accounts, in the order they were added (app-accounts.ts on the Mac).
+    static func byApp(_ servers: [McpServer]) -> [[McpServer]] {
+        var order: [String] = []
+        var by: [String: [McpServer]] = [:]
+        for s in servers {
+            if by[s.appKey] == nil { order.append(s.appKey) }
+            by[s.appKey, default: []].append(s)
+        }
+        return order.compactMap { by[$0] }
+    }
 }
 
 struct PullRequest: Decodable, Identifiable, Hashable {
