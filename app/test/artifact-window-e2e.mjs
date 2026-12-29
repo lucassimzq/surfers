@@ -116,7 +116,16 @@ try {
   const frame = page.frameLocator('.aw iframe');
   await frame.locator('button', { hasText: 'Save' }).first().waitFor();
   const save = await frame.locator('button', { hasText: 'Save' }).first().boundingBox();
-  await split.getByRole('button', { name: 'Comment' }).click();
+  // Pressing Comment leaves the keyboard in the message box, and Esc still ends commenting before it closes anything.
+  const comment = split.getByRole('button', { name: 'Comment' });
+  await box.focus();
+  await comment.click();
+  assert.ok(await box.evaluate((el) => el.contains(document.activeElement)), 'the message box keeps the keyboard');
+  await split.locator('.aw-comment.on').waitFor();
+  await page.keyboard.press('Escape');
+  await split.locator('.aw-comment:not(.on)').waitFor();
+  assert.equal(await split.count(), 1, 'and leaves the artifact open');
+  await comment.click();
   await page.mouse.click(save.x + save.width / 2, save.y + save.height / 2);
   const note = split.locator('.aw-note input');
   await note.waitFor();

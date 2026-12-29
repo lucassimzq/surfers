@@ -2,6 +2,7 @@
 // reopening it, which is quite stupid"), on the fake engine. On every screen this presses every button that opens
 // something (it says so with aria-haspopup or aria-expanded): the first press opens it, the second closes it and it
 // stays closed, the third opens it again, and Esc closes it. The mouse is held down for a moment, as a hand does.
+// What floats has the keyboard while it is open (native-feel-e2e.mjs has the rest of how a menu behaves).
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. DIST=path runs another build.
 // Run: npm run build && node test/dropdowns-e2e.mjs   (or make dropdowns-e2e)
 import assert from 'node:assert/strict';
@@ -74,10 +75,12 @@ try {
       const was = await floats();
       const steps = [];
       for (const want of [true, false, true]) { await press(b); steps.push([(await floats()) > was, await said(), want]); }
+      const inside = await page.evaluate((f) => !!document.activeElement?.closest(f), FLOATS + ', .ctx-wrap');
       await page.keyboard.press('Escape'); await wait(280);
       const left = (await floats()) > was;
       // A pill that opens a pane beside the chat has no float; there what it says must turn on and off.
       const pane = steps.every((s) => !s[0]);
+      if (!pane && !inside) wrong.push(`${screen}: "${b.name}" opened without taking the keyboard`);
       const bad = steps.some(([up, says, want]) => (!pane && up !== want) || (says !== null || pane ? says !== String(want) : false)) || (!pane && left);
       n++;
       tried.set(`${screen}: ${b.name}`, !bad);

@@ -84,7 +84,7 @@ try {
       assert.ok(Math.abs(r.gap - 8) <= 0.05, at + `8px off the bubble (${r.gap})`);
       assert.ok(r.inside, at + 'inside the chat');
       assert.equal(r.over, 0, at + 'no taller than the bubble');
-      if (!r.pinned) assert.ok(Math.abs(r.up - (r.mine ? 18 : r.card ? 28 : 20)) <= 0.05, at + `level with the last line (${r.up})`);
+      if (!r.pinned) assert.ok(Math.abs(r.up - (r.card ? 28 : 20)) <= 0.05, at + `level with the last line (${r.up})`);
     }
     const bare = await page.locator(sel).evaluate((b) => [...b.querySelectorAll('.reply[data-msg]:not(.news):not(.run-msg) > .ab:not(.work), .reply[data-msg] > .choose')].filter((x) => x.querySelectorAll(':scope > .mact').length !== 1).length);
     assert.equal(bare, 0, `${where}: one set on every bubble`);

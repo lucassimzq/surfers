@@ -66,7 +66,7 @@ Files in a language the viewer doesn't know stay plain ink, rather than guessed.
 
 The window's frame (decisions.md, “Who, talk, work”, 2026-12-28). Sizes are CSS variables at the top of `app/src/ui/styles.css` (`--side-w` 272, `--panel-w` 352, `--top-h` 52, `--divider`, `--ground`); the header and the column are `Head` and `SidePanel` in `app/src/ui/frame.tsx`, the list of tasks is `work.tsx`.
 
-**One set of sizes.** Six text sizes, three weights, six gaps, two button heights, one family of greys, in `design/tokens.json`. Nothing else is used anywhere; `make style-check` fails on any other. New UI picks from the set, it never adds to it.
+**One set of sizes.** Six text sizes, three weights, seven gaps, two button heights, one family of greys, in `design/tokens.json`. Nothing else is used anywhere; `make style-check` fails on any other. New UI picks from the set, it never adds to it.
 
 **Two grounds:**
 
@@ -122,7 +122,7 @@ App Settings opens from your own row at the bottom of the sidebar (⌘, still op
 
 ## Type
 
-One family: **Instrument Sans**, falling back to the system font. System mono only for code, branch names and paths.
+One family: **the computer's own** (owner's pick, 2026-12-29). San Francisco on a Mac, Segoe UI on Windows, the same as on the iPhone. The app asks the system for it and ships no text font: San Francisco may not be bundled, and there is nothing to load. It brings its own spacing for each size, so there is no `letter-spacing` on text. System mono only for code, branch names and paths; Pacifico only for the word Surfers in the motto.
 
 | Use | Size | Weight |
 |---|---|---|
@@ -135,7 +135,7 @@ One family: **Instrument Sans**, falling back to the system font. System mono on
 
 `styles.css` uses only these six sizes, and three weights: 400 for text, 500 for names and buttons, 600 for titles. `make style-check` fails the build on any other. Bold marks what is new or a title, never decoration.
 
-Line height 1.45. Sentence case everywhere. No all caps.
+Line height 1.45; messages stand on 24px lines. Numbers under each other are `tabular-nums`. Sentence case everywhere. No all caps.
 
 ## Shape
 
@@ -145,14 +145,25 @@ Line height 1.45. Sentence case everywhere. No all caps.
 | 12px | Fields, rows in the sidebar and the Work column |
 | 14px | Small cards |
 | 16px | Choice cards, artifacts, notes, floating lists |
-| 18px | Chat bubbles |
-| 20px | Dialogs |
+| 18px | Trays over the message box |
+| 20px | Chat bubbles, dialogs |
 | 22px | Message box |
 | 999px | Pills, round buttons |
 
 `styles.css` uses only these radii (plus 0 and 50% for a square and a circle). `make style-check` fails the build on any other.
 
-Gaps: 2, 4, 8, 12, 16, 20 between things, and 24 at the edge of a page or column. `make style-check` fails on any other `gap`.
+Gaps: 2, 4, 8, 12, 16, 20 between things, 28 between one message and the next, and 24 at the edge of a page or column. `make style-check` fails on any other `gap`.
+
+**Room (2026-12-29).** What belongs together sits close, what doesn't stands clearly apart. In a chat that is three distances and one edge, as variables at the top of `styles.css`:
+
+| Variable | Size | Between |
+|---|---|---|
+| `--near` | 8px | Messages in a row from the same side, quiet lines in a row, items of a list |
+| `--apart` | 12px | Paragraphs, a message and the buttons or card that end it |
+| `--new` | 28px | One thing and the next: an answer, the next turn, a line about something else (36px over your own message) |
+| `--in` | 16px | From the edge of a bubble, a card, a table or code to its words. Quiet lines start there too, so all words share one left edge |
+
+The parts of one reply stay 4px apart. The time and “Worked for…” show in the 28px under a message, 6px clear of both, on the left edge of whatever ends the message: its words, or Merge and Changes. In a row of messages only the last one says when. A name and the line under it are 2px apart everywhere (Work, Settings). Never set a one-off gap: pick one of these. `make spacing-e2e` measures them.
 
 Shadow, floating things only: a 1px ring in `hover` plus `0 16px 40px rgba(0,0,0,0.35)`.
 
@@ -252,12 +263,25 @@ The interactive reference is the [motion board](https://claude.ai/artifact/WEuWr
 
 ## Native feel
 
-1. **The window never moves.** The app is pinned to the window. Only real scroll areas scroll, and they don't pass a swipe on to the window when they hit their end.
-2. **Only content is selectable.** Messages, code, task notes, the diff, memory notes and text fields. Everything else can't be selected. Cursors follow what the pointer can do: the I-beam over text you can select, the hand over anything you can click (buttons, links, rows, tabs, chips, menu items, switches), the arrow everywhere else and over anything disabled. A new clickable `div` gets the `tap` class (or a `role`) so it gets the hand too. Boxes that only scroll sideways (code, tables, tab strips) contain overscroll on x only, so the up/down wheel always reaches the page.
+Surfers is a page in a window, and it should never show (owner, 2026-12-29: "which is something that a website does, not an app"). The rules below are each in one place, so a new screen has them without doing anything. `test/native-feel.test.ts` and `make native-feel-e2e` keep it so.
+
+1. **The window never moves.** The app is pinned to the window. Only real scroll areas scroll, each with a small bounce at its own ends (the sidebar and other lists too), and they don't pass a swipe on to the window when they hit their end.
+2. **Only content is selectable.** Messages, code, task notes, the diff, memory notes and text fields. Everything else can't be selected. The pointer is a Mac's (owner's pick, 2026-12-29, replacing a hand over everything you can click): the I-beam over text you can select, the hand only over a link in a message, the arrow over everything else, buttons and rows too. Boxes that only scroll sideways (code, tables, tab strips) contain overscroll on x only, so the up/down wheel always reaches the page.
 3. **No browser menu.** Right-click on chrome or empty space does nothing. Text fields keep the Mac's own text menu.
 4. **Right-click menus are the app's own** (`menu.tsx`): `onContextMenu={onMenu(() => items)}`. Destructive items are red, sit last, and ask first with `confirmFirst`. Selected text in a message gets Copy, Quote in reply and Search the web.
 5. **Every bubble has its own buttons beside it** (`MessageActions`): Copy, Quote and …, right of a reply's bubble and left of yours, 8px off that bubble's own edge and level with its last line (in view beside a long one). A reply cut into several bubbles has a set on each, choice cards too, and Copy and Quote take that bubble alone. In …, over the line is the bubble (Copy, Quote) and under it the whole message (Copy whole reply when it was cut up, the thread action, Inspect); right-click has the same menu. Only the bubble under the pointer or with keyboard focus shows them. Their room (`--lane`: 92px, or 36px with … alone where the chat has less than 620px for messages) is always kept, so nothing moves. Shift+Tab in the message box goes to the newest bubble's buttons, arrows move, Escape goes back (`message-keys.ts`).
 6. **Thin overlay scroll bars**, everywhere: an 8px hit area, a 4px round thumb, no track, quiet: `ink3` at 22% in dark and 28% in light (`--sb-thumb`), 40% with the pointer on the thumb. The thumb shows only while the area scrolls (or with the pointer on the thumb itself, never just because the pointer is over the list) and goes about 1s after scrolling stops. One passive listener (`app/src/ui/scrollbars.ts`) gives whatever scrolls the `scrolling` class; the rules are `::-webkit-scrollbar` at the top of `styles.css`. The 8px never change, so nothing moves when the thumb shows. Don't set `scrollbar-width` or `scrollbar-color`: Chrome then ignores the WebKit rules.
+
+7. **A press** (`hands.ts`). What opens something acts as you press: rows in a list (`data-press`) and every button that says it has a menu or popover (`aria-haspopup`). What does something (Send, Merge, Delete) waits until you let go, and sliding off it takes the press back, so pressed looks are always `:active:hover`. A press on a button leaves the keyboard where it was, so Return still sends after a click. Pressing the title or the empty space of a pane Esc closes (`data-pane`: an artifact, a thread's or task's top row) does take it, so Esc is for that one. A field that saves when you leave it says `data-ends-on-press`; a button inside a row that does its own thing is a real button, or says `data-own-press`.
+8. **Menus and popovers** (`pops.ts`) are anything with `role="menu"` or `data-pop`, their rows `role="menuitem"`, `role="option"` or `data-pop-row`. While one is open it has the keyboard: a letter goes to the row that starts with it, the arrows, Home and End move, Return picks, Esc closes. One filled row (`--hover`) shows where you are, whether the pointer or the keys brought you there. Press, slide to a row and let go picks it. Closing gives the keyboard back to where it was. Picking a model closes its menu; picking an effort doesn't. `useOutside` does all this for a new popover.
+9. **The keyboard.** Tab follows the Mac's own Keyboard navigation setting: off, it goes from field to field and stays in the message box; on (or with ⌥Tab), it reaches every control, each with a clear ring (`--focus`). A list (`data-list`, its rows `data-list-item`, `lists.ts`) is one stop: ↑ ↓ Home End and letters move in it, ← → fold a heading, Return opens. Page Up, Page Down, Home and End read the chat, also from the message box (`page-keys.ts`). The text cursor is only drawn where the keyboard is.
+10. **A row in the sidebar keeps its width.** Pointing at one shows when it last said something and the pin, but only on a row with no mark or count. Those keep just that, and their right-click menu starts with the time and has Pin.
+11. **Tips** take a second for the first one, and none for the next while you move along (`tooltip.ts`).
+12. **The window** (`src-tauri/src/feel.rs`, `menu_bar.rs`). Closing it hides it and the Dock icon brings it back; ⌘Q quits; ⌘W closes Settings or a dialog first. The menu bar has what the app can do, under the shortcuts it already has: an item presses the keys (`menu-bar.ts`), so the two can't drift apart. A new shortcut gets an item there, in Title Case. The first press on a window that is behind only brings it forward, and moves it when it is in the top row. While another app is in front the sidebar steps back a little (`html.in-back`).
+13. **What you chose for your Mac** (`mac.ts`): your accent colour on the keyboard's ring (on Multicolour it stays ours), scroll bars that always show, and what a double-click on the top row does.
+14. **Pictures and files drag out** of a chat as the real file (`dragsOut` in `drag-out.ts`).
+
+Windows has the same rules where Windows apps do too (2, 7, 8, 9 without the setting, 10, 11); 12 to 14 are the Mac's.
 
 The mock is [Right-click menus](https://claude.ai/artifact/UccaxSYEW86sczNWKu4eSm).
 
@@ -291,9 +315,9 @@ Every tap gets an answer, and a failure never looks like a success.
 
 Long replies are laid out for skimming (`reply-format.ts`, `REPLY_LAYOUT` in `prompts.ts`). The mock is [Readable agent replies](https://claude.ai/artifact/WHTjtUDfiUU2jKp5E3jLmD).
 
-**Chat width (2026-12-28).** One calm column: messages up to 720px, the message box 752px, so its text lines up with the words above it, both centred on the pane with 24px at its sides (the scrollbar's 8px comes out of the column's right padding). In it: running text up to 600px, about 75 characters; choice cards, forms and blocks 600px; artifact cards 420px; your bubble up to 560px. Tables and code may use the column up to the message buttons' room. Tasks, threads and crew chats use the same widths. Memory and Settings keep their own.
+**Chat width (2026-12-28).** One calm column: messages up to 720px, the message box 752px, so what you type starts on the bubbles' edge, both centred on the pane with 24px at its sides (the scrollbar's 8px comes out of the column's right padding). In it: running text up to 600px, about 75 characters; choice cards, forms and blocks 600px; artifact cards 420px; your bubble up to 560px. Tables and code may use the column up to the message buttons' room. Tasks, threads and crew chats use the same widths. Memory and Settings keep their own.
 
-**Left and right (Classic Split + Right Rail, 2026-12-03).** Your messages sit on the right in the `ink` bubble (`--motto-on-ink` / `Theme.mottoOnInk` for `@mentions`, consecutive bubbles tighten their inner-right corner to 6px, no Captain face or name). Crew replies sit on the left in `raised` bubbles (radius 18, 4px apart, inner-left corners 6px), split into a few short bubbles (`replyBubbles`), with a Copy button bar on code blocks. In 1-on-1 chats and single-crew task threads, repeated faces and names are left out because the header names the crew; in multi-crew group threads, each bot's burst shows its 28px cat face in the left gutter plus name, model mark and time once, and consecutive messages from the same bot group underneath cleanly. In main chats and group feeds, thread status, count pills and the replies line dock right-aligned directly under your bubble with a quiet 2px right rail (turning `work` blue when the thread is open on Mac); quiet lead turns (`Message.quiet`) stay hidden.
+**Left and right (Classic Split + Right Rail, 2026-12-03).** Your messages sit on the right in the `ink` bubble (`--motto-on-ink` / `Theme.mottoOnInk` for `@mentions`, consecutive bubbles tighten their inner-right corner to 10px, no Captain face or name). Crew replies sit on the left in `raised` bubbles (15px on 24px lines, 8px over and under and 16px at the sides, so one line is a 40px pill; radius 20, 4px apart, inner-left corners 10px), split into a few short bubbles (`replyBubbles`), with a Copy button bar on code blocks. In 1-on-1 chats and single-crew task threads, repeated faces and names are left out because the header names the crew; in multi-crew group threads, each bot's burst shows its 28px cat face in the left gutter plus name, model mark and time once, and consecutive messages from the same bot group underneath cleanly. In main chats and group feeds, thread status, count pills and the replies line dock right-aligned directly under your bubble with a quiet 2px right rail (turning `work` blue when the thread is open on Mac); quiet lead turns (`Message.quiet`) stay hidden.
 
 - Each message the agent sends is its own group of bubbles. Inside one, a heading starts a new bubble and becomes its small label; a table, or code over 12 lines or 60 characters wide, gets its own full-width bubble; a warning box gets its own `del`-tinted bubble; a horizontal rule ends a bubble. A bubble with 3+ blocks and about 700 characters ends before the next paragraph. Nothing is cut inside a paragraph, list, table or code block, and a short reply stays one bubble.
 - Next-step buttons and choice cards sit under the last bubble. Work steps ("Worked for…") stay plain text outside bubbles. While the agent thinks, three dots in a small bubble with what it is doing beside them.

@@ -10,6 +10,12 @@ import { watchMessageKeys } from './message-keys';
 import { guardDrops } from './attach';
 import { isMac } from './platform';
 import { startTheme } from './theme';
+import { watchHands } from './hands';
+import { watchPops } from './pops';
+import { watchLists } from './lists';
+import { watchPageKeys } from './page-keys';
+import { startMenuBar } from './menu-bar';
+import { startMac } from './mac';
 
 // Styles that only fit a Mac window (room for the traffic lights) are undone under this class elsewhere.
 if (!isMac) document.documentElement.classList.add('not-mac');
@@ -19,6 +25,12 @@ watchTooltips();
 watchSwitches();
 watchMessageKeys();
 guardDrops();
+watchHands();
+watchPops();
+watchLists();
+watchPageKeys();
+startMenuBar();
+startMac();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

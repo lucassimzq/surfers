@@ -13,7 +13,8 @@ import { KeepPlaces } from './chat-place';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, NeedMark } from './ui';
-import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip } from './side-list';
+import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
+import { MENU_EVENT } from './menu-bar';
 import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
 import { appOwner, type BotApp } from '../shared/apps';
 import { AppAvatar, ProjectAvatar } from './avatar';
@@ -908,9 +909,13 @@ export function App() {
       e.stopPropagation();
       keys.current(e);
     };
+    // An item of the Mac's menu bar that has no shortcut to press instead (menu-bar.ts).
+    const fromMenu = (e: Event) => (e as CustomEvent<string>).detail === 'new-project' && setModal('newproject');
     window.addEventListener('keydown', key);
     window.addEventListener('keydown', details, true);
+    window.addEventListener(MENU_EVENT, fromMenu);
     return () => {
+      window.removeEventListener(MENU_EVENT, fromMenu);
       window.removeEventListener('keydown', key);
       window.removeEventListener('keydown', details, true);
     };
@@ -1361,11 +1366,13 @@ export function App() {
       <div className="pgroup" data-project={spaceOf(p) === 'projects' ? p.name : undefined}>
         <RowTag
           className={'prow' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
+          data-press={renaming === p.id ? undefined : ''}
+          data-list-item={renaming === p.id ? undefined : ''}
           aria-current={open ? 'page' : undefined}
           data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine))}
           data-tip-pos="right"
           data-needs={needNow ? p.name : undefined}
-          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => [...(fresh || needNow || marked(p, open) ? rowWhen(p.lastActivity) : []), ...projectMenu(p, open)]), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
             <ProjectAvatar project={p} size={SIDE_FACE} />
@@ -1531,7 +1538,7 @@ export function App() {
             <LatestList
               items={apps.map((a) => ({ id: appOwner(a.m) + a.m.text, a }))}
               row={({ a }) => (
-                <button className="prow app-row" data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
+                <button className="prow app-row" data-press data-list-item data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
                   <span className="prow-av"><AppIcon title={a.m.text} icon={a.icon} size={24} /></span>
                   <span className="prow-name">{a.m.text}</span>
                 </button>
@@ -1629,7 +1636,7 @@ export function App() {
           {/* Beside the traffic lights there is only the button that closes the sidebar; the rest of the row drags the window. */}
           <div className="side-bar" data-tauri-drag-region={drag('deep')} />
           {remoteNotLive && activeRemote ? (
-            <div className="side-scroll" ref={sideList}>
+            <div className="side-scroll" data-list ref={sideList}>
               {remoteStatus === 'loading' ? (
                 <div className="ra-side-load">
                   <Foam rows={4} label={`Loading ${activeRemote.label}`} />
@@ -1650,7 +1657,7 @@ export function App() {
             </div>
           ) : (
             <>
-              <div className="side-scroll" ref={sideList}>
+              <div className="side-scroll" data-list ref={sideList}>
                 {/* One per profile, so no row, rename or "Show all" carries over to the other. */}
                 <Fragment key={lastKey}>{sideAll}</Fragment>
               </div>
@@ -1660,7 +1667,8 @@ export function App() {
         </div>
         {dock}
       </nav>
-      {!sideCollapsed && <div
+      {!sideCollapsed && <button
+        type="button"
         className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
         role="separator"
         aria-orientation="vertical"
@@ -1668,7 +1676,6 @@ export function App() {
         aria-valuenow={sideW}
         aria-valuemin={SIDE_MIN_W}
         aria-valuemax={SIDE_MAX_W}
-        tabIndex={0}
         onPointerDown={startSideResize}
         onDoubleClick={() => setSideW(SIDE_DEFAULT_W)}
         onKeyDown={(e) => {
@@ -2004,6 +2011,7 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string | n
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setV(e.target.value)}
+      data-ends-on-press
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
         e.stopPropagation();

@@ -12,7 +12,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
-import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -345,12 +344,12 @@ try {
       if (!sent) await page.waitForTimeout(400);
     }
     assert.ok(sent, 'the note went to the task as one message');
-    // The answer to that note scrolls the chat, and a scroll closes any open menu: let it finish first.
-    for (let i = 0; i < 100 && (await call('GET', '/api/state')).tasks.find((t) => t.id === task.id).busy; i++) await page.waitForTimeout(100);
-    await calm(page);
-    // Full screen and back keeps the file; ‹ Work closes it and brings the list back.
-    await ws.getByRole('button', { name: 'More' }).click();
-    await page.getByRole('menuitem', { name: 'Full screen' }).click();
+    // Full screen and back keeps the file; ‹ Work closes it and brings the list back. The answer to that note may still
+    // scroll the chat, and a scroll closes any open menu, so the menu is opened again when that happens.
+    for (let i = 0; i < 5 && !(await page.locator('.prw.aw-full').count()); i++) {
+      await ws.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('menuitem', { name: 'Full screen' }).click({ timeout: 2000 }).catch((e) => { if (i === 4) throw e; });
+    }
     await page.locator('.prw.aw-full .prw-file.on[data-path="src/diff.ts"]').waitFor();
     await page.waitForTimeout(400);
     await shoot('full');

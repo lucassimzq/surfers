@@ -292,6 +292,8 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       escape();
       return true;
     }
+    // Pressing Comment leaves the keyboard where it was, so Esc ends commenting from anywhere.
+    if (commenting) return setCommenting(false), true;
     if (!el) return false;
     const t = e.target as HTMLElement | null;
     // Opened from a thread or task panel (split beside a promoted thread, or PiP inside the panel), the artifact is
@@ -423,6 +425,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       role={mode === 'split' ? 'region' : 'dialog'}
       aria-label={m.text}
       tabIndex={-1}
+      data-pane=""
       style={
         mode === 'split'
           ? { width: effectiveSplitW }
