@@ -30,6 +30,31 @@ final class TapButtonTests: XCTestCase {
         XCTAssertNil(hold.at("t:a", "Test"))
     }
 
+    func testOnlyThePressedOneOfTwoAlikeFills() {
+        var hold = TapHold()
+        let now = Date(), a = UUID(), b = UUID()
+        _ = hold.begin("t:a", "Merge", now: now)
+        hold.claim("t:a", "Merge", by: a)
+        hold.claim("t:a", "Merge", by: b)
+        XCTAssertFalse(hold.begin("t:a", "Merge"), "the other copy can't send it again")
+        XCTAssertEqual(hold.at("t:a", "Merge", by: a), now)
+        XCTAssertNil(hold.at("t:a", "Merge", by: b))
+        hold.release("t:a", by: b)
+        XCTAssertFalse(hold.free("t:a", "Merge"), "only its own button lets go of it")
+        hold.release("t:a", by: a)
+        hold.claim("t:a", "Merge", by: b)
+        XCTAssertEqual(hold.at("t:a", "Merge", by: b), now, "it keeps the time already waited")
+        hold.end("t:a")
+        XCTAssertNil(hold.at("t:a", "Merge", by: b), "Undo")
+    }
+
+    func testAStepSentTwiceByTheMacShowsOnce() {
+        let fix = NextStep(label: "Fix the conflicts on PR #190", recommended: true)
+        let other = NextStep(label: "Fix the conflicts on PR #191")
+        XCTAssertEqual(NextStep.live([fix, NextStep(label: "fix the  conflicts on PR #190"), other], prs: []), [fix, other])
+        XCTAssertEqual(CrewChat.plainSteps([fix, fix]), [fix])
+    }
+
     func testFivePressesGoOnceAndUndoAndSwitchingSendNothing() async {
         let store = AppStore()
         var went: [String] = []

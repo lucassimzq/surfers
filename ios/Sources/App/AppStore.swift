@@ -1018,6 +1018,12 @@ final class AppStore {
     /// When this offer was pressed, while it waits out its two seconds.
     func tapAt(_ chat: String, _ label: String) -> Date? { tapHold.at(chat, label) }
 
+    /// The same for one button: only the one that was pressed fills and has Undo.
+    func tapAt(_ chat: String, _ label: String, by: UUID) -> Date? { tapHold.at(chat, label, by: by) }
+    func tapFree(_ chat: String, _ label: String) -> Bool { tapHold.free(chat, label) }
+    func claimTap(_ chat: String, _ label: String, by: UUID) { if tapHold.free(chat, label) { tapHold.claim(chat, label, by: by) } }
+    func releaseTap(_ chat: String, by: UUID) { if tapHold.held[chat]?.by == by { tapHold.release(chat, by: by) } }
+
     /// Presses an offer: it waits two seconds with Undo, then goes once. In place of another one of its chat that waits.
     func tap(_ t: Tap) {
         guard picking(in: t.chat) == nil else { return }

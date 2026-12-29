@@ -60,7 +60,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask } from '../shared/pr-status.js';
-import { cutNext, pickIdea, sameStep, shipStep, stepAction } from '../shared/next-steps.js';
+import { cutNext, mendsPr, pickIdea, sameStep, shipSteps, stepAction } from '../shared/next-steps.js';
 import { PAUSED_LINE } from '../shared/task-meta.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
@@ -3582,11 +3582,11 @@ export class Orchestrator {
 
   /** The agent's idea for this task, if one is worth showing: new here, and not about a pull request that is gone. */
   private ideaOf(t: Task, raw: unknown): NextStep | undefined {
-    return pickIdea(raw, (label) => !!t.ideasOffered?.includes(sameStep(label)) || namesGonePr(label, this.prsOf(t)));
+    return pickIdea(raw, (label) => mendsPr(label) || !!t.ideasOffered?.includes(sameStep(label)) || namesGonePr(label, this.prsOf(t)));
   }
 
   /**
-   * Works out a task's next steps from what is really there: the one step for its pull request (shipStep), then the
+   * Works out a task's next steps from what is really there: what its pull requests need (shipSteps), then the
    * agent's idea. With nothing left to ship, Mark it done closes the list, so closing it is one tap.
    */
   private setSteps(t: Task, left: { prs: PullRequest[]; repos: Worktree[] }): void {
@@ -3595,15 +3595,15 @@ export class Orchestrator {
     const ready = t.status !== 'done';
     const shipping = ready && !t.settled && (left.prs.length > 0 || !t.nothingToMerge);
     if (shipping) {
-      const ship = shipStep({
+      out.push(...shipSteps({
         prs: left.prs,
         repos: left.repos.map((w) => ({ hosted: this.hosted(t, w), base: w.baseBranch })),
         noPr: this.noPr(t),
         autofixing: (r) => this.prWork.autofixing(r),
-      });
-      if (ship) out.push(ship);
+      }));
     }
-    if (t.nextIdea && namesGonePr(t.nextIdea.label, this.prsOf(t))) delete t.nextIdea;
+    // Versions up to 0.5.0 could save the app's own fix as the idea, which then showed twice.
+    if (t.nextIdea && (mendsPr(t.nextIdea.label) || namesGonePr(t.nextIdea.label, this.prsOf(t)))) delete t.nextIdea;
     if (t.nextIdea) out.push({ ...t.nextIdea });
     const nothingLeft = !shipping || (!left.prs.length && !left.repos.length);
     if (ready && nothingLeft && t.settled?.kind !== 'finished' && !t.report?.incomplete) {
@@ -3635,8 +3635,6 @@ export class Orchestrator {
   private async showSteps(t: Task, force = false): Promise<void> {
     const live = () => this.data.tasks.includes(t) && !this.running(t) && !t.question && (t.status === 'ready' || (t.status === 'done' && !!t.routineId) || (t.status === 'needs' && (force || !!t.nextSteps?.length)));
     if (!live()) return;
-    // Steps from before the app kept the idea on its own.
-    if (!t.nextIdea && t.nextSteps) t.nextIdea = this.ideaOf(t, t.nextSteps);
     const left = t.status === 'done' || t.settled ? { prs: [], repos: [] } : await this.unmerged(t);
     if (live()) this.setSteps(t, left);
   }
@@ -3690,7 +3688,7 @@ export class Orchestrator {
 
   /** You wrote to the task: its steps go at once, and the idea among them isn't offered again. */
   private dropSteps(t: Task): void {
-    const seen = (t.nextSteps || []).filter((s) => pickIdea([s])).map((s) => sameStep(s.label));
+    const seen = (t.nextSteps || []).filter((s) => !mendsPr(s.label) && pickIdea([s])).map((s) => sameStep(s.label));
     if (seen.length) t.ideasOffered = [...new Set([...(t.ideasOffered || []), ...seen])].slice(-30);
     delete t.nextSteps;
     delete t.nextIdea;

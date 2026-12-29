@@ -348,6 +348,6 @@ extension CrewChat {
 
     /// Next steps that only make sense with a task to look at ("Mark it done"): a plain chat leaves them out.
     static func plainSteps(_ steps: [NextStep]?) -> [NextStep] {
-        (steps ?? []).filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^mark (it |this )?(as )?(done|resolved)$"#, options: [.regularExpression, .caseInsensitive]) == nil }
+        NextStep.unique(steps ?? []).filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^mark (it |this )?(as )?(done|resolved)$"#, options: [.regularExpression, .caseInsensitive]) == nil }
     }
 }

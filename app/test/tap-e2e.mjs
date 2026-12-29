@@ -25,7 +25,7 @@ const call = async (method, p, body) => (await fetch(`http://127.0.0.1:${port}${
 const state = () => call('GET', '/api/state');
 const until = async (what, f, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 60)); } throw new Error('never: ' + what); };
 const IDEA = 'what is this project about?'; const SLOW = 'progress notes on this project';
-const scene = { ideas: null };
+const scene = { ideas: null, twice: false };
 let pid = '';
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'light' });
@@ -34,6 +34,8 @@ try {
   let lag = 0; let down = false; const posts = [];
   await routeScene(page, (s) => {
     s.settings = { ...s.settings, tipsSeen: ['first-task', 'first-ask'] };
+    // As versions up to 0.5.0 could send them: the same step twice.
+    if (scene.twice) for (const t of s.tasks) if (t.nextSteps) t.nextSteps = [t.nextSteps[0], { ...t.nextSteps[0], recommended: undefined }, ...t.nextSteps.slice(1)];
     const l = [...s.messages].reverse().find((m) => m.projectId === pid && !m.taskId && (m.role === 'assistant' || m.role === 'user'));
     if (scene.ideas && l?.role === 'assistant') l.next = scene.ideas.map((label) => ({ label }));
   });
@@ -126,6 +128,25 @@ try {
   assert.match(await task.locator('.tap-undo').innerText(), /Undo · 2/);
   assert.equal(await task.locator('.tap-fill').evaluate((e) => getComputedStyle(e).animationName), 'none');
   await task.locator('.tap-undo').click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // The same step sent twice by the server is one button, and one press is one fill, one Undo and one message.
+  const label = (await state()).tasks[0].nextSteps[0].label;
+  scene.twice = true; await poke(); await page.waitForTimeout(500);
+  const same = task.locator('.next-card').getByRole('button', { name: label, exact: true });
+  assert.equal(await same.count(), 1, 'a step sent twice shows once');
+  const before = await mine(label); posts.length = 0;
+  await same.click();
+  assert.deepEqual([await task.locator('.tap-held').count(), await task.locator('.tap-undo').count()], [1, 1], 'one fill and one Undo');
+  await task.locator('.tap-undo').click(); await page.waitForTimeout(2200);
+  assert.equal(posts.length, 0, 'Undo sends nothing');
+  await same.click();
+  // Away and back while it waits: the button drawn anew carries on, and it still goes once.
+  await page.getByRole('button', { name: /^KL\b/ }).first().click(); await box.waitFor();
+  await page.locator('.wrow-t').last().click(); await task.locator('.next-card, .tap-st').first().waitFor();
+  if (!posts.length) assert.equal(await task.locator('.tap-held').count() || posts.length, 1, 'it still fills after coming back');
+  await until('the step', async () => (await mine(label)) > before); await idle(); await page.waitForTimeout(500);
+  assert.equal(posts.length, 1, 'one press, one post'); assert.equal(await mine(label), before + 1);
   assert.deepEqual(errors, []);
   console.log('Tapping what the app offers answers at once and goes once.');
 } catch (e) {
