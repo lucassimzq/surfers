@@ -34,7 +34,7 @@ import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubb
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
-import { ArtifactWindow, closeArtifact, closeOnLeave, openArtifact, useOpenArtifact } from './artifact-window';
+import { ArtifactWindow, closeArtifact, closeOnLeave, dockedOf, openArtifact, useOpenArtifact } from './artifact-window';
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
@@ -535,10 +535,10 @@ export function GroupMain({
   // What the panel shows: the thread, or the computer one of its bots uses (that bot's id).
   const [view, setView] = useState<{ thread: string; computer: string } | null>(null);
   const computerOf = view && view.thread === th?.id ? view.computer : '';
-  const openArt = useOpenArtifact();
+  const docked = dockedOf(useOpenArtifact());
   const thTasks = th ? threadTasks(th, ctx.snap.tasks) : [];
   // Opening an artifact in split mode promotes the thread to the left pane so you can read and reply beside it.
-  const promoted = !!th && openArt?.mode === 'split' && (thTasks.some((t) => openArt.chat === 'task:' + t.id) || openArt.chat.startsWith('thread-app:' + th.id + ':') || openArt.chat === 'thread-prs:' + th.id);
+  const promoted = !!th && !!docked && (thTasks.some((t) => docked.chat === 'task:' + t.id) || docked.chat.startsWith('thread-app:' + th.id + ':') || docked.chat === 'thread-prs:' + th.id);
   const [panelShown] = usePresence(panelOpen, D.d3);
   useEffect(() => {
     if (promoted) setView(null);

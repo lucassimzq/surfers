@@ -163,7 +163,7 @@ try {
   await page.locator('.task-panel .artifact-card').first().click();
   await page.locator('.aw.aw-full').waitFor();
   await look('artifact, full screen');
-  await page.getByRole('button', { name: /Minimize/ }).click(); await page.locator('.aw.aw-split').waitFor();
+  await page.getByRole('button', { name: 'Dock to right' }).click(); await page.locator('.aw.aw-split').waitFor();
   await look('artifact beside the job');
   await page.locator('.aw').getByRole('button', { name: 'Picture in picture' }).click(); await page.locator('.aw.aw-pip').waitFor();
   await look('artifact, picture in picture');
@@ -198,7 +198,7 @@ try {
   await page.locator('.g-replies').first().click(); await page.locator('.g-panel').waitFor();
   await page.locator('.g-panel .artifact-card').first().waitFor({ timeout: 30000 });
   await look('group thread');
-  await page.locator('.g-panel .artifact-card').first().click(); await page.getByRole('button', { name: /Minimize/ }).click(); await page.locator('.aw.aw-split').waitFor();
+  await page.locator('.g-panel .artifact-card').first().click(); await page.getByRole('button', { name: 'Dock to right' }).click(); await page.locator('.aw.aw-split').waitFor();
   await look('group thread with an artifact');
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
   await page.locator('.g-panel').getByRole('button', { name: 'Close thread' }).click(); await wait(300);
@@ -268,7 +268,7 @@ try {
     await clear('.main .task-back', 'Back in Memory'); await page.locator('.main .task-back').click();
     await palette('Launch'); await page.getByRole('textbox', { name: /Message Launch/ }).waitFor(); await wait(300);
     await page.locator('.g-replies').first().click(); await page.locator('.g-panel .artifact-card').first().click();
-    await page.getByRole('button', { name: /Minimize/ }).click(); await page.locator('.aw.aw-split').waitFor(); await wait(400);
+    await page.getByRole('button', { name: 'Dock to right' }).click(); await page.locator('.aw.aw-split').waitFor(); await wait(400);
     await clear('.g-panel .g-back', 'Back in a thread'); await look('closed, thread', { hover: false });
     await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
     // It stays closed across a restart, opens by ⌘\, and closes by dragging its edge in.

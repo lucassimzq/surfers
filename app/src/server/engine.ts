@@ -476,6 +476,19 @@ export function fakePng(w: number, h: number): Buffer {
 
 const DOC_ASK = /\b(make|create|write) (a|the) (markdown|md) (doc|document|report|artifact)\b/i;
 
+/** "make a picture called "X"": shows an image by path, tall enough to scroll beside the chat. */
+async function fakePictureTurn(req: TurnRequest, tool: (name: string) => ToolSpec, say: (req: TurnRequest, text: string) => Promise<void>): Promise<boolean> {
+  const title = req.prompt.match(/\bmake a picture called "([^"]+)"/i)?.[1];
+  if (!title || !req.tools.some((t) => t.name === 'show_artifact')) return false;
+  const dir = req.env?.TMPDIR || req.cwd;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.png');
+  fs.writeFileSync(file, fakePng(600, 1600));
+  const out = textOf(await tool('show_artifact').run({ title, path: file }).catch((e: Error) => 'Failed: ' + e.message));
+  await say(req, out.startsWith('Failed') ? out : 'Here is the picture. This is the fake engine, so it is a placeholder.');
+  return true;
+}
+
 /** A Markdown document with every kind of block, so the artifact viewer's formatting can be checked. */
 export const FAKE_DOC = `# Launch plan
 
@@ -716,6 +729,7 @@ export class FakeEngine implements Engine {
       }
       if (await fakePdfTurn(req, tool, say)) return { sessionId };
       if (await fakeDocTurn(req, tool, say)) return { sessionId };
+      if (await fakePictureTurn(req, tool, say)) return { sessionId };
       // "make an artifact", "a mock page": the lead shows a page with show_artifact. "in a task" hands it to a task instead.
       if (ARTIFACT_ASK.test(req.prompt) && !/\btask\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
         // "… called "Plan"" names it, so one chat can hold more than one.

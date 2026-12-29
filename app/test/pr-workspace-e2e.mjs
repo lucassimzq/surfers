@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -109,6 +110,7 @@ try {
   for (const scheme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
     await ctx.addInitScript(([pid, tid]) => {
+      if (window !== window.top) return; // an artifact's own page has no storage
       localStorage.setItem('surfers-project', pid);
       localStorage.setItem('surfers-opened', JSON.stringify({ [pid]: tid }));
     }, [p.id, task.id]);
@@ -343,6 +345,9 @@ try {
       if (!sent) await page.waitForTimeout(400);
     }
     assert.ok(sent, 'the note went to the task as one message');
+    // The answer to that note scrolls the chat, and a scroll closes any open menu: let it finish first.
+    for (let i = 0; i < 100 && (await call('GET', '/api/state')).tasks.find((t) => t.id === task.id).busy; i++) await page.waitForTimeout(100);
+    await calm(page);
     // Full screen and back keeps the file; ‹ Work closes it and brings the list back.
     await ws.getByRole('button', { name: 'More' }).click();
     await page.getByRole('menuitem', { name: 'Full screen' }).click();
@@ -351,6 +356,17 @@ try {
     await shoot('full');
     await page.keyboard.press('Escape');
     await ws.waitFor();
+    // An artifact opened over the changes and closed leaves them as they were: the same view, the same file.
+    await call('POST', `/api/tasks/${task.id}/messages`, { text: 'make an artifact called "Over it"' });
+    const over = page.locator('.task-panel .artifact-card', { hasText: 'Over it' }).last();
+    await over.waitFor({ timeout: 20000 });
+    await ws.evaluate((el) => (el.__same = 1));
+    await over.evaluate((el) => el.click());
+    await page.locator('.aw.aw-full[aria-label="Over it"]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.aw[aria-label="Over it"]').waitFor({ state: 'detached' });
+    assert.equal(await ws.evaluate((el) => el.__same), 1, 'the changes were there all along');
+    await ws.locator('.prw-file.on[data-path="src/diff.ts"]').waitFor();
     await ws.getByRole('button', { name: 'Back to Work' }).click();
     await page.locator('.aw.prw').waitFor({ state: 'detached' });
     await page.locator('#side-panel .wrow.on').waitFor();
