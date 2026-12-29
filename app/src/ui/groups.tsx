@@ -42,7 +42,7 @@ import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
 import { Num } from './num';
-import { RowEnd, SIDE_FACE, rowTip } from './side-list';
+import { RowEnd, SIDE_FACE, rowTip, rowWhen } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -92,11 +92,13 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
     <div className="pgroup">
       <button
         className={'prow' + (fresh || needs || group.unread ? ' has-new' : '')}
+        data-press
+        data-list-item
         aria-current={open ? 'page' : undefined}
         onClick={() => onOpen()}
         onContextMenu={(e) => {
           e.preventDefault();
-          openMenu(e.clientX, e.clientY, onMenu(), e.currentTarget);
+          openMenu(e.clientX, e.clientY, [...(fresh || needs || group.unread ? rowWhen(group.lastActivity) : []), ...onMenu()], e.currentTarget);
         }}
         data-group={group.name}
         data-tip={rowTip(working ? live.liveLine : replyText(group.lastLine))}
@@ -223,7 +225,7 @@ function useModelTags(ctx: Ctx, members: Project[], tasks: Task[], chatKey: stri
             model={now.model}
             effort={now.effort}
             def={{ label: `Its default: ${label(d)}`, on: !tap, onPick: () => (setTap(botId, null), close()) }}
-            onPick={(a, id) => setTap(botId, { agent: a, model: id, ...(a === now.agent && now.effort ? { effort: now.effort } : {}) })}
+            onPick={(a, id) => (setTap(botId, { agent: a, model: id, ...(a === now.agent && now.effort ? { effort: now.effort } : {}) }), close())}
             onEffort={(e) => setTap(botId, { ...now, effort: e })}
             onClose={close}
           />
@@ -888,6 +890,7 @@ function GroupSidePanel({
                   size={Math.max(4, nameDraft.length + 1)}
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setNameDraft(e.target.value)}
+                  data-ends-on-press
                   onBlur={saveName}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') e.currentTarget.blur();
@@ -913,6 +916,7 @@ function GroupSidePanel({
                 placeholder="Add a short description…"
                 value={aboutDraft}
                 onChange={(e) => setAboutDraft(e.target.value)}
+                data-ends-on-press
                 onBlur={saveAbout}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.currentTarget.blur();
@@ -1201,7 +1205,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Thread: ' + th.title}>
-        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <header className="g-phead" data-pane="" data-tauri-drag-region={drag('deep')}>
           {bot ? (
             <button className="iconbtn" aria-label="Back to the thread" data-tip="Back to the thread" onClick={() => onComputer('')}>
               <Icon name="back" size={16} />
@@ -1553,13 +1557,13 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
   const all = tasks.flatMap((t) => t.checklist || []);
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
         <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
         <b><Num v={`${all.filter((x) => x.done).length}/${all.length}`} /></b>
         <span className="pill-word">steps</span>
       </button>
       {shown && (
-        <Glide items=".g-progress-bot" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">
+        <Glide items=".g-progress-bot" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">
           <div className="prlist-head"><span>Progress</span></div>
           {tasks.map((t) => {
             const b = ctx.snap.projects.find((p) => p.id === t.projectId);

@@ -257,6 +257,8 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       else setArtifactMode('split');
       return true;
     }
+    // Pressing Comment leaves the keyboard where it was, so Esc ends commenting from anywhere.
+    if (commenting) return setCommenting(false), true;
     if (!el) return false;
     const t = e.target as HTMLElement | null;
     // Opened from a thread or task panel (split beside a promoted thread, or PiP inside the panel), the artifact is
@@ -265,8 +267,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
     const inPanel = (!!el.closest('.g-panel') || (mode === 'split' && !!document.querySelector('.g-panel.g-promoted'))) && !typing;
     if (!inPanel && !el.contains(t)) return false;
-    if (commenting) setCommenting(false);
-    else closeArtifact();
+    closeArtifact();
     return true;
   });
 
@@ -390,6 +391,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       role={mode === 'split' ? 'region' : 'dialog'}
       aria-label={m.text}
       tabIndex={-1}
+      data-pane=""
       style={
         mode === 'split'
           ? { width: effectiveSplitW }

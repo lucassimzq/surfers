@@ -177,13 +177,13 @@ export function SplitGutter({ panelRef, width, onWidth }: { panelRef: React.RefO
   };
   const now = () => panelRef.current?.getBoundingClientRect().width || width || MIN_W;
   return (
-    <div
+    <button
+      type="button"
       className={'split-gutter' + (dragging ? ' dragging' : '')}
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize panels. Drag, or use the arrow keys"
       aria-valuenow={Math.round(now())}
-      tabIndex={0}
       title="Drag to resize · double-click to reset"
       onPointerDown={start}
       onDoubleClick={() => onWidth(null)}

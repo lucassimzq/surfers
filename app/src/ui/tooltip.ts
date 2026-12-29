@@ -6,7 +6,10 @@
  * inside the viewport.
  */
 
-const DELAY_MS = 350;
+/** A Mac waits about a second before the first one. With one just shown, the next comes at once as you move along. */
+const DELAY_MS = 1000;
+const NEXT_MS = 60;
+const STILL_READING_MS = 400;
 const GAP = 6;
 const PAD = 8;
 /** Extra room for a tip on the left, so it clears the edge of the menu its button is in. */
@@ -82,6 +85,7 @@ export function watchTooltips(): () => void {
 
   let active: Element | null = null;
   let shown = false;
+  let shownAt = -Infinity;
   let timer: number | undefined;
   let liveness: number | undefined;
   let obs: MutationObserver | null = null;
@@ -100,6 +104,7 @@ export function watchTooltips(): () => void {
     clearTimeout(timer);
     timer = undefined;
     stopTrack();
+    if (shown) shownAt = performance.now();
     shown = false;
     bubble.classList.remove('on');
     bubble.setAttribute('aria-hidden', 'true');
@@ -162,7 +167,7 @@ export function watchTooltips(): () => void {
     timer = window.setTimeout(() => {
       timer = undefined;
       if (active === el) showNow(el);
-    }, DELAY_MS);
+    }, performance.now() - shownAt < STILL_READING_MS ? NEXT_MS : DELAY_MS);
   };
 
   const onOver = (e: PointerEvent) => {
@@ -193,8 +198,10 @@ export function watchTooltips(): () => void {
   };
 
   const onDown = () => {
-    // Hide on click (keep watching active so Copy → Copied can update immediately while hovered).
+    // Hide on click (keep watching active so Copy → Copied can update immediately while hovered). A press ends the
+    // reading too: the next tip takes its time again.
     if (active) hide(false);
+    shownAt = -Infinity;
   };
 
   const onScroll = () => {

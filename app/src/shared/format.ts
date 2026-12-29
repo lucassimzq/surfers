@@ -53,3 +53,12 @@ export function isLongPaste(text: string): boolean {
 export function isPastedSnippet(att: { name: string; mime?: string }): boolean {
   return /^Pasted text\b.*\.txt$/i.test(att.name);
 }
+
+/** When a chat last said something, as the first line of its row's menu: "Last message at 14:05", "Last message yesterday". */
+export function lastMessage(at: number, now = Date.now()): string {
+  if (sameDay(at, now)) return `Last message at ${timeOf(at)}`;
+  const day = new Date(now);
+  day.setDate(day.getDate() - 1);
+  if (sameDay(at, day.getTime())) return 'Last message yesterday';
+  return `Last message ${now - at < 6 * 864e5 ? 'on ' + weekdayOf(at) : dayMonthOf(at)}`;
+}

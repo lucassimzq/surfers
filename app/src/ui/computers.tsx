@@ -550,6 +550,7 @@ function RemoteSandboxRow({ ctx, s, all, onConfigure }: { ctx: Ctx; s: SandboxVi
             maxLength={40}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setDraft(e.target.value)}
+            data-ends-on-press
             onBlur={finishRename}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
@@ -832,6 +833,7 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
             maxLength={40}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setDraft(e.target.value)}
+            data-ends-on-press
             onBlur={finishRename}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
@@ -1277,7 +1279,7 @@ function AddSandbox({ ctx, taken, onStart, onFail, onDone }: { ctx: Ctx; taken: 
                 value={customImage}
                 onChange={(e) => setCustomImage(e.target.value)}
               />
-              <label className="cm-adv-row" style={{ cursor: 'pointer' }}>
+              <label className="cm-adv-row">
                 <span className="frow-name" style={{ flexDirection: 'column', gap: 0 }}>
                   <b>Add Surfers screen automatically</b>
                   <span>Wraps your image with a virtual display and Chromium</span>
@@ -1317,14 +1319,14 @@ function AddSandbox({ ctx, taken, onStart, onFail, onDone }: { ctx: Ctx; taken: 
               ))}
             </div>
           </div>
-          <label className="cm-adv-row" style={{ cursor: 'pointer' }}>
+          <label className="cm-adv-row">
             <span className="frow-name" style={{ flexDirection: 'column', gap: 0 }}>
               <b>Shell access (computer_exec)</b>
               <span>Lets crew run Linux commands inside this sandbox</span>
             </span>
             <input type="checkbox" className="cm-switch" checked={shell} onChange={(e) => setShell(e.target.checked)} />
           </label>
-          <label className="cm-adv-row" style={{ cursor: 'pointer' }}>
+          <label className="cm-adv-row">
             <span className="frow-name" style={{ flexDirection: 'column', gap: 0 }}>
               <b>Reach apps on this {MAC}</b>
               <span>Allows opening localhost dev servers via host.docker.internal</span>
@@ -1409,7 +1411,7 @@ export function ComputerPicker({ ctx, project, align = 'right' }: { ctx: Ctx; pr
             })}
           {v?.mac && v.mac.state !== 'offline' && row(MY_BROWSER_KEY, v.mac, 'Your sign-ins · asks before each new site', [])}
           <div className="cm-sep" />
-          <button className="poprow" onClick={() => (setOpen(false), ctx.openSettings('computers'))}>
+          <button role="menuitem" className="poprow" onClick={() => (setOpen(false), ctx.openSettings('computers'))}>
             <Icon name="plus" size={16} />
             <span className="t"><b>Add or pair a sandbox</b></span>
           </button>

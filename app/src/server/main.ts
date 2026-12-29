@@ -1628,6 +1628,12 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m, b) => (b.app === 'preview' ? openInPreview(orch.artifactFile(m[1])) : showFolder(orch.artifactFile(m[1])))],
     ['POST', /^\/api\/artifacts\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.artifactFile(m[1]))],
     ['POST', /^\/api\/images\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.imageFile(m[1]))],
+    // You are dragging a file out of a chat: the app's window carries the file itself (src-tauri/src/drag_out.rs).
+    ['POST', /^\/api\/projects\/([\w-]+)\/files\/([\w-]+)\/drag$/, async (m, b) => {
+      const file = orch.files.fileOf(m[1], m[2], String(b.name || ''));
+      if (hasShell()) emitShell('Drag: ' + JSON.stringify({ path: file }));
+      return { ok: true };
+    }],
     ['POST', /^\/api\/images\/([\w-]+)\/copy$/, async (m) => ({ copied: await copyImage(orch.imageFile(m[1])) })],
     ['POST', /^\/api\/tasks\/([\w-]+)\/show$/, async (m) => showFolder(orch.folderToShow('task', m[1]))],
     ['POST', /^\/api\/projects\/([\w-]+)\/stop$/, async (m) => orch.stopProject(m[1])],

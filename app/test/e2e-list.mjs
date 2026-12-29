@@ -43,6 +43,7 @@ export const E2E = {
   reactions: { covers: ['ui/reaction.tsx', 'shared/reactions.ts', 'server/reactions.ts'] },
   'message-buttons': { covers: ['ui/message-keys.ts', 'ui/reply-format.ts'] },
   'my-browser': { covers: ['ui/pane.tsx', 'ui/screen-watch.ts', 'shared/my-browser.ts', 'server/mac-browser.ts'], needs: 'chrome' },
+  'native-feel': { covers: ['ui/hands.ts', 'ui/pops.ts', 'ui/lists.ts', 'ui/page-keys.ts', 'ui/menu-bar.ts', 'ui/mac.ts', 'ui/drag-out.ts', 'ui/tooltip.ts', 'ui/side-list.tsx'], tour: true },
   'page-rules': { covers: ['server/frame-server.ts', 'ui/page-src.ts', 'ui/page-tap.ts', 'shared/page-frame.ts'] },
   'panel-perf': { covers: ['ui/frame.tsx', 'ui/scoped-ctx.ts'], alone: true },
   'pdf-artifact': { covers: ['ui/pdf-view.tsx', 'shared/pdf-zoom.ts'] },

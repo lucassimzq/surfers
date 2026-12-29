@@ -4,6 +4,7 @@ import type { Attachment, DataStoreSnapshot, Message } from '../shared/types';
 import { readsLiveData } from '../shared/page-frame';
 import { usePageSrc } from './page-src';
 import { api, fileUrl } from './api';
+import { dragsOut } from './drag-out';
 import { forgetIn, onForgetProfile, scoped } from './active-remote';
 import { KIND_WORD, fileKind } from '../shared/file-kinds';
 import { chatArtifacts } from '../shared/chat-artifacts';
@@ -67,6 +68,7 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
         className={'artifact-card art-card' + (app ? ' app-card' : '') + (fresh ? ' fresh' : '') + (showing ? ' showing' : '')}
         data-artifact={m.id}
         role="button"
+        {...(app ? {} : dragsOut(m.projectId, m.attachments?.[0]))}
         tabIndex={0}
         aria-label={`${m.text}, ${word}${version > 1 ? ' version ' + version : ''}. Open`}
         onClick={() => show()}
@@ -266,13 +268,13 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
   const latest = list[list.length - 1];
   return (
     <>
-      <button className="pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
         <Icon name="file-text" size={14} />
         <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'artifact' : 'artifacts'}</span>
       </button>
       {shown && (
-        <div ref={popRef} className={'pop art-pop' + (closing ? ' closing' : '')} role="group" aria-label="Artifacts in this chat">
+        <div ref={popRef} data-pop className={'pop art-pop' + (closing ? ' closing' : '')} role="group" aria-label="Artifacts in this chat">
           <div className="prlist-head"><span>Artifacts in this chat</span></div>
           <Glide items=".poprow" className="art-pop-list">
             {list.map(({ m, version, at }, idx) => {
@@ -280,7 +282,7 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
               const icon = KIND_ICON[kind] || 'file';
               const isLatest = list.length > 1 && idx === list.length - 1;
               return (
-                <button key={m.id} className={'poprow art-poprow' + (showingId === m.id ? ' showing' : '')} onClick={() => (onClose(), openArtifact(m))}>
+                <button data-pop-row key={m.id} className={'poprow art-poprow' + (showingId === m.id ? ' showing' : '')} onClick={() => (onClose(), openArtifact(m))}>
                   <Thumb m={m} kind={kind} icon={icon} compact />
                   <span className="t">
                     <span className="art-pop-title">
@@ -333,7 +335,7 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
   if (!all.length) return null;
   const nameOf = (id: string) => members.find((b) => b.id === id)?.name || '';
   const row = (m: Message, icon: string, line: string, who: string) => (
-    <button key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chatOf(m)))}>
+    <button data-pop-row key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chatOf(m)))}>
       <AppIcon title={m.text} icon={icon} size={34} />
       <span className="t">
         <b>{m.text}</b>
@@ -344,13 +346,13 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
   );
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
+      <button className="pill app-pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
         <b><Num v={all.length} /></b>
         <span className="pill-word">{all.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (
-        <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps in this group">
+        <Glide items=".poprow" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps in this group">
           {own.length > 0 && <div className="prlist-head"><span>This group</span><span>All crew can edit</span></div>}
           {own.map(({ m, icon }) => row(m, icon, `Updated ${ago(m.at)}`, ''))}
           {crew.length > 0 && <div className="prlist-head"><span>From the crew</span><span>Shared while in this group</span></div>}
@@ -375,16 +377,16 @@ export function AppsPill({ messages, projectId, chat, open, onToggle, onClose }:
   if (!list.length) return null;
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
+      <button className="pill app-pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
         <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (
-        <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps from this crew member">
+        <Glide items=".poprow" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps from this crew member">
           <div className="prlist-head"><span>Apps from this crew member</span></div>
           {list.map(({ m, icon }) => (
-            <button key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chat))}>
+            <button data-pop-row key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chat))}>
               <AppIcon title={m.text} icon={icon} size={34} />
               <span className="t">
                 <b>{m.text}</b>

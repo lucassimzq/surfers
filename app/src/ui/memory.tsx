@@ -136,6 +136,7 @@ function InlineEdit({ value, placeholder, className, label, onSave }: { value: s
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}
+      data-ends-on-press
       onBlur={save}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.preventDefault(), save());
@@ -163,6 +164,7 @@ function PathField({ value, placeholder, depth, onSave, onCancel }: { value: str
           placeholder={placeholder}
           onFocus={(e) => e.target.select()}
           onChange={(e) => setV(e.target.value)}
+          data-ends-on-press
           onBlur={onCancel}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.preventDefault(), save());

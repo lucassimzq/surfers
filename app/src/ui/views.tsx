@@ -1575,13 +1575,13 @@ function JobsPill({ jobs, open, onToggle }: { jobs: BackgroundJob[]; open: boole
   const ended = last.status === 'done' ? 'Passed' : last.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
         <Icon name="terminal" size={14} />
         <span className="pill-job-label">{label}</span>
         <Icon name={JOB_END_ICON[last.status] || 'circle-x'} size={14} className={'pill-job-end ' + last.status} label={ended} />
       </button>
       {open && (
-        <div className="pop jobs-pop" role="group" aria-label="Background jobs">
+        <div className="pop jobs-pop" data-pop role="group" aria-label="Background jobs">
           {jobs.map((j) => (
             <div key={j.id} className="job-row">
               <div className="job-top">
@@ -1909,7 +1909,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     <>
       <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
         {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
-        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <header className="g-phead" data-pane="" data-tauri-drag-region={drag('deep')}>
         <div className="head-side">
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
@@ -2026,6 +2026,7 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
       <button
         type="button"
         className="grow ps-row"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`AI: ${agentLabel(agent)}, ${name}. Change`}
         onClick={(e) => {
@@ -2050,8 +2051,8 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         <Icon name="chev" size={14} />
       </button>
       {shown && (
-        <div className={'menu tm-menu' + (closing ? ' closing' : '')} role="dialog" aria-label="Agent and model" style={at}>
-          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
+        <div className={'menu tm-menu' + (closing ? ' closing' : '')} data-pop role="dialog" aria-label="Agent and model" style={at}>
+          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), setOpen(false))} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
         </div>
       )}
     </div>
@@ -2069,10 +2070,10 @@ function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: Agent
   );
 }
 
-/** The model menu, opening directly above the inline model chip. */
+/** The model menu, opening directly above the inline model chip. Picking a model closes it, as any menu; the effort goes along with a model, so picking that doesn't. */
 function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
   const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
-  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
+  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), onClose())} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
 }
 
 /** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
@@ -2252,7 +2253,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           {def.on && <Icon name="check" size={13} sw={2.2} />}
         </button>
       )}
-      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-model-view={b}>
+      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-own-arrows data-model-view={b}>
         <div className="tm-body">
           {rail && (
             <div className="tm-rail">
