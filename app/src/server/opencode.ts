@@ -308,7 +308,16 @@ export function leftRunning(u: any): { pid: number; file?: string } | undefined 
 /** OpenCode's name for an MCP tool ("github_create_issue") as the app names it ("mcp__github__create_issue"). */
 export function opencodeMcpTool(name: unknown, servers: string[]): string | undefined {
   if (typeof name !== 'string') return undefined;
-  const server = [TOOLS_SERVER, ...servers].sort((a, b) => b.length - a.length).find((n) => name.startsWith(n + '_') && name.length > n.length + 1);
+  return toolOf(name, servers);
+}
+
+/**
+ * Splits "<server>_<tool>" for the servers we know, the longest name first. Programs may write a name's dashes as _, so
+ * "grafana_prod_query" is Grafana Prod's query, never a prod_query of the plain grafana beside it.
+ */
+export function toolOf(name: string, servers: string[]): string | undefined {
+  const fits = (n: string) => name.startsWith(n + '_') && name.length > n.length + 1;
+  const server = [TOOLS_SERVER, ...servers].sort((a, b) => b.length - a.length).find((n) => fits(n) || fits(n.replace(/[^a-zA-Z0-9]/g, '_')));
   return server && `mcp__${server}__${name.slice(server.length + 1)}`;
 }
 

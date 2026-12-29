@@ -195,6 +195,8 @@ export interface Project {
   leadSessionAgent?: AgentId;
   /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
   reactSession?: string;
+  /** What its session was last told about apps with several accounts, so it hears of a change once (accounts.ts). */
+  accountsTold?: string;
   /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
   leadTokens?: TokenUse;
   leadSessionTokens?: SessionTokens;
@@ -527,6 +529,8 @@ export interface Task {
   sessionAgent?: AgentId;
   /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
   reactSession?: string;
+  /** What its session was last told about apps with several accounts, so it hears of a change once (accounts.ts). */
+  accountsTold?: string;
   /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
   handover?: 'full';
   /** Tokens every turn of this task used so far. */
@@ -1903,9 +1907,17 @@ export type McpUseBy = 'all' | 'tasks' | 'lead';
 export type McpToolRule = 'allow' | 'ask' | 'block';
 export type McpStatus = 'unknown' | 'checking' | 'connected' | 'failed' | 'needs-auth';
 
+/**
+ * What agents may do with one account: everything its tool rules allow, changes only after your OK, or nothing but
+ * reading. Goes by the tools the app itself marks as only reading; one it doesn't mark counts as a change.
+ */
+export type McpLimit = 'all' | 'ask' | 'read';
+
 export interface McpTool {
   name: string;
   description: string;
+  /** The app says this tool changes nothing. */
+  readOnly?: boolean;
 }
 
 export interface McpServer {
@@ -1938,6 +1950,15 @@ export interface McpServer {
   auth?: 'oauth' | 'github';
   /** Which gallery entry it came from, if any. */
   catalogId?: string;
+  /** Which of its app's accounts it is ("Prod"), once the app has more than one. `name` is then "Grafana Prod" and `app` "Grafana". */
+  account?: string;
+  app?: string;
+  /** Shared by the accounts of a server you added yourself. Gallery apps go by catalogId. */
+  group?: string;
+  /** What agents may do with it. Missing: everything its tool rules allow. */
+  limit?: McpLimit;
+  /** Local servers with an address of their own (Grafana): the host, to tell accounts apart. */
+  address?: string;
   /** A browser sign-in in progress, or how the last one ended. Not saved across launches. */
   signIn?: McpSignIn;
 }

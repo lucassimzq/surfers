@@ -43,9 +43,9 @@ export interface GrafanaSettings {
   orgId?: string;
 }
 
-/** Checks the form. Any http(s) address works: self-hosted Grafana is often plain http on a private network. */
-export function grafanaSettings(input: GrafanaInput): GrafanaSettings {
-  const raw = String(input.url ?? '').trim();
+/** Grafana's address as typed, tidied. Any http(s) address works: self-hosted Grafana is often plain http on a private network. */
+export function grafanaUrl(typed: unknown): string {
+  const raw = String(typed ?? '').trim();
   if (!raw) throw new Error("Type your Grafana's address");
   let u: URL;
   try {
@@ -56,7 +56,24 @@ export function grafanaSettings(input: GrafanaInput): GrafanaSettings {
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Use an http:// or https:// address');
   u.hash = '';
   u.search = '';
-  const url = u.toString().replace(/\/+$/, '');
+  return u.toString().replace(/\/+$/, '');
+}
+
+/** The host alone, to show which Grafana an account is. Never a name or password typed into the address. */
+export function grafanaHost(url: string): string | undefined {
+  try {
+    return new URL(url).host;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Grafana's own read-only mode: its server leaves out every tool that creates, updates or deletes. */
+export const GRAFANA_READ_ONLY = '--disable-write';
+
+/** Checks the form. */
+export function grafanaSettings(input: GrafanaInput): GrafanaSettings {
+  const url = grafanaUrl(input.url);
   const token = String(input.token ?? '').trim();
   const username = String(input.username ?? '').trim();
   const password = String(input.password ?? '');
