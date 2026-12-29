@@ -4,7 +4,7 @@ vi.hoisted(() => void ((globalThis as any).location ??= { search: '', origin: 'h
 import type { Message, Snapshot } from '../src/shared/types';
 import { tapKey } from '../src/shared/next-steps';
 import { clearPendingSends, settleSends, tapPending } from '../src/ui/pending-send';
-import { HOLD_MS, flushTaps, pressTap, undoTap, type Tap } from '../src/ui/tap';
+import { HOLD_MS, claimTap, flushTaps, heldAt, pressTap, releaseTap, undoTap, type Tap } from '../src/ui/tap';
 
 const snap = (messages: Partial<Message>[] = [], queued: unknown[] = []) => ({ messages, threads: [], queued }) as unknown as Snapshot;
 const tap = (label: string, run: () => Promise<unknown>, more: Partial<Tap> = {}): Tap => ({ chat: 'lead:p1', key: tapKey.idea('m1', label), label, text: label, run, ...more });
@@ -40,6 +40,39 @@ describe('tapping an offer', () => {
     pressTap(tap('A', a));
     pressTap(tap('B', b));
     await vi.advanceTimersByTimeAsync(HOLD_MS * 2);
+    expect([a.mock.calls.length, b.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  it('fills only the button pressed when two offer the same, and Undo takes back that one', async () => {
+    const run = vi.fn(async () => true);
+    const offer = tap('Merge', run);
+    const at = (by: number) => heldAt(by, 'lead:p1', offer);
+    pressTap(offer, false, 1);
+    claimTap(2, 'lead:p1', offer);
+    pressTap(offer, false, 2);
+    expect([at(1) !== undefined, at(2)]).toEqual([true, undefined]);
+    undoTap('lead:p1');
+    await vi.advanceTimersByTimeAsync(HOLD_MS * 2);
+    expect(run).not.toHaveBeenCalled();
+    expect([at(1), at(2)]).toEqual([undefined, undefined]);
+    // The pressed one leaves the screen: the other takes the wait over, with the time already waited, and it goes once.
+    pressTap(offer, false, 1);
+    const since = at(1);
+    await vi.advanceTimersByTimeAsync(500);
+    releaseTap(1);
+    claimTap(2, 'lead:p1', offer);
+    expect([at(1), at(2)]).toEqual([undefined, since]);
+    pressTap(offer, false, 1);
+    await vi.advanceTimersByTimeAsync(HOLD_MS * 2);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps another chat’s wait when one is undone', async () => {
+    const a = vi.fn(async () => true); const b = vi.fn(async () => true);
+    pressTap(tap('Merge', a), false, 1);
+    pressTap(tap('Merge', b, { chat: 'task:t1' }), false, 2);
+    undoTap('lead:p1');
+    await vi.advanceTimersByTimeAsync(HOLD_MS);
     expect([a.mock.calls.length, b.mock.calls.length]).toEqual([0, 1]);
   });
 

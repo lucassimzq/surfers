@@ -620,6 +620,7 @@ extension NextStep {
     /// The Mac's steps without any naming a pull request of the task that is merged or closed ("Merge PR #1" after it
     /// was merged), in case the phone hears of the merge before the Mac's steps catch up. The first left leads.
     static func live(_ steps: [NextStep], prs: [PullRequest]) -> [NextStep] {
+        let steps = unique(steps)
         let gone = Set(prs.filter { $0.state == "merged" || $0.state == "closed" }.compactMap(\.number))
         if gone.isEmpty { return steps }
         let kept = steps.filter { step in
@@ -627,6 +628,12 @@ extension NextStep {
         }
         if kept.count == steps.count || kept.contains(where: { $0.recommended == true }) { return kept }
         return kept.enumerated().map { i, s in NextStep(label: s.label, line: s.line, recommended: i == 0) }
+    }
+
+    /// Each step once, the first of its words: Macs up to 0.5.0 could send one twice (uniqueSteps on the Mac).
+    static func unique(_ steps: [NextStep]) -> [NextStep] {
+        var seen = Set<String>()
+        return steps.filter { seen.insert($0.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()).inserted }
     }
 
     /// The pull request numbers a label names: "PR #1", "pull request #1", or a bare "#1".

@@ -1,5 +1,5 @@
 import type { NextStep, Task } from '../shared/types';
-import { checklistCount, stepAction } from '../shared/next-steps';
+import { checklistCount, stepAction, uniqueSteps } from '../shared/next-steps';
 import { TapButton, useOffersOut, type Tap } from './tap';
 import { Icon } from './ui';
 
@@ -35,7 +35,7 @@ const shortStep = (label: string) => label.replace(/^(Merge) PRs? #\d+(?:(?:, | 
  * beside: the changes stand beside this chat, with their own Merge on top, so the row leaves both out. quiet: another card in the thread is filled.
  */
 export function NextCard({ steps, tap, merge, changes, beside, quiet }: { steps: NextStep[]; tap: (label: string) => Tap; merge?: { tap: Tap; tip: string }; changes?: { open: () => void; tip?: string }; beside?: boolean; quiet?: boolean }) {
-  const all = steps.map((s) => ({ s, tap: tap(s.label), ship: !!stepAction(s.label) }));
+  const all = uniqueSteps(steps).map((s) => ({ s, tap: tap(s.label), ship: !!stepAction(s.label) }));
   const out = useOffersOut(all[0]?.tap.chat || merge?.tap.chat || '', [...all.map((x) => x.tap.key), ...(merge ? [merge.tap.key] : [])]);
   const shown = out ? [] : all.filter((x) => !(beside && x.ship));
   const ship = shown.filter((x) => x.ship);
@@ -57,7 +57,8 @@ export function NextCard({ steps, tap, merge, changes, beside, quiet }: { steps:
 }
 
 /** Suggestions under a reply in a crew's own chat. queued: the keys of offers that wait in the queue, which stand there instead. */
-export function IdeaRow({ steps, tap, queued = [], className = '' }: { steps: NextStep[]; tap: (label: string) => Tap; queued?: string[]; className?: string }) {
+export function IdeaRow({ steps: given, tap, queued = [], className = '' }: { steps: NextStep[]; tap: (label: string) => Tap; queued?: string[]; className?: string }) {
+  const steps = uniqueSteps(given);
   const taps = steps.map((s) => tap(s.label));
   const out = useOffersOut(taps[0]?.chat || '', taps.map((t) => t.key));
   if (out || taps.some((t) => queued.includes(t.key))) return null;
