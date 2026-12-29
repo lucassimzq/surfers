@@ -1741,7 +1741,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1757,11 +1757,17 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const agent = t.agent || 'claude';
   const takesNow = LIVE_AGENTS.has(agent);
   const works = t.busy || t.status === 'working';
+  const report = reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && !!t.report;
+  // The buttons in a row of their own at the end of the talk. Right under the last reply, that reply's time goes under
+  // them, not behind them.
+  const endRow = !next?.replyId && (steps.length > 0 || !!changes || !!toMerge);
+  const lastItem = arts.order[arts.order.length - 1];
+  const ends = endRow && lastItem?.role === 'assistant' && !t.question && !report && !writing.on && !live && !t.appStep ? lastItem : undefined;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 16 }}>
+          <div className="chatcol feed">
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1793,10 +1799,10 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}<Under at={m.at} run={ranFor.get(m.id)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}{m.id !== ends?.id && <Under at={m.at} run={ranFor.get(m.id)} />}</div>
               )))}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
-            {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
+            {report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <LiveActivity
@@ -1818,7 +1824,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {/* No reply to hang it under (it works, asks, or has nothing to offer but its changes): the row ends the talk. */}
-            {!next?.replyId && (steps.length > 0 || changes || toMerge) && <div className="reply task-end">{nextCard}</div>}
+            {endRow && <div className="reply task-end">{nextCard}{ends && <Under at={ends.at} run={ranFor.get(ends.id)} />}</div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
           </div>

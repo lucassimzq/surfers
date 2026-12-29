@@ -837,7 +837,7 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions, acti
   return (
     <>
       <nav className={'choose choose-lite' + (open ? ' open' : '') + (going ? ' going' : '')} aria-label={question}>
-        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}{question}</div>
+        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}<span>{question}</span></div>
         {choices.map((c, i) => {
           const key = c.key || String.fromCharCode(65 + i);
           const isHeld = !many && waits?.tap.label === choiceText(c);
