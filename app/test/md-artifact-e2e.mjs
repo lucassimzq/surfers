@@ -74,8 +74,8 @@ try {
     await page.locator('.artifact-card', { hasText: 'Launch plan' }).first().click({ timeout: 15000 });
     const win = page.locator('.aw[aria-label="Launch plan"]');
     await win.waitFor({ timeout: 15000 });
-    // A press opens it over the chat area; Minimize puts it beside the chat.
-    await win.getByRole('button', { name: /Minimize/ }).click();
+    // A press opens it over the chat area; Dock to right puts it beside the chat.
+    await win.getByRole('button', { name: 'Dock to right' }).click();
     await page.locator('.aw.aw-split[aria-label="Launch plan"]').waitFor();
     const doc = win.locator('.fv-md.md-doc');
     await doc.locator('pre .sx-kw').first().waitFor({ timeout: 10000 });
@@ -94,8 +94,7 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(shots, `md-full-end-${scheme}.png`) });
     await page.getByRole('button', { name: 'Close' }).last().click();
-    await page.waitForTimeout(400);
-    if (await page.locator('.aw').count()) { await page.getByRole('button', { name: 'Close' }).last().click(); await page.waitForTimeout(400); }
+    await page.locator('.aw').waitFor({ state: 'detached' });
 
     // The card in the chat shows the top of the document, formatted, with no stray picture over it.
     const card = page.locator('.art-thumb.art-markdown').first();

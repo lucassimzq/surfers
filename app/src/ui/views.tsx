@@ -1576,13 +1576,13 @@ function JobsPill({ jobs, open, onToggle }: { jobs: BackgroundJob[]; open: boole
   const ended = last.status === 'done' ? 'Passed' : last.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
         <Icon name="terminal" size={14} />
         <span className="pill-job-label">{label}</span>
         <Icon name={JOB_END_ICON[last.status] || 'circle-x'} size={14} className={'pill-job-end ' + last.status} label={ended} />
       </button>
       {open && (
-        <div className="pop jobs-pop" role="group" aria-label="Background jobs">
+        <div className="pop jobs-pop" data-pop role="group" aria-label="Background jobs">
           {jobs.map((j) => (
             <div key={j.id} className="job-row">
               <div className="job-top">
@@ -1742,7 +1742,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1758,11 +1758,17 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const agent = t.agent || 'claude';
   const takesNow = LIVE_AGENTS.has(agent);
   const works = t.busy || t.status === 'working';
+  const report = reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && !!t.report;
+  // The buttons in a row of their own at the end of the talk. Right under the last reply, that reply's time goes under
+  // them, not behind them.
+  const endRow = !next?.replyId && (steps.length > 0 || !!changes || !!toMerge);
+  const lastItem = arts.order[arts.order.length - 1];
+  const ends = endRow && lastItem?.role === 'assistant' && !t.question && !report && !writing.on && !live && !t.appStep ? lastItem : undefined;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 16 }}>
+          <div className="chatcol feed">
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1794,10 +1800,10 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}<Under at={m.at} run={ranFor.get(m.id)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}{m.id !== ends?.id && <Under at={m.at} run={ranFor.get(m.id)} />}</div>
               )))}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
-            {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
+            {report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <LiveActivity
@@ -1819,7 +1825,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {/* No reply to hang it under (it works, asks, or has nothing to offer but its changes): the row ends the talk. */}
-            {!next?.replyId && (steps.length > 0 || changes || toMerge) && <div className="reply task-end">{nextCard}</div>}
+            {endRow && <div className="reply task-end">{nextCard}{ends && <Under at={ends.at} run={ranFor.get(ends.id)} />}</div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
           </div>
@@ -1910,7 +1916,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     <>
       <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
         {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
-        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <header className="g-phead" data-pane="" data-tauri-drag-region={drag('deep')}>
         <div className="head-side">
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
@@ -2027,6 +2033,7 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
       <button
         type="button"
         className="grow ps-row"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`AI: ${agentLabel(agent)}, ${name}. Change`}
         onClick={(e) => {
@@ -2051,8 +2058,8 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         <Icon name="chev" size={14} />
       </button>
       {shown && (
-        <div className={'menu tm-menu' + (closing ? ' closing' : '')} role="dialog" aria-label="Agent and model" style={at}>
-          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
+        <div className={'menu tm-menu' + (closing ? ' closing' : '')} data-pop role="dialog" aria-label="Agent and model" style={at}>
+          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), setOpen(false))} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
         </div>
       )}
     </div>
@@ -2070,10 +2077,10 @@ function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: Agent
   );
 }
 
-/** The model menu, opening directly above the inline model chip. */
+/** The model menu, opening directly above the inline model chip. Picking a model closes it, as any menu; the effort goes along with a model, so picking that doesn't. */
 function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
   const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
-  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
+  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), onClose())} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
 }
 
 /** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
@@ -2253,7 +2260,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           {def.on && <Icon name="check" size={13} sw={2.2} />}
         </button>
       )}
-      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-model-view={b}>
+      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-own-arrows data-model-view={b}>
         <div className="tm-body">
           {rail && (
             <div className="tm-rail">

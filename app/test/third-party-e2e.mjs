@@ -217,7 +217,9 @@ try {
   await search.fill('');
   await kimi.click();
   await page.waitForFunction(() => /Kimi K3/.test(document.querySelector('.main .composer [data-composer-model]')?.textContent || ''), null, { timeout: 5000 });
-  // The menu stays open after a pick (effort is set there next); Your own API is one press away.
+  // Picking a model is the answer, so its menu closes, as any menu on a Mac does; Your own API is there next time.
+  await models.waitFor({ state: 'detached' });
+  await composer.locator('[data-composer-model]').click();
   await models.locator('[data-model-ai="custom"]').click();
   await models.locator('.tm-sec', { hasText: 'Moonshot (Kimi)' }).waitFor();
   await shoot('third-picker-custom');

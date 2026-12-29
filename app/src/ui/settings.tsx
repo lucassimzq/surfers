@@ -68,10 +68,10 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
   return (
     <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin" role="dialog" aria-modal="true" aria-label="Settings">
-        <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
+        <Glide items="button" current="[aria-current]" className="set-nav" data-list="" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>
           {NAV_TABS.filter((t) => t.id !== 'developer' || devTools).map((t) => (
-            <button key={t.id} className={t.gap ? 'gap' : undefined} aria-current={t.id === page ? 'page' : undefined} onClick={() => onSection(t.id)}>
+            <button key={t.id} data-press data-list-item className={t.gap ? 'gap' : undefined} aria-current={t.id === page ? 'page' : undefined} onClick={() => onSection(t.id)}>
               <Icon name={t.icon} size={16} />
               <span>{t.label}</span>
               {t.id === 'models' && updates > 0 && <span className="set-count" aria-hidden="true" data-tip={updates === 1 ? '1 update' : `${updates} updates`}>{updates}</span>}
@@ -733,7 +733,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn, onAnother }:
               <>
                 <div className="grow">
                   <label className="lbl" htmlFor="mcp-url">URL</label>
-                  <input id="mcp-url" value={url} aria-invalid={urlSaved.state === 'failed' || undefined} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                  <input id="mcp-url" value={url} aria-invalid={urlSaved.state === 'failed' || undefined} onChange={(e) => setUrl(e.target.value)} data-ends-on-press onBlur={saveUrl} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
                   <SavedMark state={urlSaved.state} onRetry={saveUrl} />
                 </div>
                 <SecretRow label="Token" placeholder="Token" saved={saved.includes('Authorization')} onSave={(token) => patch({ token })} onRemove={() => removeSecret(s, 'Token', () => api('PATCH', `/api/mcp/${s.id}`, { token: '' }))} />
@@ -748,7 +748,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn, onAnother }:
             ) : grafana ? null : (
               <div className="grow">
                 <label className="lbl" htmlFor="mcp-cmd">Command</label>
-                <input id="mcp-cmd" className="mono" value={cmd} aria-invalid={cmdSaved.state === 'failed' || undefined} onChange={(e) => setCmd(e.target.value)} onBlur={saveCmd} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                <input id="mcp-cmd" className="mono" value={cmd} aria-invalid={cmdSaved.state === 'failed' || undefined} onChange={(e) => setCmd(e.target.value)} data-ends-on-press onBlur={saveCmd} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
                 <SavedMark state={cmdSaved.state} onRetry={saveCmd} />
               </div>
             )}
@@ -1003,7 +1003,7 @@ export function ProjectMcp({ ctx, project, bare }: { ctx: Ctx; project: Project;
             <span className="frow-name"><b>{g.name}</b></span>
           </div>,
         ] : []).concat(g.servers.map((s) => (
-          <label className={'grow' + (g.servers.length > 1 ? ' acct-row' : '')} key={s.id} style={{ cursor: 'pointer' }} data-mcp-switch={s.name}>
+          <label className={'grow' + (g.servers.length > 1 ? ' acct-row' : '')} key={s.id} data-mcp-switch={s.name}>
             {g.servers.length > 1 ? null : <span className={'cm-dot ' + dotClass(s)} />}
             <span className="frow-name"><b>{g.servers.length > 1 ? s.account || s.name : s.name}</b><span>{[limitWord(s), s.useBy !== 'all' || g.servers.length < 2 ? USE_BY_LABEL[s.useBy] : '', g.servers.length > 1 && s.status !== 'connected' ? statusText(s) : ''].filter(Boolean).join(' · ')}</span></span>
             <input type="checkbox" className="cm-switch" aria-label={'Use ' + s.name} checked={on.has(s.id)} onChange={(e) => toggle(s.id, e.target.checked)} />

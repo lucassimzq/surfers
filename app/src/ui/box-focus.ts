@@ -17,7 +17,7 @@ const boxes: Box[] = [];
 
 /** Something else that wants the keyboard is open: a dialog, search, a menu, the find bar or an artifact window. */
 function overlayOpen(): boolean {
-  return !!document.querySelector('.backdrop, [aria-modal="true"], [role="menu"], .findbar, .aw:focus-within');
+  return !!document.querySelector('.backdrop, [aria-modal="true"], [role="menu"], [data-pop], .findbar, .aw:focus-within');
 }
 
 /** True when nothing that matters has the keyboard, so a message box may take it. */

@@ -81,8 +81,10 @@ function WorkRow({ ctx, t, s, now, fresh, first }: { ctx: Ctx; t: Task; s: Secti
       data-task={t.id}
       data-thread={t.title}
       data-section={s}
-      // A button inside (an answer, Merge, the overlap note) does its own thing; anywhere else opens the task.
-      onClick={(e) => !(e.target as Element).closest('button, a, input, textarea, .overlap-note') && !window.getSelection()?.toString() && openIt()}
+      data-press
+      data-list-group
+      // A button inside (an answer, Merge, the overlap note) does its own thing; anywhere else opens the task, as you press.
+      onClick={(e) => !(e.target as Element).closest('button, a, input, textarea, .overlap-note') && openIt()}
       onContextMenu={onMenu(() => taskMenu(ctx, t))}
     >
       <span className="wrow-ic"><JobMark t={t} usage={ctx.snap.usage} tip={ageTip(lastReply(t), now)} /></span>
@@ -91,6 +93,8 @@ function WorkRow({ ctx, t, s, now, fresh, first }: { ctx: Ctx; t: Task; s: Secti
           <button
             type="button"
             className="wrow-t"
+            data-press
+            data-list-item
             aria-current={open ? 'page' : undefined}
             onClick={openIt}
             onKeyDown={(e) => {
@@ -169,7 +173,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
     return (
       <>
         {list.map(row)}
-        {cut && <button type="button" className="work-more" onClick={() => setAll({ ...all, [s]: true })}>Show all {by[s].length} {SECTION_LABEL[s].toLowerCase()}</button>}
+        {cut && <button type="button" className="work-more" data-list-item onClick={() => setAll({ ...all, [s]: true })}>Show all {by[s].length} {SECTION_LABEL[s].toLowerCase()}</button>}
       </>
     );
   };
@@ -181,6 +185,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
   return (
     <div
       className="work"
+      data-list
       aria-label={'Tasks of ' + project.name}
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
@@ -190,7 +195,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
       {(['needs', 'ready', 'working'] as const).map(group)}
       {resting.length > 0 && (
         <section aria-label="Idle and resolved">
-          <button type="button" className="work-more rest" aria-expanded={restOpen} onClick={foldRest}>
+          <button type="button" className="work-more rest" data-list-item aria-expanded={restOpen} onClick={foldRest}>
             <span><Num v={resting.length} /> {!by.resolved.length ? 'idle' : !by.idle.length ? 'resolved' : 'idle and resolved'}</span>
             <Icon name={restOpen ? 'chev' : 'fwd'} size={12} sw={1.8} />
             {!restOpen && waiting > 0 && <span>{waiting} still waiting</span>}
@@ -199,7 +204,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
           {restOpen ? (
             <>
               {rowsOf('idle')}
-              {finished.length > 0 && <button type="button" className="work-more" onClick={resolveFinished}>Resolve {finished.length} finished…</button>}
+              {finished.length > 0 && <button type="button" className="work-more" data-list-item onClick={resolveFinished}>Resolve {finished.length} finished…</button>}
               {rowsOf('resolved')}
             </>
           ) : (

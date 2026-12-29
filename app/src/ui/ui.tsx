@@ -17,6 +17,7 @@ import { mentionMarks } from './mention-marks';
 import { lastSent, rememberSent } from './last-sent';
 import { getActiveRemote, scoped } from './active-remote';
 import { cmd, keys } from './platform';
+import { POP, holdKeyboard } from './pops';
 import { mentionsIn } from '../shared/groups';
 import { REACTIONS } from '../shared/reactions';
 import { api } from './api';
@@ -148,6 +149,7 @@ export function RowPin({ pinned, onToggle }: { pinned: boolean; onToggle: () => 
   return (
     <span
       className={'prow-pinbtn' + (pinned ? ' on' : '')}
+      data-own-press=""
       aria-hidden="true"
       data-tip={pinned ? 'Unpin' : 'Pin to top'}
       onClick={(e) => {
@@ -402,10 +404,14 @@ export function EffortSlider({ value, onChange, id, stops }: { value: Effort; on
   );
 }
 
-export function useOutside(open: boolean, close: () => void) {
+/** A popover: closes on a press outside it, on Escape or when another one opens, and has the keyboard while it is open. */
+export function useOutside(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const close = () => shut.current();
     const down = (e: MouseEvent) => {
       // A pull request link's card is drawn on the page itself (pr-link.tsx), so a click in one never counts as outside.
       if ((e.target as Element | null)?.closest?.('[data-floating]')) return;
@@ -419,6 +425,8 @@ export function useOutside(open: boolean, close: () => void) {
     };
     // One floating thing at a time: opening this one closes the others, and a dialog coming up closes this one.
     closeFloats(ref.current);
+    const pop = ref.current && (ref.current.matches(POP) ? ref.current : ref.current.querySelector<HTMLElement>(POP));
+    const giveBack = pop ? holdKeyboard(pop) : undefined;
     const others = (e: Event) => {
       const from = (e as CustomEvent<Element | null>).detail;
       if (from && (from === ref.current || ref.current?.contains(from))) return;
@@ -431,8 +439,9 @@ export function useOutside(open: boolean, close: () => void) {
       document.removeEventListener('mousedown', down);
       document.removeEventListener('keydown', key);
       window.removeEventListener(FLOATS_CLOSE, others);
+      giveBack?.();
     };
-  }, [open, close]);
+  }, [open]);
   return ref;
 }
 
@@ -828,7 +837,7 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions, acti
   return (
     <>
       <nav className={'choose choose-lite' + (open ? ' open' : '') + (going ? ' going' : '')} aria-label={question}>
-        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}{question}</div>
+        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}<span>{question}</span></div>
         {choices.map((c, i) => {
           const key = c.key || String.fromCharCode(65 + i);
           const isHeld = !many && waits?.tap.label === choiceText(c);
@@ -1353,13 +1362,13 @@ export function Composer({
   };
   const laterPage = onSchedule && (
     <>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
         <span>In 30 minutes</span><small>{resetLabel(Date.now() + 30 * 60_000)}</small>
       </button>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
         <span>In 1 hour</span><small>{resetLabel(Date.now() + 60 * 60_000)}</small>
       </button>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
         <span>Tomorrow morning</span><small>9:00 AM</small>
       </button>
       <form
@@ -1377,14 +1386,14 @@ export function Composer({
         <>
           <div className="later-sep">After a task finishes</div>
           {openTasks.slice(0, 5).map((t) => (
-            <button key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
+            <button data-pop-row key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
               <span>After “{t.title}”</span>
             </button>
           ))}
         </>
       )}
       <div className="later-sep" />
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
         <span>Save for later (paused)</span>
       </button>
     </>
@@ -1421,20 +1430,20 @@ export function Composer({
       </button>
       {fileInput}
       {plusAt === 'main' && (
-        <div className="plus-pop" role="dialog" aria-label="Attach and run later">
+        <div className="plus-pop" data-pop role="dialog" aria-label="Attach and run later">
           {projectId && (
-            <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
+            <button data-pop-row type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
               <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span><small>{keys('⌘U')}</small>
             </button>
           )}
-          <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
+          <button data-pop-row type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
             <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
             {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
           </button>
         </div>
       )}
       {plusAt === 'later' && laterPage && (
-        <div className="plus-pop later-page" role="dialog" aria-label="Run later">
+        <div className="plus-pop later-page" data-pop role="dialog" aria-label="Run later">
           {back('Run later')}
           {laterPage}
         </div>
@@ -1458,7 +1467,7 @@ export function Composer({
         <Icon name="chev" size={12} className="model-chip-chev" />
       </button>
       {modelOpen && (
-        <div className="menu tm-menu model-pop" role="dialog" aria-label="Agent and model">
+        <div className="menu tm-menu model-pop" data-pop role="dialog" aria-label="Agent and model">
           {next.menu(closeModel)}
         </div>
       )}
@@ -1556,7 +1565,7 @@ export function Composer({
           )}
         </div>
         {tagOpen && modelTags && (
-          <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
+          <div ref={tagRef} className="menu tm-menu mtag-pop" data-pop role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
             {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
           </div>
         )}

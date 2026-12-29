@@ -275,7 +275,7 @@ export function ConnectSheet({ ctx, entry, serverId, another, onClose, onDone }:
         )}
         {!needGitHub && !id && !another && (
           <div className="group">
-            <label className="grow" style={{ cursor: 'pointer' }}>
+            <label className="grow">
               <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>Turn on for new crew members</b><span>Existing ones stay off until you switch it on there</span></span>
               <input type="checkbox" className="cm-switch" checked={onNew} onChange={(e) => setOnNew(e.target.checked)} aria-label="On for new crew members" />
             </label>
@@ -469,7 +469,7 @@ export function GrafanaSheet({ ctx, entry, serverId, another, onClose, onDone, o
         {err && <p className="confirm-err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>{err}</p>}
         {!busy && !had && !another && (
           <div className="group">
-            <label className="grow" style={{ cursor: 'pointer' }}>
+            <label className="grow">
               <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>Turn on for new crew members</b><span>Existing ones stay off until you switch it on there</span></span>
               <input type="checkbox" className="cm-switch" checked={onNew} onChange={(e) => setOnNew(e.target.checked)} aria-label="On for new crew members" />
             </label>

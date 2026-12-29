@@ -85,6 +85,7 @@ function NameField({ ctx, project }: { ctx: Ctx; project: Project }) {
       size={Math.max(4, name.length + 1)}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setName(e.target.value)}
+      data-ends-on-press
       onBlur={done}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
@@ -457,7 +458,7 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
       {typing ? (
         <span className="ps-chip ps-chip-field">
           <label className="sr" htmlFor="fp">Folder path</label>
-          <input id="fp" className="mono" autoFocus placeholder={homeExample('code/my-repo')} value={path} onChange={(e) => setPath(e.target.value)} onBlur={() => !path.trim() && setTyping(false)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
+          <input id="fp" className="mono" autoFocus placeholder={homeExample('code/my-repo')} value={path} onChange={(e) => setPath(e.target.value)} data-ends-on-press onBlur={() => !path.trim() && setTyping(false)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
         </span>
       ) : (
         <button className="ps-chip ps-chip-add" onClick={() => void pick()}><Icon name="plus" size={13} />Add</button>
@@ -477,7 +478,7 @@ function BotJob({ ctx, project }: { ctx: Ctx; project: Project }) {
       <div className="group">
         <div className="grow" style={{ alignItems: 'flex-start', paddingBlock: 12 }}>
           <label className="sr" htmlFor="ps-job">Its job</label>
-          <textarea id="ps-job" rows={6} autoFocus placeholder="What should this crew member do for you?" value={job} aria-invalid={saved.state === 'failed' || undefined} onChange={(e) => setJob(e.target.value)} onBlur={save} />
+          <textarea id="ps-job" rows={6} autoFocus placeholder="What should this crew member do for you?" value={job} aria-invalid={saved.state === 'failed' || undefined} onChange={(e) => setJob(e.target.value)} data-ends-on-press onBlur={save} />
         </div>
       </div>
       <p className="saved-line"><SavedMark state={saved.state} onRetry={save} /></p>
@@ -541,7 +542,7 @@ function ProjectImages({ ctx, project }: { ctx: Ctx; project: Project }) {
   return (
     <div data-project-images>
       <div className="group">
-        <label className="grow" style={{ cursor: 'pointer' }}>
+        <label className="grow">
           <span className="frow-name"><b>Make images</b><span>{sub}</span></span>
           <input type="checkbox" className="cm-switch" aria-label="Make images" checked={on} onChange={(e) => toggle(e.target.checked)} />
         </label>

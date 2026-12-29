@@ -7,6 +7,8 @@
 // dialog under it) is `inert` until it leaves, so Tab can't walk out behind the backdrop. The newest backdrop is the
 // one on top, the same order Esc closes them in (escape.ts).
 
+import { POP } from './pops';
+
 type Entry = { el: HTMLElement; from: HTMLElement | null };
 
 /** Open backdrops, the newest (the one on top) last. */
@@ -25,7 +27,8 @@ const ABOVE = '.toasts, .tip-bubble, .ctx-wrap, [data-floating], .lightbox, .fin
 if (typeof document !== 'undefined') {
   document.addEventListener('focusin', (e) => {
     const t = e.target;
-    if (t instanceof HTMLElement) seen = [t, ...seen.filter((x) => x !== t)].slice(0, 3);
+    // A menu gives the keyboard back when it goes, so a row in one is never where you were.
+    if (t instanceof HTMLElement && !t.closest(POP)) seen = [t, ...seen.filter((x) => x !== t)].slice(0, 3);
   });
 }
 

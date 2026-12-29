@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { POP } from './pops';
 
 /**
  * Small motion helpers. Timings match the tokens at the top of styles.css:
@@ -147,7 +148,8 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
       onPointerOver={(e) => {
         onPointerOver?.(e);
         const it = target(e.target);
-        if (it && it !== on.current) place(it);
+        // Moving by the keys: a row that slid under a pointer at rest isn't where you are (pops.ts).
+        if (it && it !== on.current && !document.documentElement.hasAttribute('data-keys')) place(it);
       }}
       onPointerLeave={(e) => {
         onPointerLeave?.(e);
@@ -156,7 +158,8 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
       onFocus={(e) => {
         onFocus?.(e);
         const it = target(e.target);
-        if (it && (e.target as Element).matches(':focus-visible')) place(it);
+        // In a menu the filled row is where you are, whether the pointer or the keys brought you there.
+        if (it && ((e.target as Element).matches(':focus-visible') || it.closest(POP))) place(it);
       }}
       onBlur={(e) => {
         onBlur?.(e);
