@@ -12,6 +12,7 @@ import { cmd } from './platform';
 import { openPrWorkspace } from './pr-workspace';
 import { recallFor, rememberFor } from './storage';
 import { TapButton } from './tap';
+import { useRowsTravel } from './travel';
 import { prLabel, taskPrs } from './task-prs';
 import { Badge, Icon, JobMark } from './ui';
 import { QuestionBody, deleteTask, taskMenu, useMinute } from './views';
@@ -133,6 +134,8 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
   // While the pointer is on the list (or you tab through it) every row keeps its place and its section, so nothing
   // moves under a click. A task you resolve goes at once.
   const was = useRef<Record<Section, string[]> | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useRowsTravel(box, '.wrow, h3, .work-more', project.id);
   const by = sections(tasks, now);
   if ((hover || keys) && was.current) {
     const kept = was.current;
@@ -184,6 +187,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
 
   return (
     <div
+      ref={box}
       className="work"
       data-list
       aria-label={'Tasks of ' + project.name}
@@ -195,7 +199,7 @@ export function Work({ ctx, project, tasks, newIn }: { ctx: Ctx; project: Pick<P
       {(['needs', 'ready', 'working'] as const).map(group)}
       {resting.length > 0 && (
         <section aria-label="Idle and resolved">
-          <button type="button" className="work-more rest" data-list-item aria-expanded={restOpen} onClick={foldRest}>
+          <button type="button" className="work-more rest" data-row="rest" data-list-item aria-expanded={restOpen} onClick={foldRest}>
             <span><Num v={resting.length} /> {!by.resolved.length ? 'idle' : !by.idle.length ? 'resolved' : 'idle and resolved'}</span>
             <Icon name={restOpen ? 'chev' : 'fwd'} size={12} sw={1.8} />
             {!restOpen && waiting > 0 && <span>{waiting} still waiting</span>}

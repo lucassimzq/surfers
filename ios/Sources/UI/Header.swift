@@ -181,6 +181,8 @@ struct TaskSheet: View {
     @State private var showResolved = false
     @State private var allResolved = false
     @State private var resolvedPulse = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @Namespace private var places
 
     var body: some View {
         let project = store.project(projectId)
@@ -277,6 +279,8 @@ struct TaskSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
+                // A task that changes its state goes to its new group and the others make room.
+                .animation(calm ? Motion.calm : Motion.flow, value: groups.map { [$0.kind.raw] + $0.ids } + [resolved])
             }
             .screenBackground()
             .navigationTitle(project.map { "\($0.name) · Board" } ?? "Board")
@@ -303,6 +307,7 @@ struct TaskSheet: View {
                 )
             }
             .buttonStyle(CardPress(radius: 14))
+            .matchedGeometryEffect(id: t.id, in: places, properties: .position, anchor: .topLeading)
             .contextMenu {
                 if ResolveRule.shows(t), !ResolveRule.asksFirst(t) {
                     Button("Mark as resolved", systemImage: "checkmark.circle") { resolve(t) }
