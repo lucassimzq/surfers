@@ -121,4 +121,38 @@ final class ChatFlowTests: XCTestCase {
             w.isHidden = true
         }
     }
+
+    /// The same for the task list: one task gets ready, then one is resolved, while <folder>/tasks.ready is there.
+    func testTasksFilm() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"], !dir.isEmpty else { return }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        func state(_ status: [String]) -> [String: Any] {
+            let names = ["Fix the map", "Offline routes", "New icons", "Sign-in page"]
+            return ["projects": [["id": "p_a", "kind": "bot", "name": "Builder", "face": "k", "leadBusy": false, "lastActivity": 1.0, "lastLine": ""]],
+                    "messages": [],
+                    "tasks": zip(names, status).enumerated().map { i, t in
+                        ["id": "t_\(i)", "projectId": "p_a", "title": t.0, "brief": "", "model": "", "effort": "medium", "status": t.1, "busy": false, "line": "",
+                         "createdAt": Date().timeIntervalSince1970 * 1000 - Double(i) * 1000, "updatedAt": Date().timeIntervalSince1970 * 1000 - Double(i) * 1000] as [String: Any]
+                    }]
+        }
+        func snap(_ status: [String]) throws -> Snapshot { try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: state(status))) }
+        let store = AppStore()
+        store.preview(try snap(["working", "working", "ready", "ready"]))
+        let w = UIWindow(windowScene: scene)
+        w.frame = scene.screen.bounds
+        w.overrideUserInterfaceStyle = .dark
+        w.rootViewController = UIHostingController(rootView: TaskSheet(projectId: "p_a", pick: { _ in }, close: {}).environment(store))
+        w.makeKeyAndVisible()
+        try await Task.sleep(for: .seconds(1.5))
+        let film = URL(fileURLWithPath: dir).appendingPathComponent("tasks.ready")
+        try Data().write(to: film)
+        try await Task.sleep(for: .seconds(2.5))
+        store.preview(try snap(["working", "ready", "ready", "ready"]))
+        try await Task.sleep(for: .seconds(1.5))
+        store.preview(try snap(["working", "ready", "done", "ready"]))
+        try await Task.sleep(for: .seconds(1.5))
+        try? FileManager.default.removeItem(at: film)
+        try await Task.sleep(for: .seconds(1))
+        w.isHidden = true
+    }
 }

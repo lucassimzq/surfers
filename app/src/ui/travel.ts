@@ -8,7 +8,7 @@
  * it stretches a little on the way. Picked again meanwhile, it goes on from where it is.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { MOVE, MOVE_S, SOFT, left as still, reduced, spring } from './motion';
+import { MOVE, MOVE_S, SOFT, left as still, play, reduced, spring } from './motion';
 
 const LISTS = [
   { row: '.side-scroll .prow', box: '.side-scroll' },
@@ -68,8 +68,8 @@ function go(box: HTMLElement, old: HTMLElement, now: HTMLElement) {
   for (const row of [old, now]) row.setAttribute('data-bare', '');
   box.append(drop);
   const runs = [
-    drop.animate({ top: [from.top + 'px', to.top + 'px'] }, down ? BACK : FRONT),
-    drop.animate({ bottom: [up(from.bottom), up(to.bottom)] }, down ? FRONT : BACK),
+    play(drop, { top: [from.top + 'px', to.top + 'px'] }, down ? BACK : FRONT),
+    play(drop, { bottom: [up(from.bottom), up(to.bottom)] }, down ? FRONT : BACK),
   ];
   const mine = { el: drop, rows: [old, now], runs };
   drops.set(box, mine);
@@ -102,7 +102,7 @@ function come(side: number) {
     if (cover !== mine) return;
     mine.remove();
     cover = null;
-    coming = [words, name].filter((el) => !!el).map((el) => el.animate([{ opacity: 0, transform: `translateY(${(el === words ? COME : 8) * side}px)` }, { opacity: 1, transform: 'none' }], { duration: COME_MS, easing: SOFT }));
+    coming = [words, name].filter((el) => !!el).map((el) => play(el, [{ opacity: 0, transform: `translateY(${(el === words ? COME : 8) * side}px)` }, { opacity: 1, transform: 'none' }], { duration: COME_MS, easing: SOFT }));
   });
 }
 
@@ -173,7 +173,7 @@ export function useRowsTravel(ref: RefObject<HTMLElement | null>, items: string,
       rows.set(id, seen);
       if (!plays) continue;
       if (!was) {
-        if (el.dataset.task) el.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: Math.min(160, 30 * come++), easing: SOFT, fill: 'backwards' });
+        if (el.dataset.task) play(el, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: Math.min(160, 30 * come++), easing: SOFT });
         continue;
       }
       // What is left of the way it is on, by the movement's own clock.
@@ -185,7 +185,7 @@ export function useRowsTravel(ref: RefObject<HTMLElement | null>, items: string,
       }
       was.run?.cancel();
       if (Math.abs(dy) < 1) continue;
-      const run = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], MOVE);
+      const run = play(el, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], MOVE);
       Object.assign(seen, { dy, run });
       // To another section it passes over the others: on a ground of its own, so their words never mix.
       if (was.el !== el || el.hasAttribute('data-travels')) {

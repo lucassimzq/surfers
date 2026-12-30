@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { D, EASE, Glide, reduced } from './motion';
+import { D, EASE, Glide, play, reduced } from './motion';
 
 /**
  * The sidebar's list of bots and groups, latest worked on top (latestFirst in shared/order.ts). Nothing to drag: when
@@ -22,13 +22,13 @@ export function LatestList<T extends { id: string }>({ items, row }: { items: T[
       for (const el of els) {
         const was = tops.current.get(el.dataset.sideId!);
         if (was === undefined) {
-          if (tops.current.size) el.animate(calm ? [{ opacity: 0.3 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: calm ? 100 : D.d3, easing: calm ? 'linear' : EASE.out });
+          if (tops.current.size) play(el, calm ? [{ opacity: 0.3 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: calm ? 100 : D.d3, easing: calm ? 'linear' : EASE.out });
           continue;
         }
         const dy = was - el.offsetTop;
         if (Math.abs(dy) < 1) continue;
         if (calm) el.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 100, easing: 'linear' });
-        else el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: D.d3, easing: EASE.io });
+        else play(el, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: D.d3, easing: EASE.io });
       }
       lastKey.current = key;
     }
