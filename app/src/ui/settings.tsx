@@ -133,7 +133,7 @@ const THEMES: { id: ThemeMode; label: string }[] = [
 const NOTIFY: { id: keyof NotifyPrefs; label: string }[] = [
   { id: 'needs', label: 'Needs you' },
   { id: 'ready', label: 'Ready' },
-  { id: 'done', label: 'Replies and resolved tasks' },
+  { id: 'done', label: 'Replies and updates' },
 ];
 
 /** Theme (kept on this computer), staying awake, what notifies (the phone follows it) and Surfers' own version. */

@@ -47,7 +47,8 @@ describe('what needs a notification', () => {
     expect(by('needs:choose:c1')).toMatchObject({ category: 'NEEDS', title: 'Route planner', body: 'Needs you: Which way should I go?' });
     expect(by('ready:t4:50')).toMatchObject({ kind: 'ready', category: 'READY', body: 'Ready: Added the stop list.' });
     expect(by('ready:t7:50')).toMatchObject({ kind: 'ready', category: 'NEEDS', body: 'Ready: Updated the landing page.' });
-    expect(by('done:t5')).toMatchObject({ kind: 'done', category: 'DONE', body: 'Resolved: Merged on github.' });
+    // Closed: you did that yourself, so it is no news.
+    expect(things.some((t) => t.taskId === 't5')).toBe(false);
     // A Ready task you already opened is not news.
     expect(things.some((t) => t.taskId === 't6')).toBe(false);
   });
@@ -65,7 +66,7 @@ describe('what needs a notification', () => {
   it('counts a finished lead reply you have not seen as Done, but not while it works or once you answered a choice', () => {
     const reply = msg({ text: '## Plan\n\n**Three stops added** to the route.' });
     let things = thingsOf(snap({ messages: [reply] }), new Map());
-    expect(things).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, body: 'Resolved: Plan' })]);
+    expect(things).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, body: 'Plan' })]);
     expect(thingsOf(snap({ projects: [project('p1', { leadBusy: true })], messages: [reply] }), new Map())).toEqual([]);
     expect(thingsOf(snap({ projects: [project('p1', { seenAt: reply.at + 1 })], messages: [reply] }), new Map())).toEqual([]);
     const choose = msg({ text: '> [!CHOOSE]\n> - A\n> - B' });
@@ -79,6 +80,8 @@ describe('what needs a notification', () => {
     expect(groupBody([{ kind: 'ready', taskId: 'a' }, { kind: 'ready', taskId: 'b' }, { kind: 'ready', taskId: 'c' }])).toBe('3 tasks are ready');
     expect(groupBody([{ kind: 'needs', taskId: 'a' }, { kind: 'needs' }])).toBe('2 things need you');
     expect(groupBody([{ kind: 'needs' }, { kind: 'needs' }, { kind: 'ready', taskId: 'a' }])).toBe('2 need you, 1 is ready');
+    expect(groupBody([{ kind: 'done' }, { kind: 'done', taskId: 'a' }])).toBe('2 updates');
+    expect(groupBody([{ kind: 'ready', taskId: 'a' }, { kind: 'done' }])).toBe('1 is ready, 1 update');
   });
 });
 
@@ -191,21 +194,24 @@ describe('notifying', () => {
     expect(h.hidden[1]).toEqual([group.id]);
   });
 
-  it('says Done when a task you had going is merged or marked done, until you open it', async () => {
+  it('says Merged once, and nothing when you close a task', async () => {
     const h = harness();
-    h.n.check(snap({ tasks: [task('t1', { status: 'ready', busy: false, readyAt: 5, seenAt: 9 })] }));
-    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: 9 })] }));
+    const ready = { status: 'ready' as const, busy: false, readyAt: 5, seenAt: 9 };
+    h.n.check(snap({ tasks: [task('t1', ready), task('t2', ready), task('t3', { busy: false })] }));
+    const merged = task('t1', { ...ready, settled: { kind: 'merged', at: 20 }, line: 'Merged on github.' });
+    h.n.check(snap({ tasks: [merged, task('t2', { ...ready, status: 'done', line: 'Marked resolved.' }), task('t3', { busy: false, status: 'done', line: 'Closed.' })] }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([expect.objectContaining({ id: 'done:t1', kind: 'done', category: 'DONE', body: 'Resolved: Merged here.' })]);
-    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: Date.now() + 1 })] }));
-    expect(h.hidden).toEqual([['done:t1']]);
+    expect(h.shown).toEqual([expect.objectContaining({ id: 'merged:t1:20', kind: 'done', category: 'DONE', body: 'Merged on github.' })]);
+    h.n.check(snap({ tasks: [{ ...merged, status: 'done', settled: undefined }] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(1);
   });
 
-  it('says Done for a routine run that resolves during its own turn, once the turn ends, by its notify setting', async () => {
+  it('sends the result of a routine run that resolves during its own turn, once the turn ends, by its notify setting', async () => {
     // A routine run calls finish mid-turn: it turns Done while busy, and the ping waits for the turn to end.
     const routine = (id: string, notify: 'always' | 'changes' | 'needs_only') => ({ id, projectId: 'p1', name: 'TGV check', enabled: true, notify }) as any;
     const routines = [routine('r1', 'always'), routine('r2', 'changes'), routine('r3', 'needs_only')];
-    const run = (id: string, routineId: string, o: Partial<Task> = {}) => task(id, { routineId, seenAt: 1, ...o });
+    const run = (id: string, routineId: string, o: Partial<Task> = {}) => task(id, { routineId, seenAt: 1, ...(o.status === 'done' ? { readyAt: 50 } : {}), ...o });
     const h = harness({ away: true });
     h.n.check(snap({ routines, tasks: [run('a', 'r1'), run('b', 'r2'), run('c', 'r2'), run('d', 'r3')] }));
     // Mid-turn: all four resolve (c with nothing new, so quiet), still busy.
@@ -221,7 +227,7 @@ describe('notifying', () => {
     // The turn ends: always and changes-with-news notify, on the Mac and the phone; quiet and needs-only don't.
     h.n.check(snap({ routines, tasks: doneBusy.map((t) => ({ ...t, busy: false })) }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', body: '2 tasks are resolved' })]);
+    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', body: '2 updates' })]);
     expect(h.alerts.map(([n]) => n.id)).toEqual([h.shown[0].id]);
     // One alone reads as itself.
     const one = harness();
@@ -229,7 +235,7 @@ describe('notifying', () => {
     one.n.check(snap({ routines, tasks: [doneBusy[0]] }));
     one.n.check(snap({ routines, tasks: [{ ...doneBusy[0], busy: false }] }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(one.shown).toEqual([expect.objectContaining({ id: 'done:a', taskId: 'a', body: 'Resolved: Tickets not on sale yet.' })]);
+    expect(one.shown).toEqual([expect.objectContaining({ id: 'ready:a:50', taskId: 'a', body: 'Tickets not on sale yet.' })]);
   });
 
   it('pushes to the phone only while you are away, and clears it there once answered', async () => {

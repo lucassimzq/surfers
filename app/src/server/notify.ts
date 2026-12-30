@@ -5,11 +5,12 @@
  *   form, any of them ends a reply with a `> [!CHOOSE]` card, or its AI's sign-in expired. Also when a turn's AI has
  *   said nothing for ten minutes with no command running, and when a background job is still running past its limit.
  * - Ready: a task becomes Ready (and you haven't opened it since), once its turn has ended and its last reply is in.
- * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
- *   request a task passed on, unless it ends in a choice card).
+ * - News, in its own words with no status word: a task's work is merged, a routine run has a result, or a lead or bot
+ *   finished a reply you haven't seen (not one answering a request a task passed on, unless it ends in a choice card).
+ *   A task being resolved or closed says nothing: you did that, or it tidied itself away (owner's pick, 2026-12-30).
  *
  * A plain crew (no repo, shared/crew-chat.ts chatShape) is one conversation with no tasks, so it notifies like a
- * person texting you: its name, then its words, with no "Ready:" or "Resolved:". You hear its replies, what its work
+ * person texting you: its name, then its words, with no "Ready:". You hear its replies, what its work
  * said in the chat, and what a routine or group job found; a job being closed or tidied away says nothing, and a
  * result that was told once isn't told again. These are the "Replies" switch in Settings. Needs you stays.
  *
@@ -173,7 +174,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     }
     const routine = t.routineId ? routines.get(t.routineId) : undefined;
     const quietRoutine = t.quiet === true || routine?.notify === 'needs_only';
-    // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
+    // Ready and a routine's result wait for the turn to end: an agent often calls finish and then writes its last reply, and the
     // ping should come after that reply, not before it.
     if (t.busy || t.appStep) continue;
     if (isPlain) {
@@ -189,7 +190,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       }
       continue;
     }
-    // Merged (or closed) while it waited in Ready: one Merged ping, instead of Ready again or Resolved.
+    // Merged (or closed) while it waited in Ready: one Merged ping, instead of Ready again.
     const shipped = t.status === 'ready' && t.settled && t.settled.kind !== 'finished' ? t.settled : undefined;
     if (shipped && (t.seenAt ?? 0) < shipped.at && !quietRoutine) out.push({ ...task, key: `merged:${t.id}:${shipped.at}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.line || 'Merged.')) });
     else if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
@@ -197,8 +198,9 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       const m = last.get('t:' + t.id);
       if (m && promised.has(m.id) && t.status !== 'needs' && t.status !== 'done' && t.seenAt !== undefined && m.at > t.seenAt) out.push({ ...task, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: shorten(firstLine(m.text)) });
     }
-    const done = doneAt.get(t.id);
-    if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine && !t.autoResolved) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
+    // A routine run resolves in its own turn: its result is the news. One that was Ready first keeps that key, so closing
+    // it is no news. Any other task turning Resolved was closed by you, or by itself after its quiet days.
+    if (t.status === 'done' && t.routineId && doneAt.has(t.id) && t.readyAt && t.readyAt > (t.seenAt ?? 0) && !quietRoutine && !t.autoResolved) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.summary || t.line || '')) || 'Finished.' });
   }
 
   for (const r of data.routines || []) {
@@ -240,7 +242,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // A reply you haven't seen. Like the unread badge, a chat you never opened counts as seen. A reply to a request a
     // task passed on doesn't ping: you asked the task, and its chat says what the lead did. (A plain crew has no such
     // chat, so there it does.)
-    else if (!open.length && (!m.fromTask || plain.has(p.id)) && p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plain.has(p.id) ? plainBody(m.text) : 'Resolved: ' + shorten(firstLine(m.text)) });
+    else if (!open.length && (!m.fromTask || plain.has(p.id)) && p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plain.has(p.id) ? plainBody(m.text) : shorten(firstLine(m.text)) });
   }
   return out;
 }
@@ -256,12 +258,12 @@ export function groupBody(things: Pick<Thing, 'kind' | 'taskId' | 'plain'>[]): s
     return asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you, ${said}` : said;
   }
   const [needs, ready, done] = [n('needs'), n('ready'), n('done')];
-  const parts = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, ready && `${ready} ${ready === 1 ? 'is' : 'are'} ready`, done && `${done} ${done === 1 ? 'is' : 'are'} resolved`].filter(Boolean) as string[];
+  const parts = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, ready && `${ready} ${ready === 1 ? 'is' : 'are'} ready`, done && `${done} ${done === 1 ? 'update' : 'updates'}`].filter(Boolean) as string[];
   if (parts.length > 1) return parts.join(', ');
   const all = things.length;
   if (needs) return `${all} things need you`;
-  const what = things.every((t) => t.taskId) ? 'tasks' : 'things';
-  return ready ? `${all} ${what} are ready` : `${all} ${what} are resolved`;
+  if (!ready) return `${all} updates`;
+  return `${all} ${things.every((t) => t.taskId) ? 'tasks' : 'things'} are ready`;
 }
 
 interface Shown {
@@ -295,7 +297,7 @@ export class Notifier {
   check(data: Snapshot) {
     const now = Date.now();
     const ids = new Set<string>();
-    // Done while its turn is still ending (a routine run resolves inside finish): its Resolved ping waits for the turn
+    // Done while its turn is still ending (a routine run resolves inside finish): its ping waits for the turn
     // (thingsOf skips busy tasks), so when it turned Done must be kept until then, not dropped as already over.
     const held = new Set<string>();
     for (const t of data.tasks) {
