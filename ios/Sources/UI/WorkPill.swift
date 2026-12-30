@@ -60,7 +60,7 @@ final class Lifts {
         let gone = CACurrentMediaTime() - lift.at
         let from = lift.from
         guard let to else { return gone < 0.1 ? (from, 1, from.size) : nil }
-        let left = Motion.left(gone)
+        let left = CGFloat(Motion.left(gone))
         let size = CGSize(width: to.width + (from.width - to.width) * left, height: to.height + (from.height - to.height) * left)
         let right = to.maxX + (from.maxX - to.maxX) * left
         var middle = to.midY + (from.midY - to.midY) * left
