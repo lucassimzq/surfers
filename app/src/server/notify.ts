@@ -8,6 +8,11 @@
  * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
  *   request a task passed on, unless it ends in a choice card).
  *
+ * A plain crew (no repo, shared/crew-chat.ts chatShape) is one conversation with no tasks, so it notifies like a
+ * person texting you: its name, then its words, with no "Ready:" or "Resolved:". You hear its replies, what its work
+ * said in the chat, and what a routine or group job found; a job being closed or tidied away says nothing, and a
+ * result that was told once isn't told again. These are the "Replies" switch in Settings. Needs you stays.
+ *
  * Everything is read from the app's state on each change, so answering anywhere (the Mac window, the phone, the
  * notification itself) makes the thing go away, and its notification is taken back on both. Nothing is shown for
  * the chat you're looking at in a focused window. Things from one project that arrive within GROUP_MS are sent as
@@ -21,6 +26,7 @@ import { needsNow } from '../shared/task-sections.js';
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
 import { steers } from '../shared/app-sent.js';
 import { taskUnread } from '../shared/unread.js';
+import { chatShape, plainSaid } from '../shared/crew-chat.js';
 import type { PushNote } from './phone-push.js';
 import { avatarOf } from '../shared/avatars.js';
 
@@ -33,6 +39,8 @@ export interface Thing extends Omit<PushNote, 'id'> {
   /** "t:<taskId>" or "p:<projectId>" (a lead or bot chat), to match what the window shows. */
   chat: string;
   projectName: string;
+  /** From a plain crew: a group of them counts messages, not tasks. */
+  plain?: true;
 }
 
 /** The chat on screen in a focused window, as the window reports it. */
@@ -76,6 +84,16 @@ function hours(ms: number): string {
 /** A reply as words, for the notification body. */
 const firstLine = (text: string) => replyLines(text)[0] || 'Replied.';
 
+/** A plain crew's reply as a text message preview: its words from the start, not only a heading. */
+const plainBody = (text: string) => shorten(replyText(text)) || 'Replied.';
+
+/** The app's own words about a stopped task, for a crew whose owner never sees a task. Anything else stays as it is. */
+function plainAsk(text: string): string {
+  if (text === 'You stopped this task.') return 'You stopped this. Continue whenever you like.';
+  if (text.startsWith('Nothing is running on this task')) return 'I stopped before finishing. Continue picks it up from there.';
+  return text.replace(/^The task stopped: /, 'Something went wrong: ');
+}
+
 /** Everything that deserves a notification right now. doneAt: tasks seen turning Done, and when. */
 export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const out: Thing[] = [];
@@ -86,7 +104,23 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const leadSignIn = new Map<string, Message>();
   // Per chat, the last message from you or the agent: a reply ending in a choice card needs you until you write.
   const last = new Map<string, Message>();
+  // Plain crews: what each piece of work last said in the chat since you wrote there (by project, then task), and the
+  // tasks that speak there at all. Kept apart from last, so a result never hides a reply or another result.
+  const plain = new Set(data.projects.filter((p) => chatShape(p) === 'plain').map((p) => p.id));
+  const said = new Map<string, Map<string, Message>>();
+  const speaks = new Set<string>();
   for (const m of data.messages) {
+    if (!m.taskId && plain.has(m.projectId)) {
+      if (steers(m)) said.delete(m.projectId);
+      if (m.news && m.fromTask) {
+        if (plainSaid(m)) {
+          const of = said.get(m.projectId) || new Map<string, Message>();
+          said.set(m.projectId, of.set(m.fromTask.id, m));
+          speaks.add(m.fromTask.id);
+        }
+        continue;
+      }
+    }
     // Progress notes and quiet replies never notify: only the answer counts as the agent's last word.
     if (steers(m) || (m.role === 'assistant' && !m.progress && !m.quiet && !m.react)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') {
@@ -109,16 +143,19 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       else lateJobsByTask.set(j.taskId, [j]);
     }
   }
-  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) } });
+  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) }, ...(plain.has(p.id) ? { plain: true as const } : {}) });
+  const tasks = new Map(data.tasks.map((t) => [t.id, t]));
 
   for (const t of data.tasks) {
     const p = projects.get(t.projectId);
     if (!p) continue;
-    const task = { ...base(p), taskId: t.id, title: t.title, chat: 't:' + t.id };
+    // A plain crew's work has no page: it is the crew speaking, in the crew's chat (or the group thread it works in).
+    const isPlain = plain.has(p.id);
+    const task = { ...base(p), taskId: t.id, title: isPlain ? p.name : t.title, chat: isPlain && !t.threadId ? 'p:' + p.id : 't:' + t.id };
     const q = t.question;
     if (q && t.status !== 'done') {
       const what = q.kind === 'permission' ? q.detail || q.text : q.kind === 'form' ? forms.get(q.formId || '')?.form?.spec.title || q.text : q.text;
-      out.push({ ...task, key: `needs:${t.id}:${q.id}`, kind: 'needs', category: q.kind === 'permission' ? 'NEEDS_PERMISSION' : 'NEEDS', askId: q.id, body: 'Needs you: ' + shorten(what) });
+      out.push({ ...task, key: `needs:${t.id}:${q.id}`, kind: 'needs', category: q.kind === 'permission' ? 'NEEDS_PERMISSION' : 'NEEDS', askId: q.id, body: 'Needs you: ' + shorten(isPlain ? plainAsk(what) : what) });
     } else if (t.status === 'needs' && !t.busy) {
       const m = last.get('t:' + t.id);
       const choose = m?.role === 'assistant' ? chooseQuestion(m.text) : null;
@@ -139,6 +176,19 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
     // ping should come after that reply, not before it.
     if (t.busy || t.appStep) continue;
+    if (isPlain) {
+      // What it said in the crew's chat is told from there (below). Work with no word there (a routine run, a group
+      // job) tells its result here, under one key from Ready to Resolved, so being closed later is no news.
+      if (speaks.has(t.id) || quietRoutine) continue;
+      const over = t.status === 'ready' || (t.status === 'done' && doneAt.has(t.id) && !t.autoResolved);
+      const seen = Math.max(t.seenAt ?? 0, t.threadId ? 0 : (p.seenAt ?? 0));
+      if (over && t.readyAt && t.readyAt > seen) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.summary || t.report?.incomplete || t.line || '')) || 'Finished.' });
+      else {
+        const m = last.get('t:' + t.id);
+        if (m && promised.has(m.id) && t.status !== 'needs' && t.status !== 'done' && m.at > seen) out.push({ ...task, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plainBody(m.text) });
+      }
+      continue;
+    }
     // Merged (or closed) while it waited in Ready: one Merged ping, instead of Ready again or Resolved.
     const shipped = t.status === 'ready' && t.settled && t.settled.kind !== 'finished' ? t.settled : undefined;
     if (shipped && (t.seenAt ?? 0) < shipped.at && !quietRoutine) out.push({ ...task, key: `merged:${t.id}:${shipped.at}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.line || 'Merged.')) });
@@ -174,20 +224,37 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const signIn = leadSignIn.get(p.id);
     if (signIn) out.push({ ...lead, key: `needs:signin:${signIn.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(signIn.text) });
     if (p.leadHealth?.long) out.push({ ...lead, key: `stalled:${p.id}:${p.leadHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
+    // What a plain crew's work said in the chat, each once its turn is over. While it waits on you, its question is
+    // the news; while it goes on working (a job still runs), its result is still to come.
+    for (const [id, m] of said.get(p.id) || []) {
+      const t = tasks.get(id);
+      if (t && (t.busy || t.appStep || t.status === 'needs' || t.status === 'working')) continue;
+      const choose = chooseQuestion(m.text);
+      if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
+      else if (p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plainBody(m.text) });
+    }
     const m = last.get('p:' + p.id);
     if (p.leadBusy || m?.role !== 'assistant') continue;
     const choose = chooseQuestion(m.text);
     if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
     // A reply you haven't seen. Like the unread badge, a chat you never opened counts as seen. A reply to a request a
-    // task passed on doesn't ping: you asked the task, and its chat says what the lead did.
-    else if (!open.length && !m.fromTask && p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(firstLine(m.text)) });
+    // task passed on doesn't ping: you asked the task, and its chat says what the lead did. (A plain crew has no such
+    // chat, so there it does.)
+    else if (!open.length && (!m.fromTask || plain.has(p.id)) && p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plain.has(p.id) ? plainBody(m.text) : 'Resolved: ' + shorten(firstLine(m.text)) });
   }
   return out;
 }
 
-/** "3 tasks are ready", "2 things need you", "2 need you, 1 is ready". */
-export function groupBody(things: Pick<Thing, 'kind' | 'taskId'>[]): string {
+/** "3 tasks are ready", "2 things need you", "2 need you, 1 is ready". A plain crew: "2 new messages", "1 needs you, 1 new message". */
+export function groupBody(things: Pick<Thing, 'kind' | 'taskId' | 'plain'>[]): string {
   const n = (k: Thing['kind']) => things.filter((t) => t.kind === k).length;
+  if (things.every((t) => t.plain)) {
+    const asks = n('needs');
+    const news = things.length - asks;
+    if (!news) return `${asks} things need you`;
+    const said = `${news} new ${news === 1 ? 'message' : 'messages'}`;
+    return asks ? `${asks} ${asks === 1 ? 'needs' : 'need'} you, ${said}` : said;
+  }
   const [needs, ready, done] = [n('needs'), n('ready'), n('done')];
   const parts = [needs && `${needs} ${needs === 1 ? 'needs' : 'need'} you`, ready && `${ready} ${ready === 1 ? 'is' : 'are'} ready`, done && `${done} ${done === 1 ? 'is' : 'are'} resolved`].filter(Boolean) as string[];
   if (parts.length > 1) return parts.join(', ');
@@ -245,7 +312,8 @@ export class Notifier {
     this.quiet = (t) => off[t.kind] === false || muted.has(t.projectId);
     const things = thingsOf(data, this.doneAt);
     const keys = new Set(things.map((t) => t.key));
-    for (const id of this.doneAt.keys()) if (!keys.has('done:' + id) && !held.has(id)) this.doneAt.delete(id);
+    const told = new Set(things.flatMap((t) => (t.kind !== 'needs' && t.taskId ? [t.taskId] : [])));
+    for (const id of this.doneAt.keys()) if (!told.has(id) && !held.has(id)) this.doneAt.delete(id);
     const gone = [...this.live.keys()].filter((k) => !keys.has(k));
     const fresh = things.filter((t) => !this.live.has(t.key));
     this.live = new Map(things.map((t) => [t.key, t]));
@@ -301,7 +369,7 @@ export class Notifier {
     if (!things.length) return;
     let note: PushNote;
     if (things.length === 1) {
-      const { key, chat: _chat, projectName: _name, ...t } = things[0];
+      const { key, chat: _chat, projectName: _name, plain: _plain, ...t } = things[0];
       note = { id: key, ...t };
     } else {
       const kind = things.some((t) => t.kind === 'needs') ? 'needs' : things.some((t) => t.kind === 'ready') ? 'ready' : 'done';

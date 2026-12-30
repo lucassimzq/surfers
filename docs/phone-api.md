@@ -102,6 +102,7 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 - Ready: a task became Ready and hasn't been opened since.
 - Ready: a task with nothing to merge that the Mac keeps Ready (files it made, or changes still coming) uses category `NEEDS` (Open only), not `READY`'s Review and Merge.
 - Done: a task became Done (merged, finished with nothing to merge, closed, or marked as resolved), or a lead or bot finished a reply that hasn't been seen.
+- A plain crew (no repo) has no tasks to its owner, so since 2026-12-30 it notifies like a person texting: `title` is the crew's name and `body` its own words, with no "Ready:" or "Resolved:". Its replies, what its work said in the chat, and what a routine run or group job found all come as `kind: "done"`, `category: "DONE"` (the Replies switch), each once. A job being closed or resolved sends nothing. Needs you is the same, under the crew's name. Several at once read "2 new messages" or "1 needs you, 1 new message".
 - Several from one project within about 2.5 seconds come as one: "3 tasks are ready", "2 things need you", "2 need you, 1 is ready". A group has no `taskId` or `askId`, and its category is `NEEDS` when anything in it needs you, else `DONE` (no buttons).
 
 **What the phone opens** (sealed inside the push, `t: "notify"`):

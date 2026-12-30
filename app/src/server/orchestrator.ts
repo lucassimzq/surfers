@@ -73,7 +73,7 @@ import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
-import { chatShape, stripBlocks } from '../shared/crew-chat.js';
+import { chatShape, lastSaid, runSaid, stripBlocks } from '../shared/crew-chat.js';
 import { chatSeesTasks } from '../shared/unread.js';
 import { REPLY_ROLES } from '../shared/task-sections.js';
 import type { ImageSize } from './openai.js';
@@ -2749,7 +2749,7 @@ export class Orchestrator {
     const p = this.store.project(t.projectId);
     const told = this.crewNews(t, 'ask', what, 'pick');
     p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${brief(what)}${told ? TOLD : ''}`);
-    this.touch(p, t.title + ': ' + replyText(what), t);
+    this.touch(p, chatShape(p) === 'plain' ? replyText(what) : t.title + ': ' + replyText(what), t);
     this.store.changed();
   }
 
@@ -3528,6 +3528,8 @@ export class Orchestrator {
     if (done && (t.routineId || resolve || this.saidDone(t))) {
       // A routine run, or you (or the agent, asked by you) said it's done: nothing to merge, so it resolves now.
       this.markDone(t, t.summary || 'Finished', true, quiet);
+      // markDone leaves a plain crew's row alone: this is a real result, so the row reads it.
+      if (chatShape(p) === 'plain' && !t.quiet) this.touch(p, runSaid(t), t);
       return;
     }
     if (done) {
@@ -3542,7 +3544,7 @@ export class Orchestrator {
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
     p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${brief(t.summary)}${told ? TOLD : ''}`);
-    this.touch(p, t.title + ' is ready', t);
+    this.touch(p, chatShape(p) === 'plain' ? runSaid(t) : t.title + ' is ready', t);
     this.store.changed();
     this.checkScheduled();
     if (t.inPlace) this.startWaiting();
@@ -4058,7 +4060,7 @@ export class Orchestrator {
       t.updatedAt = Date.now();
       const p = this.store.project(t.projectId);
       p.pending.push(`Task "${t.title}" (${t.id}) was reopened.`);
-      this.touch(p, t.title + ' was reopened', t);
+      if (chatShape(p) !== 'plain') this.touch(p, t.title + ' was reopened', t);
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t);
@@ -4166,7 +4168,7 @@ export class Orchestrator {
         if (where.taskId) {
           const t = this.store.task(where.taskId);
           this.setQuestion(t, { kind: 'form', text: `Asked you ${n} ${n === 1 ? 'question' : 'questions'}.`, options: [], formId: msg.id });
-          this.touch(p, t.title + ': asked you ' + n + ' questions', t);
+          this.touch(p, chatShape(p) === 'plain' ? 'Asked you ' + n + ' questions' : t.title + ': asked you ' + n + ' questions', t);
         } else this.touch(p, 'Asked you ' + n + ' questions');
         this.store.changed();
         return `The form "${spec.title}" with ${n} questions is on the owner's screen. End your turn now with one short line. Their answers arrive as their next message.`;
@@ -4925,7 +4927,12 @@ export class Orchestrator {
     }
     if (!isQuiet) {
       p.pending.push(`Task "${t.title}" (${t.id}) is resolved: ${how}.`);
-      this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+      if (chatShape(p) !== 'plain') this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+    }
+    // Closing a job is no news in a plain chat: its row goes back to what the crew last said, and stays where it is.
+    if (chatShape(p) === 'plain' && !t.threadId) {
+      const said = lastSaid(this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.quiet));
+      if (said) p.lastLine = replyLine(said);
     }
     this.store.changed();
     this.checkScheduled();
