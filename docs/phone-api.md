@@ -101,7 +101,8 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 - Needs you: a turn whose AI said nothing for 10 minutes with no command running ("no response for 10 minutes. Retry it or stop it."), and a background job still running past its limit ("Still running after 2h: <label>", until the task is opened).
 - Ready: a task became Ready and hasn't been opened since.
 - Ready: a task with nothing to merge that the Mac keeps Ready (files it made, or changes still coming) uses category `NEEDS` (Open only), not `READY`'s Review and Merge.
-- Done: a task became Done (merged, finished with nothing to merge, closed, or marked as resolved), or a lead or bot finished a reply that hasn't been seen.
+- Done: a task's work was merged, a routine run finished with a result, or a lead or bot finished a reply that hasn't been seen. Since 2026-12-30 a task that is closed or resolved sends nothing.
+- A plain crew (no repo) has no tasks to its owner, so since 2026-12-30 it notifies like a person texting: `title` is the crew's name and `body` its own words, with no "Ready:". Its replies, what its work said in the chat, and what a routine run or group job found all come as `kind: "done"`, `category: "DONE"` (the Replies switch), each once. A job being closed or resolved sends nothing. Needs you is the same, under the crew's name. Several at once read "2 new messages" or "1 needs you, 1 new message".
 - Several from one project within about 2.5 seconds come as one: "3 tasks are ready", "2 things need you", "2 need you, 1 is ready". A group has no `taskId` or `askId`, and its category is `NEEDS` when anything in it needs you, else `DONE` (no buttons).
 
 **What the phone opens** (sealed inside the push, `t: "notify"`):
@@ -113,7 +114,7 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 
 - `title`: the task's title, or the project or bot name for a lead or bot (and for a group). At most 100 characters.
 - `sender` (newer Macs): `{ "name", "avatar" }`, the bot it's from and its cat id (`avatarOf`). The phone shows the notification as a message from that bot (communication notification, `INSendMessageIntent`): its cat is the face on the left with the app icon as a small badge, its name is the title, and `title` moves to the subtitle when it differs. The conversation is `threadId`. Left out by older Macs; then the plain notification shows.
-- `body`: "Needs you: " plus the command, question, form title or choice question; "Ready: " plus the task's one-line summary; "Done: " plus one line (how the task ended, or the reply's first line). One line, at most 140 characters.
+- `body`: "Needs you: " plus the command, question, form title or choice question; "Ready: " plus the task's one-line summary; for `done`, just the words: how the work was merged, the routine's result, or the reply's first line (before 2026-12-30 they started "Resolved: "). Several `done` at once read "2 updates". One line, at most 140 characters.
 - `category`: set it as the notification's category. `NEEDS_PERMISSION` (buttons Allow, Deny, Open), `NEEDS` (Open), `READY` (Review, Merge), `DONE` (none; a tap opens it). `threadId`: set it as the thread, one per project.
 - The push's own `badge` is how many things need the owner (the Mac's Dock shows the same number), not unread messages.
 - `ao.kind`: `needs`, `ready` or `done`. `taskId` is there for tasks, left out for a lead or bot. `askId` is there for questions: the task's `question.id` for a task (permission prompt, question or form), the form message's id for a lead or bot form. Left out for choice cards.
