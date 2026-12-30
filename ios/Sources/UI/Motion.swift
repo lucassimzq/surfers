@@ -20,6 +20,9 @@ enum Motion {
     static let flowSeconds = 0.35
     static let flow = Animation.spring(duration: flowSeconds, bounce: 0)
 
+    /// A card becoming the page it opens (the Mac's OPEN).
+    static let card = Animation.spring(duration: 0.45, bounce: 0)
+
     /// What is left of the way on that spring, 1 to 0, after so many seconds.
     static func left(_ seconds: Double) -> Double {
         let wt = 2 * Double.pi / flowSeconds * max(0, seconds)

@@ -64,6 +64,87 @@ final class ArtifactLayerTests: XCTestCase {
         w.isHidden = true
     }
 
+    /// At its card the page is as wide as the card, starts at its corner and shows as much as fits; at rest it is itself.
+    func testThePageStartsOnItsCard() {
+        let screen = CGSize(width: 400, height: 860)
+        let page = CGRect(x: 0, y: 60, width: 400, height: 766)
+        let card = CGRect(x: 16, y: 420, width: 320, height: 210)
+        func look(_ t: Double, card: CGRect?, calm: Bool = false) -> FromCard.Look { .init(t: t, card: card, page: page, screen: screen, top: 60, calm: calm) }
+        let on = look(1, card: card)
+        XCTAssertEqual(on.scale, 0.8, accuracy: 0.001)
+        XCTAssertEqual(on.x, 16, accuracy: 0.001)
+        XCTAssertEqual(on.y, 420, accuracy: 0.001)
+        XCTAssertEqual(on.height * on.scale, 210, accuracy: 0.001)
+        XCTAssertEqual(on.corner * on.scale, Theme.Radius.card, accuracy: 0.001)
+        XCTAssertEqual(on.cut, 60)
+        XCTAssertEqual(on.opacity, 0)
+        XCTAssertEqual(look(0, card: card), look(0, card: nil))
+        XCTAssertEqual(look(0, card: card).height, 860)
+        // Nothing travels with Reduce Motion, nor without a card to come from.
+        XCTAssertEqual(look(0.5, card: nil, calm: true).scale, 1)
+        XCTAssertEqual(look(0.5, card: nil).x, 0)
+    }
+
+    /// Opened from its card, closed again halfway, opened once more: each time it ends where the last tap says.
+    /// With SURFERS_SHOTS a script films it while card.ready is there.
+    func testOutOfItsCardAndBack() async throws {
+        let json = #"{"id":"a9","projectId":"p","role":"artifact","text":"Server routing mock","at":1700000000000,"attachments":[{"id":"f9","name":"mock.html","size":2048}]}"#
+        let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        ThumbCache.shared.put("f9", .page("<!doctype html><html><head><style>body{font:16px -apple-system;margin:20px;background:#1c1c1e;color:#fff}.row{padding:14px;background:#333;border-radius:10px;margin:8px 0}</style></head><body><h2>Server routing</h2><p>Weights for each server.</p><div class=row>gpu-sg-1</div><div class=row>gpu-sg-2</div><div class=row>gpu-my-1</div></body></html>"))
+        let store = AppStore()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let w = UIWindow(windowScene: scene)
+        w.frame = scene.screen.bounds
+        w.overrideUserInterfaceStyle = .dark
+        w.rootViewController = UIHostingController(rootView: CardHost(store: store, message: m))
+        w.makeKeyAndVisible()
+        try await Task.sleep(for: .seconds(1.5))
+        let card = try XCTUnwrap(CardSpots.rect("a9"))
+        for _ in 0..<60 where ThumbCache.shared.picture(for: "f9", dark: true) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertGreaterThan(card.width, 200)
+        let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"] ?? ""
+        let film = URL(fileURLWithPath: dir).appendingPathComponent("card.ready")
+        if !dir.isEmpty { try Data().write(to: film); try await Task.sleep(for: .seconds(2.5)) }
+        func pages(_ v: UIView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(pages) }
+        let before = pages(w).count
+
+        store.openArtifact = m
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(pages(w).count, before + 1)
+        shot(w, "card-open")
+        store.openArtifact = nil
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(pages(w).count, before, "closed, its page is gone")
+
+        store.openArtifact = m
+        try await Task.sleep(for: .milliseconds(140))
+        store.openArtifact = nil
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(pages(w).count, before, "closed on the way, it goes back")
+        XCTAssertNil(store.openArtifact)
+        if !dir.isEmpty { try? FileManager.default.removeItem(at: film); try await Task.sleep(for: .seconds(1)) }
+        w.isHidden = true
+    }
+
+    private struct CardHost: View {
+        let store: AppStore
+        let message: Message
+        var body: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Make a page for the servers").padding(12).background(Theme.ink, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(Theme.onInk).frame(maxWidth: .infinity, alignment: .trailing)
+                    Text("Here's the routing mock. Tell me what to change.").padding(12).background(Theme.crew, in: RoundedRectangle(cornerRadius: 18))
+                    ArtifactCard(message: message).padding(.trailing, 48)
+                }
+                .padding(16).padding(.top, 180)
+            }
+            .screenBackground()
+            .overlay { ArtifactLayer() }
+            .environment(store)
+        }
+    }
+
     private final class Catch: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var got: [[String: Any]] = []
         var loaded = false

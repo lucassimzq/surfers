@@ -59,6 +59,7 @@ struct ArtifactCard: View {
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(Theme.line) }
                 .contentShape(shape)
+                .background { CardSpot(id: message.id) }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
@@ -179,6 +180,9 @@ final class ThumbCache {
         snapshots = [:]
     }
 
+    /// The same picture when it is in memory already, for a page that opens from its card this moment.
+    func picture(for id: String, dark: Bool) -> UIImage? { snapshots[Self.snapKey(id, dark: dark)] }
+
     /// A page card's picture in light or dark: from memory, or from the phone's file cache (decoded off the main thread).
     func snapshot(for id: String, dark: Bool) async -> UIImage? {
         let key = Self.snapKey(id, dark: dark)
@@ -292,33 +296,43 @@ struct ArtifactLayer: View {
     @Environment(AppStore.self) private var store
     @State private var spot = PipSpot()
     @State private var drag: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        if let m = store.openArtifact {
-            GeometryReader { g in
-                let small = store.artifactSmall
-                let area = PipSpot.area(g.size)
-                let pip = spot.frame(in: area)
-                ArtifactScreen(message: m, small: small, fullWidth: g.size.width)
-                    .frame(width: small ? pip.width : g.size.width, height: small ? pip.height : g.size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0, style: .continuous))
-                    // Full screen, the ground reaches every edge, under the status bar and the home bar too.
-                    .background { Theme.bg.opacity(small ? 0 : 1).ignoresSafeArea() }
-                    .shadow(color: .black.opacity(small ? 0.22 : 0), radius: 14, y: 6)
-                    .overlay(alignment: .topLeading) { if small && !spot.tucked { pipClose } }
-                    .overlay(alignment: .topTrailing) { if small && !spot.tucked { pipGrow } }
-                    .overlay(alignment: spot.right ? .leading : .trailing) { if small && spot.tucked { tab } }
-                    .contentShape(Rectangle())
-                    .gesture(small ? pipGestures(pip: pip, area: area) : nil)
-                    .accessibilityAction(named: "Open full screen") { grow() }
-                    .offset(x: small ? pip.minX + drag.width : 0, y: small ? pip.minY + drag.height : 0)
-                    .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            }
-            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: store.artifactSmall)
-            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: spot)
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            .onChange(of: store.index.artifactCount) { swapToNewest() }
+        ZStack {
+            if let m = store.openArtifact { layer(m) }
         }
+        // Out of its card and back into it. A tap on the way turns it round.
+        .animation(calm ? Motion.calm : store.openArtifact == nil ? Motion.flow : Motion.card, value: store.openArtifact == nil)
+    }
+
+    private func layer(_ m: Message) -> some View {
+        GeometryReader { g in
+            let small = store.artifactSmall
+            let area = PipSpot.area(g.size)
+            let pip = spot.frame(in: area)
+            ArtifactScreen(message: m, small: small, fullWidth: g.size.width)
+                .frame(width: small ? pip.width : g.size.width, height: small ? pip.height : g.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: small ? 16 : 0, style: .continuous))
+                // Full screen, the ground reaches every edge, under the status bar and the home bar too.
+                .background { Theme.bg.opacity(small ? 0 : 1).ignoresSafeArea() }
+                .shadow(color: .black.opacity(small ? 0.22 : 0), radius: 14, y: 6)
+                .overlay(alignment: .topLeading) { if small && !spot.tucked { pipClose } }
+                .overlay(alignment: .topTrailing) { if small && !spot.tucked { pipGrow } }
+                .overlay(alignment: spot.right ? .leading : .trailing) { if small && spot.tucked { tab } }
+                .contentShape(Rectangle())
+                .gesture(small ? pipGestures(pip: pip, area: area) : nil)
+                .accessibilityAction(named: "Open full screen") { grow() }
+                .offset(x: small ? pip.minX + drag.width : 0, y: small ? pip.minY + drag.height : 0)
+                .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+        }
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: store.artifactSmall)
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: spot)
+        .transition(.modifier(
+            active: FromCard(t: 1, id: m.id, small: store.artifactSmall, calm: calm),
+            identity: FromCard(t: 0, id: m.id, small: store.artifactSmall, calm: calm)
+        ))
+        .onChange(of: store.index.artifactCount) { swapToNewest() }
     }
 
     private var pipClose: some View {
@@ -399,6 +413,9 @@ struct ArtifactScreen: View {
     @State private var draft = ""
     /// Bumped by Find on page: the page's web view opens Apple's find bar each time it changes.
     @State private var finding = 0
+    /// The page has drawn itself, so its card's picture is over.
+    @State private var drawn = false
+    @Environment(\.colorScheme) private var scheme
     @State private var sending = false
     @FocusState private var typing: Bool
 
@@ -434,18 +451,38 @@ struct ArtifactScreen: View {
             if !small { header }
             GeometryReader { g in
                 let scale = small ? g.size.width / max(fullWidth, 1) : 1
-                content
-                    .frame(width: g.size.width / scale, height: g.size.height / scale)
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .allowsHitTesting(!small)
+                ZStack(alignment: .top) {
+                    content
+                    cardPicture
+                }
+                .frame(width: g.size.width / scale, height: g.size.height / scale)
+                .scaleEffect(scale, anchor: .topLeading)
+                .allowsHitTesting(!small)
             }
             .clipped()
             if !small { bar }
         }
         .background { Theme.bg.ignoresSafeArea() }
         .task(id: message.id) { await load() }
+        .task {
+            // A page that waits for something slow shows what it has.
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            drawn = true
+        }
         .onChange(of: message.id) { pins = []; pending = nil; commenting = false }
         .sheet(item: $sharing) { f in ShareSheet(items: [f.url]).presentationDetents([.medium, .large]) }
+    }
+
+    /// A page takes a moment to draw. Until then its card's picture is there, so the card is what grows, not a blank.
+    @ViewBuilder private var cardPicture: some View {
+        if !drawn, kind == .html, failed == nil, let file, let picture = ThumbCache.shared.picture(for: file.id, dark: scheme == .dark) {
+            Color.clear
+                .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFit() }
+                .background(Theme.bg)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity.animation(Motion.tap))
+        }
     }
 
     // MARK: Full screen parts
@@ -600,8 +637,10 @@ struct ArtifactScreen: View {
                 dataTick: dataTick,
                 online: store.reach == .live,
                 store: store,
-                finding: finding
-            ) { x, y, what in drop(x: x, y: y, what: what) }
+                finding: finding,
+                onPin: { x, y, what in drop(x: x, y: y, what: what) },
+                onDrawn: { drawn = true }
+            )
         } else if let text, kind == .markdown {
             ScrollView {
                 DocumentText(text: text).padding(18)
@@ -773,6 +812,8 @@ struct PageView: UIViewRepresentable {
     var onPin: ((Double, Double, String) -> Void)?
     /// A preview's picture, taken once the page has drawn: the card then shows that instead of a live page.
     var onSnapshot: ((UIImage) -> Void)? = nil
+    /// The page has loaded and drawn once.
+    var onDrawn: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -790,6 +831,7 @@ struct PageView: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = UIColor(Theme.bg)
         context.coordinator.onSnapshot = onSnapshot
+        context.coordinator.onDrawn = onDrawn
         web.isFindInteractionEnabled = !still
         context.coordinator.finding = finding
         if still {
@@ -857,6 +899,7 @@ struct PageView: UIViewRepresentable {
         var lastTick = 0
         var lastOnline = true
         var onPin: ((Double, Double, String) -> Void)?
+        var onDrawn: (() -> Void)?
         var onSnapshot: ((UIImage) -> Void)?
         /// The script that sets comment mode and draws the pins, run again once the page has loaded.
         var marks = ""
@@ -899,6 +942,18 @@ struct PageView: UIViewRepresentable {
                     guard let webView, (result as? Bool) ?? false else { return }
                     webView.isOpaque = true
                     webView.backgroundColor = .white
+                }
+            }
+            if let onDrawn {
+                self.onDrawn = nil
+                Task { @MainActor [weak webView] in
+                    // Loaded comes up to half a second before anything is on the screen: two of the page's own frames,
+                    // then a picture of one point of it, which waits until the page is really drawn.
+                    _ = try? await webView?.callAsyncJavaScript("await new Promise(function(d){requestAnimationFrame(function(){requestAnimationFrame(d)})});return true", contentWorld: PageHands.world)
+                    let one = WKSnapshotConfiguration()
+                    one.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+                    _ = try? await webView?.takeSnapshot(configuration: one)
+                    onDrawn()
                 }
             }
             guard let onSnapshot else { return }

@@ -14,6 +14,8 @@ import { replyLine } from '../shared/reply-text';
 import { EDGES, MIN_H, MIN_W, fitPlace, fitSplitWidth, resizePlace, type Edge, type Place } from './artifact-place';
 import { api, fileUrl, getActiveRemote } from './api';
 import { useEscape } from './escape';
+import { useCardMotion } from './grow';
+import { reduced } from './motion';
 import { copyToast, openMenu, toastError } from './menu';
 import { Picture } from './file-viewer';
 import { PdfView, whatInPdf } from './pdf-view';
@@ -46,6 +48,8 @@ export interface OpenArtifact {
 
 let keys = 0;
 let open: OpenArtifact | null = null;
+/** Closed, and on its way back into its card (grow.ts). Only its picture is left: the chat is yours again at once. */
+let going: OpenArtifact | null = null;
 const subs = new Set<() => void>();
 const set = (next: OpenArtifact | null) => {
   open = next;
@@ -69,15 +73,24 @@ export const chatOf = (m: Pick<Message, 'taskId' | 'projectId'>) => (m.taskId ? 
  */
 export const openArtifact = (m: Message, chat = chatOf(m), how: 'press' | 'auto' = 'press') => {
   const mode = how === 'press' ? 'full' : open?.chat === chat ? open.mode : 'split';
-  const at = [open, open?.under].find((x) => x?.id === m.id && x.chat === chat);
+  const at = [open, open?.under, going].find((x) => x?.id === m.id && x.chat === chat);
   const beside = open?.mode === 'full' ? open.under : open || undefined;
+  if (at === going) going = null;
   set({ id: m.id, chat, mode, key: at?.key ?? ++keys, ...(mode === 'full' && beside && beside !== at ? { under: beside } : {}) });
 };
 
 /** Closes everything, for when the place it belongs to goes. */
-export const closeArtifact = () => set(null);
+export const closeArtifact = () => ((going = null), set(null));
 /** Close and Esc: closes the one in front. What it covered is back as it was. */
-export const dismissArtifact = () => set(open?.under || null);
+export const dismissArtifact = () => {
+  going = open?.mode === 'full' && open.id !== PR_VIEW && !reduced() ? open : null;
+  set(open?.under || null);
+};
+const gone = (key: number) => {
+  if (going?.key !== key) return;
+  going = null;
+  set(open && { ...open });
+};
 /** What stands beside the chat in the split panel, also while something else covers it full screen. */
 export const dockedOf = (o: OpenArtifact | null): OpenArtifact | null => (o?.mode === 'split' ? o : o?.under?.mode === 'split' ? o.under : null);
 /**
@@ -184,11 +197,12 @@ interface WindowProps {
 /** The artifact viewer for one chat. Put it inside that chat's `.chatbody`. */
 export function ArtifactWindow(props: WindowProps) {
   const o = useOpen();
+  const leaves = useSyncExternalStore(subscribe, () => going);
   // The covered one first, so the one in front hears Esc before it.
-  return <>{[o?.under, o].map((x) => x && x.chat === props.chat && <OpenOne key={x.key} o={x} {...props} />)}</>;
+  return <>{[o?.under, o, leaves].map((x) => x && x.chat === props.chat && <OpenOne key={x.key} o={x} leaving={x === leaves} {...props} />)}</>;
 }
 
-function OpenOne({ o, msgs, snap, onSend, onLink }: WindowProps & { o: OpenArtifact }) {
+function OpenOne({ o, leaving, msgs, snap, onSend, onLink }: WindowProps & { o: OpenArtifact; leaving: boolean }) {
   // An App can be open here from another of the bot's chats (the Apps pill or the sidebar).
   const m = msgs.find((x) => x.id === o.id && x.role === 'artifact') || snap?.messages.find((x) => x.id === o.id && isApp(x));
   const versions = useMemo(() => artifactLayout(msgs).version, [msgs]);
@@ -204,13 +218,16 @@ function OpenOne({ o, msgs, snap, onSend, onLink }: WindowProps & { o: OpenArtif
   if (!m || !m.attachments?.length) return null;
   const reply = [...msgs].reverse().find((x) => x.role === 'assistant' && !x.progress);
   const version = app && snap ? appVersion(snap.messages, m) : versions.get(m.id) || 1;
-  return <Viewer m={m} snap={snap} mode={o.mode} version={version} reply={reply ? replyLine(reply.text, 160) : ''} onSend={onSend} onLink={onLink} />;
+  return <Viewer m={m} snap={snap} mode={o.mode} leaving={leaving} gone={() => gone(o.key)} version={version} reply={reply ? replyLine(reply.text, 160) : ''} onSend={onSend} onLink={onLink} />;
 }
 
-function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
+function Viewer({ m, snap, mode, leaving, gone, version, reply, onSend, onLink }: {
   m: Message;
   snap?: Snapshot;
   mode: ArtifactMode;
+  /** Closed: only its picture is still on its way out. */
+  leaving: boolean;
+  gone: () => void;
   version: number;
   reply: string;
   onSend: (text: string) => Promise<unknown> | void;
@@ -285,7 +302,8 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
 
   // Esc: leaves comment mode first, then closes, as Close does. In split/pip only when focus is inside.
   const escape = () => (commenting ? setCommenting(false) : dismissArtifact());
-  useEscape(true, (e) => {
+  useCardMotion(win, m.id, mode === 'full', leaving, gone);
+  useEscape(!leaving, (e) => {
     const el = win.current;
     if ((e.target as HTMLElement | null)?.closest('.aw-note')) return false;
     if (mode === 'full') {
@@ -423,6 +441,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       ref={win}
       className={'aw ' + (mode === 'split' ? 'aw-split' : mode === 'full' ? 'aw-full' : 'aw-pip')}
       role={mode === 'split' ? 'region' : 'dialog'}
+      {...(leaving ? { inert: '', 'aria-hidden': true, 'data-leaving': '' } : {})}
       aria-label={m.text}
       tabIndex={-1}
       data-pane=""
@@ -570,6 +589,13 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   const doc = useRef<HTMLDivElement>(null);
   const frameY = useRef(0);
   const { src, error: noPage } = usePageSrc(kind === 'html' ? text : null);
+  // A page is blank white until it has loaded: shown then, or soon enough when something in it takes its time.
+  const [ready, setReady] = useState('');
+  useEffect(() => {
+    if (!src) return;
+    const t = window.setTimeout(() => setReady(src), 700);
+    return () => clearTimeout(t);
+  }, [src]);
   // Only a page that names the live data gets it, and that page gets nothing from other sites (shared/page-frame.ts).
   const live = useMemo(() => kind === 'html' && text !== null && readsLiveData(text), [kind, text]);
   const sentAt = useRef(0);
@@ -702,7 +728,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md md-doc"><Text doc text={text} onLink={onLink} /></div></div>;
   if (noPage) return <div className="fv-none"><b>Couldn't open this</b><p>{noPage}</p></div>;
   if (!src) return <div className="fv-wait" aria-label="Loading" />;
-  return <iframe ref={frame} className="fv-page" title={m.text} sandbox="allow-scripts allow-forms" src={src} onLoad={() => { const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
+  return <iframe ref={frame} className={'fv-page aw-page' + (ready === src ? ' on' : '')} title={m.text} sandbox="allow-scripts allow-forms" src={src} onLoad={() => { setReady(src); const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
 }
 
 /** The same words as the page's __aoWhat, for a document the app draws itself. */
