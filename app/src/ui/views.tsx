@@ -38,7 +38,7 @@ import { TapButton, TapLand, TapStatus, type Tap } from './tap';
 import { lastOfYours, mergeTap, prTap, staleStep } from './offers';
 import { nextCardPlace, stepAction, takesSteps, tapKey } from '../shared/next-steps';
 import { LIVE_AGENTS } from '../shared/live';
-import { shimmerTitle, taskMeta } from '../shared/task-meta';
+import { pausedUntil, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { TaskSteps } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
@@ -49,13 +49,14 @@ import { progressLayout } from '../shared/progress';
 import { ComputerCard, PanelComputer, useComputerExpiry } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
-import { chatShape, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
-import { LooseWork, NewsReply, PlainRows, RunDigest, RunMessage, StartedLine, WorkLine } from './crew-chat';
+import { chatShape, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, tasksNamed, withExtras } from '../shared/crew-chat';
+import { LooseWork, NewsReply, PlainRows, RunDigest, RunMessage, TaskBranch, WorkLine } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
+import type { Named } from './task-names';
 import { placeOfChat, rowOf, takePlace, watchPlace } from './chat-place';
 import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
 import { showOutside } from '../shared/outside';
@@ -117,6 +118,19 @@ function LiveActivity({
   return <Activity {...props} label={label} note={(!!fallbackNote || !!note) && !liveOn} growing={!!note && !liveOn} />;
 }
 
+/** The tasks a reply names in full, kept per message, so the same list comes back until a task is added or renamed. */
+const namedBy = new WeakMap<Message, { titles: string; named: Named[] | undefined }>();
+let titlesOf: { of: Task[]; titles: string } = { of: [], titles: '' };
+function namedIn(m: Message, tasks: Task[]): Named[] | undefined {
+  if (titlesOf.of !== tasks) titlesOf = { of: tasks, titles: tasks.map((t) => t.id + t.title).join('\n') };
+  const was = namedBy.get(m);
+  if (was?.titles === titlesOf.titles) return was.named;
+  const found = tasksNamed(m.text, tasks);
+  const named = !found.length ? undefined : JSON.stringify(found) === JSON.stringify(was?.named) ? was!.named : found;
+  namedBy.set(m, { titles: titlesOf.titles, named });
+  return named;
+}
+
 export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; project: Project; newSince?: number }) {
   countDraw('chat:' + project.id);
   // Your messages on their way show at the end at once (pending-send.ts).
@@ -175,6 +189,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // A project's chat is only talk; a plain crew's work is quiet lines in its reply (crew-chat.ts).
   const crew = crewChat(msgs, mineTasks, threads, plain ? 'plain' : 'work');
   const sentOf = (userId: string) => (t: Task) => threads.sent.get(sentKey(userId, t.id));
+  // What your last message started. While the crew still answers it stands at the end, right under the reply being
+  // written, which is where it stays once the reply lands.
+  const lastYours = plain ? undefined : [...msgs].reverse().find((m) => m.role === 'user')?.id;
+  const lastWork = (lastYours && threads.under.get(lastYours)) || [];
+  const trailing = lastYours && project.leadBusy ? crew.loose.get(lastYours) : undefined;
+  const namesIn = (m: Message) => (plain ? undefined : namedIn(m, mineTasks));
   // The last reply of each turn says how long it took, under it while you point at it.
   const ranFor = runsUnder(msgs);
   const saysTook = new Set([...ranFor.values()].map((m) => m.id));
@@ -196,7 +216,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const offer = (key: string, words?: string) => (label: string): Tap => ({ chat: chatKey, key, label, text: words || label, run: () => api('POST', `/api/projects/${project.id}/messages`, { text: words || label, idempotencyKey: key }) });
   const msgItem = (m: Message) => {
     if (m.role === 'user') {
-      const loose = crew.loose.get(m.id);
+      const loose = trailing && m.id === lastYours ? undefined : crew.loose.get(m.id);
       const you = <UserMessage key={m.id} m={m} agent={agent} className={fresh(m.id) + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames} />;
       return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
     }
@@ -224,7 +244,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
       // Always a pair, so the line isn't rebuilt when its tip comes or goes.
-      return [<StartedLine key={m.id} ctx={ctx} tasks={[t]} sent={() => m.cardSent} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
+      return [<TaskBranch key={m.id} ctx={ctx} tasks={[t]} sent={() => m.cardSent} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
     const pick = offer(tapKey.pick(m.id));
     const idea = (label: string) => offer(tapKey.idea(m.id, label))(label);
@@ -244,8 +264,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     // A project's tasks report in the Work column, not here.
     if (crew.newsFolded.has(m.id)) return null;
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} m={m} live={crew.asking.get(m.fromTask.id) === m.id} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
-    const work = plain ? crew.rows.get(m.id) : undefined;
-    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></div>;
+    const work = crew.rows.get(m.id);
+    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply names={namesIn(m)} onTask={ctx.openTask} choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{work && !plain && <TaskBranch ctx={ctx} tasks={work} sent={sentOf(crew.hosts.get(m.id)!)} joined />}{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && plain && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -255,7 +275,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc, plain];
     const asks = (list: Task[] | undefined) => (list || []).map((t) => crew.asking.get(t.id));
-    if (m.role === 'user') return [...base, agent, !!threadAction(m), crewNames.join('\n'), ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
+    if (m.role === 'user') return [...base, agent, !!trailing && m.id === lastYours, !!threadAction(m), crewNames.join('\n'), ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       const day = crew.digest.get(m.id);
@@ -271,10 +291,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') {
-      const work = plain ? crew.rows.get(m.id) : undefined;
+      const work = crew.rows.get(m.id);
+      const branch = plain || !work ? [] : work.flatMap((t) => [t, pausedUntil(t, ctx.snap.usage), threads.sent.get(sentKey(crew.hosts.get(m.id)!, t.id))]);
       const about = m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : undefined;
       const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, crew.newsFolded.has(m.id), ...tasksOf(about ? [about] : [])] : [];
-      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, ranFor.get(m.id), ...tasksOf(work), ...asks(work), ...news];
+      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, ranFor.get(m.id), namesIn(m), ...branch, ...(plain ? [...tasksOf(work), ...asks(work)] : []), ...news];
     }
     // System lines read the crew member only for Continue; the cards that show it (blocked, access) take it whole.
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
@@ -313,6 +334,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
             }).flat();
           })()}
           {live.on && <LiveReply chatKey={chatKey} />}
+          {trailing && <TaskBranch ctx={ctx} tasks={trailing} sent={sentOf(lastYours!)} joined={live.on} />}
           {working && (
             <LiveActivity
               chatKey={chatKey}
@@ -327,7 +349,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
               onSwitch={(a) => void switchTo(ctx, project, a)}
             />
           )}
-          {!plain && !project.leadBusy && <WorkLine ctx={ctx} tasks={mineTasks} since={lastSaidAt} />}
+          {!plain && !project.leadBusy && <WorkLine ctx={ctx} tasks={lastWork.length ? mineTasks.filter((t) => !lastWork.includes(t)) : mineTasks} since={lastSaidAt} />}
           </StillFaces>
         </div>
       </div>

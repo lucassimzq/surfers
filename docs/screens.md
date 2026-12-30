@@ -19,7 +19,7 @@ The lead chat of the open project. This is where the app opens.
 |---|---|
 | Your message | Solid bubble, right aligned |
 | Lead reply | Quiet bubbles on the left. “Worked for 2m” shows under one with the pointer on it |
-| Tasks | In the Work column beside the chat, never in it. The chat ends with one quiet line while something is going on there |
+| Tasks | Listed in the Work column beside the chat. The ones a message started also hang under the reply to it as a small branch (mark and name) that opens them. The chat ends with one quiet line for what else waits |
 | Artifacts pill | Over the message box in a chat with an artifact. Click it to float a short list above it |
 | Message box | One field, an attach button, a send button. Sends to the lead |
 
