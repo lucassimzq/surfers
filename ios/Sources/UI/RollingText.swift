@@ -7,10 +7,13 @@ struct RollingText: View {
     @Environment(\.accessibilityReduceMotion) private var calm
     private let words: String
     private let value: Double
+    /// Every digit as wide as the next, so numbers under each other line up. Off in a badge, where a 1 would stand loose.
+    private let fixed: Bool
 
     /// "42%", "3/5", "99+": it goes up or down by its first number.
-    init(_ words: String) {
+    init(_ words: String, fixed: Bool = true) {
         self.words = words
+        self.fixed = fixed
         value = Self.value(words)
     }
 
@@ -19,8 +22,7 @@ struct RollingText: View {
     static func value(_ words: String) -> Double { Double(words.prefix { $0.isNumber || $0 == "." }) ?? 0 }
 
     var body: some View {
-        Text(words)
-            .monospacedDigit()
+        (fixed ? Text(words).monospacedDigit() : Text(words))
             .contentTransition(calm ? .identity : .numericText(value: value))
             .animation(calm ? nil : Motion.move, value: words)
     }

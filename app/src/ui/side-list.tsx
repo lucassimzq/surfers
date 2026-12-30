@@ -46,7 +46,7 @@ export function RowEnd({ at, pinned, onPin, needs, onNeeds, fresh, marked }: { a
       ) : fresh > 0 ? (
         <span className="row-mark"><Badge n={fresh} /></span>
       ) : (
-        marked && <span className="row-mark"><span className="nb">New</span></span>
+        marked && <span className="row-mark"><Badge n="New" /></span>
       )}
     </span>
   );

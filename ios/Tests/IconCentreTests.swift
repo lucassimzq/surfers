@@ -168,8 +168,12 @@ final class IconCentreTests: XCTestCase {
         let pale = UIColor(red: 0.84 + 0.16 * c.0, green: 0.84 + 0.16 * c.1, blue: 0.84 + 0.16 * c.2, alpha: 1)
         let chip = try offset(StatusChip(status: "done", filled: true).background(Color.white), name: "chip-done", ground: pale)
         results.append(("StatusChip done", chip.dx, chip.dy))
-        for n in [1, 7, 12] {
-            let o = try offset(UnreadBadge(count: n), name: "badge-\(n)", ground: UIColor(Theme.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+        // A count on its soft circle, over the colour that circle makes on white.
+        var i: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(Theme.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).getRed(&i.0, green: &i.1, blue: &i.2, alpha: &i.3)
+        let soft = UIColor(red: 0.89 + 0.11 * i.0, green: 0.89 + 0.11 * i.1, blue: 0.89 + 0.11 * i.2, alpha: 1)
+        for n in [1, 7, 12, 120] {
+            let o = try offset(UnreadBadge(count: n).background(Color.white), name: "badge-\(n)", ground: soft)
             results.append(("UnreadBadge \(n)", o.dx, o.dy))
         }
         check(results, label: "MARKS")

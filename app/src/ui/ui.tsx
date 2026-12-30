@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
 import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
@@ -499,11 +499,44 @@ export function JobMark({ t, usage, tip }: { t: Task; usage: Snapshot['usage']; 
   return <StatusIcon of={t.id} status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 
-/** The unread count on a row: it pops in once, then its number rolls (Num). Neutral ink, because yellow only means "needs you". */
-export function Badge({ n }: { n: number }) {
+const shifts = new Map<string, number>();
+/**
+ * How far right to move a badge's words so that what is drawn, not the box round it, is in its middle: a 1 leans left
+ * in its own box by almost half a pixel. Read from the drawn pixels, because WebKit's measureText only knows the box.
+ */
+function inkShift(words: string): number {
+  const kept = shifts.get(words);
+  if (kept !== undefined) return kept;
+  const by = 8, w = 48 * by, h = 24 * by, from = 8;
+  const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  if (!c) return 0;
+  c.scale(by, by);
+  c.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+  c.fillText(words, from, 16);
+  const px = c.getImageData(0, 0, w, h).data;
+  let left = w, right = 0;
+  for (let i = 3; i < px.length; i += 4) {
+    if (px[i] < 128) continue;
+    const x = ((i - 3) / 4) % w;
+    if (x < left) left = x;
+    if (x >= right) right = x + 1;
+  }
+  // WebKit draws text on quarter pixels, rounding down: half of one more puts it on the nearest.
+  const move = right ? c.measureText(words).width / 2 - ((left + right) / 2 / by - from) + 0.125 : 0;
+  shifts.set(words, move);
+  return move;
+}
+
+/**
+ * The unread count, everywhere one shows: it pops in once, then its number rolls (Num). Neutral ink, because yellow only
+ * means "needs you". 'New' is a chat you marked unread yourself. over: it sits on something else's corner.
+ */
+export function Badge({ n, over, className }: { n: number | 'New'; over?: boolean; className?: string }) {
+  const words = typeof n === 'number' && n > 99 ? '99+' : String(n);
   return (
-    <span className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
-      <Num v={n > 99 ? '99+' : n} />
+    <span className={'nb' + (over ? ' over' : '') + (className ? ' ' + className : '')} style={{ '--nx': `${inkShift(words).toFixed(3)}px` } as CSSProperties} aria-label={n === 'New' ? 'New' : `${n} new`}>
+      <Num v={words} />
     </span>
   );
 }

@@ -12,7 +12,7 @@ import { ProfileKeeper } from './profiles';
 import { KeepPlaces } from './chat-place';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Icon, NeedMark } from './ui';
+import { Badge, Icon, NeedMark } from './ui';
 import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
 import { MENU_EVENT } from './menu-bar';
 import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
@@ -1611,7 +1611,7 @@ export function App() {
       onClick={() => setSideCollapsed((c) => !c)}
     >
       <Icon name="panel-left" size={16} />
-      {says.waiting > 0 ? <NeedMark className="side-need" bare /> : says.fresh > 0 ? <span className="side-nb" aria-hidden="true">{says.fresh > 99 ? '99+' : says.fresh}</span> : null}
+      {says.waiting > 0 ? <NeedMark className="side-need" bare /> : says.fresh > 0 ? <Badge n={says.fresh} over className="side-nb" /> : null}
     </button>
   );
 

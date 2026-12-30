@@ -13,6 +13,8 @@
   --mask: #000; --paper: #fff;
   /* A pressed button waiting to send (tap.tsx): a grey no resting button has. */
   --tap-wait: #D8D8D3;
+  /* The circle behind an unread count. See-through, so it stays one step above whatever row it is on. */
+  --count: color-mix(in srgb, var(--ink) 11%, transparent);
   /* Settings, Usage: one fixed colour per AI for the split bars (checked for colour-blind separation, light and dark). */
   --ai-claude: #257DE0; --ai-codex: #F47230; --ai-antigravity: #00B894; --ai-grok: #6A4CE2; --ai-gemini: #EE7FAC;
   /* The three that run on OpenCode: greys, dark to light, from the ink. They follow light and dark by themselves. */
@@ -69,6 +71,7 @@
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
     --tap-wait: #3A3A3A;
+    --count: color-mix(in srgb, var(--ink) 17%, transparent);
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
     --ground: #0E0E0E; /* bg */
     --sheet: #121212; /* chat sheet, as .main below */
@@ -158,7 +161,7 @@ html.side-closed .side { display: none; }
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
 .need-mark.side-need { position: absolute; top: -4px; right: -3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-nb { position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: -7px; right: -8px; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
@@ -214,8 +217,13 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .prow:has(:is(.prow-pinbtn, .row-mark.go):active) { transform: none; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
 /* Unread badge: finished work you haven't seen. Neutral ink, because yellow only means "needs you". */
-/* How much is new: a plain number, no disc behind it (owner's pick, 2026-12-28). */
-.nb { flex: none; min-width: 18px; height: 18px; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; animation: nb-in var(--d3) var(--e-spring); }
+/* How much is new: a number on a soft circle as big as the status marks, growing to a capsule (owner's pick, 2026-12-30).
+   Its digits keep their own widths: a fixed-width 1 stands loose in its place. Badge says how far to move them (--nx)
+   so what is drawn sits in the middle, not the box round it. */
+.nb { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4.5px; border-radius: 999px; background: var(--count); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 18px; animation: nb-in var(--d3) var(--e-spring); }
+.nb > .num { display: block; font-variant-numeric: normal; transform: translateX(var(--nx, 0)); }
+/* On something else's corner, where what is behind must not show through. */
+.nb.over { --over: var(--bg); background: linear-gradient(var(--count), var(--count)), var(--over); box-shadow: 0 0 0 2px var(--over); pointer-events: none; }
 @keyframes nb-in { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 /* A number that rolls (Num in num.tsx): only while it does, each character is an <em>, and one that changed holds the old
    one as ::before. The old one leaves the way the new one comes: up when the number grew, down when it fell. */
@@ -1012,7 +1020,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .task-back { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink2); }
 .task-back:hover { background: var(--hover); color: var(--ink); }
 .task-back-av { position: relative; display: inline-flex; }
-.task-back-av .nb { position: absolute; top: -9px; left: 15px; }
+.task-back-av .nb { --over: var(--raised); position: absolute; top: -9px; left: 15px; }
+.task-back:hover .nb { --over: var(--hover); }
 .task-peek { position: absolute; top: calc(100% + 6px); left: 0; width: 360px; max-width: calc(100cqw - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); color: var(--ink2); font-size: 14px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 120ms, visibility 0s 120ms; z-index: 50; }
 .task-peek small { font-size: 12px; color: var(--ink3); }
 .task-back:hover .task-peek { opacity: 1; visibility: visible; transition: opacity 120ms 400ms, visibility 0s 400ms; }
@@ -2442,7 +2451,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* On the words, not the button: WebKit has no line limit on a button itself. */
 .wrow-t > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 :is(.wrow.idle, .wrow.resolved) .wrow-t { color: var(--ink2); font-weight: 400; }
-.wrow .nb { line-height: 20px; height: 20px; }
+.wrow .nb { margin: 1px 0; }
 .wrow-ln, .wrow-q > span:not([class]) { margin: 2px 0 0; font-size: 13px; line-height: 20px; color: var(--ink2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .wrow-q { cursor: default; font-size: 13px; line-height: 20px; }
 .wrow-q > span:not([class]) { -webkit-line-clamp: 6; }

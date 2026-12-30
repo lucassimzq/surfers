@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The app's colours, the same tokens as the Mac app (design/tokens.json there). Light first, dark follows the phone.
-/// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral ink badge.
+/// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral grey badge.
 enum Theme {
     /// The ground (Messages style, owner's pick 2026-12-08): pure white, and near-black in the dark, so crew bubbles stand out.
     static let bg = pair(0xFFFFFF, 0x0B0B0D)
@@ -22,6 +22,8 @@ enum Theme {
     /// The sidebar's ground, behind the chat, and the open chat's row on it: one tone step each, as on the Mac.
     static let side = pair(0xEFEFEC, 0x0B0B0D)
     static let sideOn = pair(0xE2E2DE, 0x212327)
+    /// The circle behind an unread count (the Mac's --count): see-through, so it stays one step above what it is on.
+    static let count = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Theme.ink).resolvedColor(with: $0).withAlphaComponent(0.17) : UIColor(Theme.ink).resolvedColor(with: $0).withAlphaComponent(0.11) })
     static let onInk = pair(0xFFFFFF, 0x141518)
     static let work = pair(0x2F5BFF, 0x8FA8FF)
     /// Apps: the tag and pill icon colour, and the tag's ground.
@@ -308,7 +310,7 @@ struct StatusCount: View {
     }
 }
 
-/// The ink count of finished work you haven't seen.
+/// How much is new: a number on a soft circle, growing to a capsule (owner's pick 2026-12-30, the Mac's .nb).
 struct UnreadBadge: View {
     let count: Int
 
@@ -316,11 +318,12 @@ struct UnreadBadge: View {
         // The number's own pixels in the middle of the capsule (a "1" sits left in its digit box, digits sit high in
         // their line box).
         let words = count > 99 ? "99+" : "\(count)"
-        InkCentre("badge|\(words)") { RollingText(words).font(.caption2.weight(.semibold)) }
-            .foregroundStyle(Theme.onInk)
+        InkCentre("badge|\(words)", evenBox: true) { RollingText(words, fixed: false).font(.caption2.weight(.semibold)) }
+            .foregroundStyle(Theme.ink)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
-            .background(Theme.ink, in: Capsule())
+            // Drawn, not a shape: iOS 27's glass in a top bar gives shapes a colour of its own, and the number went under.
+            .background { Canvas { g, size in g.fill(Capsule().path(in: CGRect(origin: .zero, size: size)), with: .color(Theme.count)) } }
             // From 10 to 4 the badge is narrow at once, and the 0 on its way out hung over its edge.
             .clipShape(Capsule())
             .accessibilityLabel("\(count) new")
