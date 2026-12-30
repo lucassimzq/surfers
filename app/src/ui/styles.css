@@ -362,7 +362,7 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .sys { font-size: 13px; line-height: 20px; color: var(--ink2); }
 .chatcol > .sys { margin: 0; padding: 0 var(--in); }
 /* Quiet lines in a row are one thing. */
-.chatcol > :is(.sys, .told, .run) + :is(.sys, .told, .run) { margin-top: calc(var(--near) - var(--new)); }
+.chatcol > :is(.sys, .told, .run, .branch) + :is(.sys, .told, .run, .branch:not(.joined)) { margin-top: calc(var(--near) - var(--new)); }
 .sys-mid { align-self: center; text-align: center; font-size: 13px; color: var(--ink3); }
 .sys-resume { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sys-handoff { align-self: center; text-align: center; font-size: 13px; color: var(--ink3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3945,10 +3945,31 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* What a project's chat says about its tasks (crew-chat.tsx): one quiet line, in step with the words in the bubbles. */
 .told { margin: 0; padding: 0 var(--in); max-width: calc(var(--text-w) + 2 * var(--in)); font-size: 13px; line-height: 20px; color: var(--ink3); text-wrap: pretty; }
-.told[data-started] > span { display: block; }
 .told button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .told button:hover { color: var(--ink); }
 .told.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
+
+/* The tasks a message started, hanging from the reply (TaskBranch; owner's pick 2026-12-29). A thin line comes out of the
+   bubble where its words start, turns, and ends in the task's 12px mark; several tasks share the line. A row is 20px and
+   4px from the next, whatever the task does. */
+.branch { align-self: flex-start; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: min(calc(var(--text-w) + 2 * var(--in)), 100%); min-width: 0; padding: 0 var(--in); font-size: 13px; line-height: 20px; }
+.branch-t { position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%; height: 20px; padding: 0; border: 0; background: none; color: var(--ink2); font: inherit; text-align: left; }
+.branch-t:hover { color: var(--ink); }
+/* The room between two rows is part of them, so there is no dead strip to miss. */
+.branch-t::after { content: ''; position: absolute; inset: -2px 0; }
+.branch-t .sicon { position: relative; z-index: 1; }
+.branch-t .sicon, .branch-t .sicon svg { width: 12px; height: 12px; }
+.branch-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-n i { font-style: normal; color: var(--ink3); }
+.branch-t.over:not(:hover) { color: var(--ink3); }
+.branch-need { flex: none; color: var(--sigink); }
+.branch.joined .branch-t { padding-left: 16px; }
+.branch.joined .branch-t::before { content: ''; position: absolute; left: 0; top: -4px; width: 14px; height: 14.75px; border: solid var(--ink4); border-width: 0 0 1.5px 1.5px; border-bottom-left-radius: 10px; pointer-events: none; }
+/* The next one's line starts at the one above, so it reads as one line. */
+.branch.joined .branch-t + .branch-t::before { top: -28px; height: 38.75px; }
+/* Under the reply being written it sits as close as it will under the finished one. */
+.chatcol > .branch.joined { margin-top: calc(4px - var(--new)); }
+.branch.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
 
 /* The crew's own lines: done and needs you (Message.news), routine runs, and the day's quiet digest. */
 .reply > .ab.news-ab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }

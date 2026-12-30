@@ -14,6 +14,7 @@ import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, use
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
+import { taskNames, type Named } from './task-names';
 import { lastSent, rememberSent } from './last-sent';
 import { getActiveRemote, scoped } from './active-remote';
 import { cmd, keys } from './platform';
@@ -547,6 +548,9 @@ type TextProps = {
   onChoose?: (label: string) => Tap;
   /** A document (a Markdown artifact or file): coloured code blocks with a copy button, and pictures (data: ones too) that step aside when they can't load. */
   doc?: boolean;
+  /** Tasks this reply names in full (tasksNamed): each name opens its task. Keep the list while it says the same. */
+  names?: Named[];
+  onTask?: (id: string) => void;
   /** A link with no scheme (another file next to this one, in the file viewer). */
   onRelative?: (href: string) => void;
   /** A local file or relative path link in a chat reply (view in app, open outside, or reveal in Finder). */
@@ -723,6 +727,9 @@ function DocPre({ node, children }: Tag<'pre'>) {
 /** Whether this is drawn inside a link already, so a picture's own link doesn't go in another one. */
 const InLink = createContext(false);
 function MdA(props: Tag<'a'>) {
+  const { onTask } = useContext(TextCtx);
+  const task = (props as Record<string, unknown>)['data-open-task'];
+  if (typeof task === 'string') return <button type="button" className="lnk-btn" data-open-task={task} onClick={() => onTask?.(task)}>{props.children}</button>;
   return <InLink.Provider value><MdLink {...props} /></InLink.Provider>;
 }
 
@@ -781,18 +788,18 @@ function withMentions(base: unknown[], names: string[]): unknown[] {
 }
 
 export function Text(props: TextProps) {
-  const { text, breaks, reply, mentions, doc } = props;
+  const { text, breaks, reply, mentions, doc, names: tasks } = props;
   const names = mentions?.join('\n') || '';
   // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
   const body = useMemo(() => {
     const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
-      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
+      <Markdown remarkPlugins={[...(mentions ? withMentions(base, mentions) : base), ...(tasks ? [taskNames(tasks)] : [])] as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
         {text}
       </Markdown>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, breaks, reply, names, doc]);
+  }, [text, breaks, reply, names, doc, tasks]);
   // A reply with several choice cards: the picks so far, one per card, until you send them together.
   const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
   const by = picks.text === text ? picks.by : [];

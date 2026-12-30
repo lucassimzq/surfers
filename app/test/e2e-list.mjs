@@ -68,6 +68,7 @@ export const E2E = {
   side: { covers: ['ui/App.tsx', 'ui/side-list.tsx', 'ui/side-dock.tsx', 'shared/side.ts', 'shared/spaces.ts', 'shared/order.ts'] },
   spacing: { covers: ['ui/runs.tsx', 'ui/task-cards.tsx', 'ui/reply-format.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },
+  'task-branch': { covers: ['ui/crew-chat.tsx', 'ui/task-names.ts', 'shared/crew-chat.ts', 'shared/bot-threads.ts'] },
   tap: { covers: ['ui/tap.tsx', 'ui/offers.ts', 'ui/task-cards.tsx', 'ui/pending-send.ts', 'shared/next-steps.ts'] },
   'thread-artifact-split': { covers: ['ui/threads.tsx', 'ui/groups.tsx', 'ui/artifact-window.tsx'], needs: 'chrome' },
   updates: { covers: ['ui/update-card.tsx', 'ui/app-update.tsx', 'ui/side-dock.tsx', 'shared/updates.ts', 'server/updates.ts', 'server/update-tools.ts', 'server/app-update.ts'] },
