@@ -206,8 +206,10 @@ struct TaskSheet: View {
                                 HStack(spacing: 6) {
                                     StatusIcon(status: g.kind.raw).accessibilityHidden(true)
                                     Text(g.kind.word).font(.subheadline.weight(.semibold))
-                                    Text("\(g.ids.count)").font(.subheadline).foregroundStyle(Theme.ink3)
+                                    RollingText(g.ids.count).font(.subheadline).foregroundStyle(Theme.ink3)
                                 }
+                                // The number goes where its word goes, also while it changes.
+                                .geometryGroup()
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isHeader)
                                 .padding(.horizontal, 4)
