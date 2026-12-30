@@ -1736,7 +1736,7 @@ export interface AppSettings {
   opencodeFree?: boolean;
 }
 
-/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
+/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply, merged work or a routine's result. */
 export interface NotifyPrefs {
   needs?: boolean;
   ready?: boolean;

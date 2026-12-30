@@ -273,7 +273,7 @@ describe('crew news on the server', () => {
     expect(projectUnread({ ...st.projects.find((x: any) => x.id === p.id), seenAt: 0 }, st)).toBeGreaterThanOrEqual(1);
   });
 
-  it('clears a plain chat\'s finished task when you open the chat, with its Ready ping (no sticky "1")', async () => {
+  it('clears a plain chat\'s finished task when you open the chat, and never pings what you read there (no sticky "1")', async () => {
     const p = await api('POST', '/api/projects', { name: 'Car Guy' });
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'build it' });
     await app.orch.idle();
@@ -288,14 +288,14 @@ describe('crew news on the server', () => {
     const proj = st.projects.find((x: any) => x.id === p.id);
     expect(projectUnread(proj, st)).toBe(0);
     expect(chatSeesTasks(proj, st.tasks)).toHaveLength(1);
-    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(true);
-    // Opening the chat sees its task: nothing counts it and its Ready ping goes.
+    // Its reply was read in the chat, so there is nothing to notify, whatever the task's own mark says.
+    expect(thingsOf(st, new Map()).filter((x) => x.projectId === p.id)).toEqual([]);
+    // Opening the chat sees its task: nothing counts it.
     await api('POST', `/api/projects/${p.id}/seen`);
     st = await api('GET', '/api/state');
     t = st.tasks.find((x: any) => x.id === t.id);
     expect(t.seenAt).toBeGreaterThanOrEqual(t.readyAt);
     expect(chatSeesTasks(st.projects.find((x: any) => x.id === p.id), st.tasks)).toEqual([]);
-    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(false);
   });
 
   it('falls back to the summary in a plain chat when the turn ends without a word', async () => {

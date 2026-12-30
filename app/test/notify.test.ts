@@ -10,8 +10,9 @@ import type { Message, Project, Snapshot, Task } from '../src/shared/types';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
+import { replyText } from '../src/shared/reply-text';
 
-const project = (id: string, o: Partial<Project> = {}): Project => ({ id, name: id === 'p1' ? 'Route planner' : 'Job bot', face: {} as any, folders: [], model: 'm', effort: 'medium' as any, leadBusy: false, pending: [], createdAt: 1, lastActivity: 1, lastLine: '', seenAt: 1, ...o });
+const project = (id: string, o: Partial<Project> = {}): Project => ({ id, name: id === 'p1' ? 'Route planner' : 'Job bot', face: {} as any, folders: [{ id: 'f', name: 'app', path: '/app', isGit: true }] as any, model: 'm', effort: 'medium' as any, leadBusy: false, pending: [], createdAt: 1, lastActivity: 1, lastLine: '', seenAt: 1, ...o });
 const task = (id: string, o: Partial<Task> = {}): Task => ({ id, projectId: 'p1', title: 'Task ' + id, brief: '', model: 'm', effort: 'medium' as any, status: 'working', busy: true, line: '', steps: [], branch: '', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: 1, updatedAt: 1, repliedAt: Date.now(), seenAt: 1, ...o });
 let at = 10;
 const msg = (o: Partial<Message>): Message => ({ id: 'm' + at, projectId: 'p1', role: 'assistant', text: '', at: at++, ...o });
@@ -46,7 +47,8 @@ describe('what needs a notification', () => {
     expect(by('needs:choose:c1')).toMatchObject({ category: 'NEEDS', title: 'Route planner', body: 'Needs you: Which way should I go?' });
     expect(by('ready:t4:50')).toMatchObject({ kind: 'ready', category: 'READY', body: 'Ready: Added the stop list.' });
     expect(by('ready:t7:50')).toMatchObject({ kind: 'ready', category: 'NEEDS', body: 'Ready: Updated the landing page.' });
-    expect(by('done:t5')).toMatchObject({ kind: 'done', category: 'DONE', body: 'Resolved: Merged on github.' });
+    // Closed: you did that yourself, so it is no news.
+    expect(things.some((t) => t.taskId === 't5')).toBe(false);
     // A Ready task you already opened is not news.
     expect(things.some((t) => t.taskId === 't6')).toBe(false);
   });
@@ -64,7 +66,7 @@ describe('what needs a notification', () => {
   it('counts a finished lead reply you have not seen as Done, but not while it works or once you answered a choice', () => {
     const reply = msg({ text: '## Plan\n\n**Three stops added** to the route.' });
     let things = thingsOf(snap({ messages: [reply] }), new Map());
-    expect(things).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, body: 'Resolved: Plan' })]);
+    expect(things).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, body: 'Plan' })]);
     expect(thingsOf(snap({ projects: [project('p1', { leadBusy: true })], messages: [reply] }), new Map())).toEqual([]);
     expect(thingsOf(snap({ projects: [project('p1', { seenAt: reply.at + 1 })], messages: [reply] }), new Map())).toEqual([]);
     const choose = msg({ text: '> [!CHOOSE]\n> - A\n> - B' });
@@ -78,6 +80,8 @@ describe('what needs a notification', () => {
     expect(groupBody([{ kind: 'ready', taskId: 'a' }, { kind: 'ready', taskId: 'b' }, { kind: 'ready', taskId: 'c' }])).toBe('3 tasks are ready');
     expect(groupBody([{ kind: 'needs', taskId: 'a' }, { kind: 'needs' }])).toBe('2 things need you');
     expect(groupBody([{ kind: 'needs' }, { kind: 'needs' }, { kind: 'ready', taskId: 'a' }])).toBe('2 need you, 1 is ready');
+    expect(groupBody([{ kind: 'done' }, { kind: 'done', taskId: 'a' }])).toBe('2 updates');
+    expect(groupBody([{ kind: 'ready', taskId: 'a' }, { kind: 'done' }])).toBe('1 is ready, 1 update');
   });
 });
 
@@ -190,21 +194,24 @@ describe('notifying', () => {
     expect(h.hidden[1]).toEqual([group.id]);
   });
 
-  it('says Done when a task you had going is merged or marked done, until you open it', async () => {
+  it('says Merged once, and nothing when you close a task', async () => {
     const h = harness();
-    h.n.check(snap({ tasks: [task('t1', { status: 'ready', busy: false, readyAt: 5, seenAt: 9 })] }));
-    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: 9 })] }));
+    const ready = { status: 'ready' as const, busy: false, readyAt: 5, seenAt: 9 };
+    h.n.check(snap({ tasks: [task('t1', ready), task('t2', ready), task('t3', { busy: false })] }));
+    const merged = task('t1', { ...ready, settled: { kind: 'merged', at: 20 }, line: 'Merged on github.' });
+    h.n.check(snap({ tasks: [merged, task('t2', { ...ready, status: 'done', line: 'Marked resolved.' }), task('t3', { busy: false, status: 'done', line: 'Closed.' })] }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([expect.objectContaining({ id: 'done:t1', kind: 'done', category: 'DONE', body: 'Resolved: Merged here.' })]);
-    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: Date.now() + 1 })] }));
-    expect(h.hidden).toEqual([['done:t1']]);
+    expect(h.shown).toEqual([expect.objectContaining({ id: 'merged:t1:20', kind: 'done', category: 'DONE', body: 'Merged on github.' })]);
+    h.n.check(snap({ tasks: [{ ...merged, status: 'done', settled: undefined }] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(1);
   });
 
-  it('says Done for a routine run that resolves during its own turn, once the turn ends, by its notify setting', async () => {
+  it('sends the result of a routine run that resolves during its own turn, once the turn ends, by its notify setting', async () => {
     // A routine run calls finish mid-turn: it turns Done while busy, and the ping waits for the turn to end.
     const routine = (id: string, notify: 'always' | 'changes' | 'needs_only') => ({ id, projectId: 'p1', name: 'TGV check', enabled: true, notify }) as any;
     const routines = [routine('r1', 'always'), routine('r2', 'changes'), routine('r3', 'needs_only')];
-    const run = (id: string, routineId: string, o: Partial<Task> = {}) => task(id, { routineId, seenAt: 1, ...o });
+    const run = (id: string, routineId: string, o: Partial<Task> = {}) => task(id, { routineId, seenAt: 1, ...(o.status === 'done' ? { readyAt: 50 } : {}), ...o });
     const h = harness({ away: true });
     h.n.check(snap({ routines, tasks: [run('a', 'r1'), run('b', 'r2'), run('c', 'r2'), run('d', 'r3')] }));
     // Mid-turn: all four resolve (c with nothing new, so quiet), still busy.
@@ -220,7 +227,7 @@ describe('notifying', () => {
     // The turn ends: always and changes-with-news notify, on the Mac and the phone; quiet and needs-only don't.
     h.n.check(snap({ routines, tasks: doneBusy.map((t) => ({ ...t, busy: false })) }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', body: '2 tasks are resolved' })]);
+    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', body: '2 updates' })]);
     expect(h.alerts.map(([n]) => n.id)).toEqual([h.shown[0].id]);
     // One alone reads as itself.
     const one = harness();
@@ -228,7 +235,7 @@ describe('notifying', () => {
     one.n.check(snap({ routines, tasks: [doneBusy[0]] }));
     one.n.check(snap({ routines, tasks: [{ ...doneBusy[0], busy: false }] }));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(one.shown).toEqual([expect.objectContaining({ id: 'done:a', taskId: 'a', body: 'Resolved: Tickets not on sale yet.' })]);
+    expect(one.shown).toEqual([expect.objectContaining({ id: 'ready:a:50', taskId: 'a', body: 'Tickets not on sale yet.' })]);
   });
 
   it('pushes to the phone only while you are away, and clears it there once answered', async () => {
@@ -265,6 +272,109 @@ describe('notifying', () => {
     await vi.advanceTimersByTimeAsync(2000 + AWAY_CHECK_MS);
     expect(none.shown).toHaveLength(1);
     expect(none.alerts).toEqual([]);
+  });
+});
+
+describe('a plain crew (no repo)', () => {
+  const crew = (o: Partial<Project> = {}) => project('p1', { name: 'Trip helper', folders: [], ...o });
+  const plain = (o: Partial<Snapshot> = {}) => snap({ projects: [crew()], ...o });
+  /** Work started from a message in the crew's chat, and what it said there. */
+  const job = (o: Partial<Task> = {}) => task('t1', { title: 'Compare trains', fromMessageId: 'u1', busy: false, ...o });
+  const says = (text: string, kind: 'said' | 'done' | 'ask' = 'said', id = 't1') => msg({ text, fromTask: { id, title: 'Compare trains' }, news: { kind } });
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('sends a reply as its own words, with no status word', () => {
+    const reply = msg({ text: '## Trains\n\n**The 9:05** is the cheapest.' });
+    expect(thingsOf(plain({ messages: [reply] }), new Map())).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, title: 'Trip helper', body: 'Trains The 9:05 is the cheapest.' })]);
+  });
+
+  it('tells what its work said once, and nothing more as it turns Ready and Resolved', async () => {
+    const h = harness();
+    h.n.check(plain({ tasks: [job({ busy: true })] }));
+    const result = says('The 9:05 is the cheapest.');
+    // Said, but its turn is still ending.
+    h.n.check(plain({ tasks: [job({ busy: true, status: 'ready', readyAt: 50, summary: 'Compared trains' })], messages: [result] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([]);
+    h.n.check(plain({ tasks: [job({ status: 'ready', readyAt: 50, summary: 'Compared trains' })], messages: [result] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([expect.objectContaining({ id: `done:reply:${result.id}`, kind: 'done', category: 'DONE', title: 'Trip helper', body: 'The 9:05 is the cheapest.' })]);
+    expect(h.shown[0].taskId).toBeUndefined();
+    h.n.check(plain({ tasks: [job({ status: 'done', readyAt: 50, summary: 'Compared trains', line: 'Marked resolved.' })], messages: [result] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(1);
+    expect(h.hidden).toEqual([]);
+    // Opening the chat takes it back.
+    h.n.check(plain({ projects: [crew({ seenAt: result.at + 1 })], tasks: [job({ status: 'done', readyAt: 50 })], messages: [result] }));
+    expect(h.hidden).toEqual([[`done:reply:${result.id}`]]);
+  });
+
+  it('says nothing when a job is closed without a result, or a quiet one tidies itself away', async () => {
+    const h = harness();
+    h.n.check(plain({ tasks: [job(), task('t2', { busy: false, status: 'ready', readyAt: 50, seenAt: 60 })] }));
+    h.n.check(plain({ tasks: [job({ status: 'done', line: 'Closed.' }), task('t2', { busy: false, status: 'done', readyAt: 50, seenAt: 60, autoResolved: true, line: 'Resolved.' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([]);
+  });
+
+  it('sends the result of work that has no word in the chat, and not again when it is resolved', async () => {
+    // A routine run resolves in its own turn; group work turns Ready first.
+    const h = harness();
+    const group = { threadId: 'th1', summary: 'Booked the table for four.' };
+    h.n.check(plain({ tasks: [task('r', { routineId: 'r1' })] }));
+    h.n.check(plain({ tasks: [task('r', { routineId: 'r1', busy: false, status: 'done', readyAt: 50, summary: 'Tickets are on sale.', line: 'Tickets are on sale.' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', category: 'DONE', title: 'Trip helper', body: 'Tickets are on sale.', taskId: 'r' })]);
+    const g = harness();
+    g.n.check(plain({ tasks: [task('g', group)] }));
+    g.n.check(plain({ tasks: [task('g', { ...group, busy: false, status: 'ready', readyAt: 50 })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    g.n.check(plain({ tasks: [task('g', { ...group, busy: false, status: 'done', readyAt: 50, line: 'Marked resolved.' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(g.shown.map((s) => s.body)).toEqual(['Booked the table for four.']);
+  });
+
+  it('asks once when its work waits on you, in the name of the crew', () => {
+    const card = 'Two trains.\n\n> [!CHOOSE] Which train?\n> - A · 9:05\n> - B · 10:20';
+    const own = msg({ taskId: 't1', text: card });
+    const things = thingsOf(plain({ tasks: [job({ status: 'needs', line: 'Which train?' })], messages: [own, says(card)] }), new Map());
+    expect(things).toEqual([expect.objectContaining({ key: `needs:choose:${own.id}`, kind: 'needs', title: 'Trip helper', chat: 'p:p1', body: 'Needs you: Which train?' })]);
+    // Finished, but its reply still offers a pick.
+    const open = says(card);
+    expect(thingsOf(plain({ tasks: [job({ status: 'done' })], messages: [open] }), new Map())).toEqual([expect.objectContaining({ key: `needs:choose:${open.id}`, kind: 'needs' })]);
+    expect(thingsOf(plain({ tasks: [job({ status: 'done' })], messages: [open, msg({ role: 'user', text: 'A' })] }), new Map())).toEqual([]);
+  });
+
+  it('still says when something went wrong, without talking about tasks', () => {
+    const bad = (text: string) => thingsOf(plain({ tasks: [job({ status: 'needs', question: { id: 'q', kind: 'error', text, options: ['Retry'] } })] }), new Map())[0].body;
+    expect(bad('The task stopped: no internet')).toBe('Needs you: Something went wrong: no internet');
+    expect(bad('You stopped this task.')).not.toMatch(/task/);
+    expect(bad('Nothing is running on this task, though it still said Working. Continue picks it up where it stopped.')).not.toMatch(/task|Working/);
+    expect(bad('Out of credit.')).toBe('Needs you: Out of credit.');
+  });
+
+  it('waits for the result while a job still runs, and keeps two results apart', () => {
+    const on = says('Checking, back soon.');
+    expect(thingsOf(plain({ tasks: [job({ status: 'working' })], messages: [on] }), new Map())).toEqual([]);
+    const two = [says('The 9:05.'), says('Hotel booked.', 'said', 't2'), says('Which card?', 'ask', 't3')];
+    const things = thingsOf(plain({ tasks: [job({ status: 'ready', readyAt: 5 }), job({ id: 't2', status: 'ready', readyAt: 5 })], messages: two }), new Map());
+    expect(things.map((t) => t.body)).toEqual(['The 9:05.', 'Hotel booked.']);
+    expect(groupBody(things)).toBe('2 new messages');
+    expect(groupBody([{ kind: 'needs', plain: true }, { kind: 'done', plain: true }])).toBe('1 needs you, 1 new message');
+  });
+
+  it('follows the Replies switch, the mute and the chat you are looking at', async () => {
+    const result = says('The 9:05.');
+    const after = { tasks: [job({ status: 'ready', readyAt: 5 })], messages: [result] };
+    for (const [o, look] of [[{ settings: { notify: { done: false } } }, false], [{ projects: [crew({ muted: true })] }, false], [{}, true]] as [Partial<Snapshot>, boolean][]) {
+      const h = harness();
+      h.n.check(plain({ ...o, tasks: [job({ busy: true })] }));
+      if (look) h.n.viewing = { projectId: 'p1' };
+      h.n.check(plain({ ...o, ...after }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.shown).toEqual([]);
+    }
   });
 });
 
@@ -354,6 +464,38 @@ describe('the app', () => {
     }
   });
 
+  it('a plain crew: a finished job is one message from the crew, and closing it later is silent', { timeout: 20_000 }, async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-notify-'));
+    const shown: PushNote[] = [];
+    const app = await startApp({ dataDir: tmp, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(tmp), token: 'tok', noMcpCheck: true, notify: { show: (n) => shown.push(n), badge: () => {} }, notifyGroupMs: 50, away: async () => false, relayUrl: 'http://127.0.0.1:9' });
+    const api = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${app.port}${p}`, { method, headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return r.json();
+    };
+    try {
+      const p = await api('POST', '/api/projects', { name: 'Trip helper', folders: [] });
+      await api('POST', `/api/projects/${p.id}/seen`);
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+      await app.orch.idle();
+      await vi.waitFor(() => expect(shown).toHaveLength(1), 5000);
+      let s = (await api('GET', '/api/state')) as Snapshot;
+      const said = s.messages.find((m) => !m.taskId && m.news && m.fromTask)!;
+      expect(shown[0]).toMatchObject({ id: 'done:reply:' + said.id, kind: 'done', title: 'Trip helper' });
+      expect(shown[0].body).not.toMatch(/^(Resolved|Ready|Done):/);
+      const row = s.projects[0].lastLine;
+      expect(row).not.toMatch(/is ready|resolved/i);
+      await api('POST', `/api/tasks/${s.tasks[0].id}/done`);
+      await app.orch.idle();
+      await new Promise((r) => setTimeout(r, 300));
+      s = await api('GET', '/api/state');
+      expect(s.tasks[0].status).toBe('done');
+      expect(s.projects[0].lastLine).not.toMatch(/resolved/i);
+      expect(shown).toHaveLength(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('notifies when a routine run finishes, by its notify setting', { timeout: 20_000 }, async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-notify-'));
     const shown: PushNote[] = [];
@@ -383,7 +525,11 @@ describe('the app', () => {
       const always = await api('POST', '/api/routines', { projectId: p.id, name: 'TGV check', prompt: 'Check TGV for tickets', schedule, notify: 'always' });
       const t = await runOf(always.id);
       expect(t.status).toBe('done');
-      expect(shown).toEqual([expect.objectContaining({ id: 'done:' + t.id, kind: 'done', taskId: t.id })]);
+      // It comes from the crew, in its own words, and its row in the sidebar reads the same.
+      expect(shown).toEqual([expect.objectContaining({ id: `ready:${t.id}:${t.readyAt}`, kind: 'done', category: 'DONE', taskId: t.id, title: 'Movie' })]);
+      expect(shown[0].body).not.toMatch(/resolved|ready:/i);
+      expect(shown[0].body.slice(0, 20)).toBe(replyText(t.summary!).slice(0, 20));
+      expect((await api('GET', '/api/state')).projects[0].lastLine).not.toMatch(/resolved|is ready/i);
       // Needs only: a run that just finishes stays quiet.
       const needsOnly = await api('POST', '/api/routines', { projectId: p.id, name: 'Inbox check', prompt: 'Check the inbox', schedule, notify: 'needs_only' });
       expect((await runOf(needsOnly.id)).status).toBe('done');
