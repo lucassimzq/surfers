@@ -138,7 +138,8 @@ class Provider implements OAuthClientProvider {
     if (!this.open) throw new NeedsSignIn();
     if (this.t.google) {
       url.searchParams.set('access_type', 'offline');
-      url.searchParams.set('prompt', 'consent');
+      // select_account: a second Google account is picked here, instead of the one the browser used last.
+      url.searchParams.set('prompt', 'consent select_account');
     }
     this.authUrl = url.toString();
     this.open(this.authUrl);

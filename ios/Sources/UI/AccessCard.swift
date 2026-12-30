@@ -36,7 +36,10 @@ struct AccessCard: View {
 
     private func card(_ a: AccessAsk, _ bot: Project?) -> some View {
         let name = bot?.name ?? "This crew member"
-        let server = a.kind == "app" ? AccessWords.server(for: a.app, in: store.live.mcpServers) : nil
+        // Each of the app's accounts it doesn't have yet, so you pick which one it gets.
+        let fits = a.kind == "app" ? AccessWords.servers(for: a.app, in: store.live.mcpServers) : []
+        let off = fits.filter { !(bot?.mcp ?? []).contains($0.id) }
+        let offers = (off.isEmpty ? fits : off).map { AccessOffer(id: $0.id, label: fits.count > 1 ? $0.account ?? $0.name : $0.name) }
         return HStack(alignment: .top, spacing: 12) {
             Image(systemName: AccessWords.icon(a.kind))
                 .font(.title3)
@@ -50,11 +53,11 @@ struct AccessCard: View {
                         .font(.footnote)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)
-                    if folder == nil, let note = AccessWords.note(a, server: server, bot: bot) {
+                    if folder == nil, let note = AccessWords.note(a, connected: !fits.isEmpty, bot: bot) {
                         Text(note).font(.footnote).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                buttons(a, bot, server)
+                buttons(a, bot, offers)
             }
         }
         .padding(14)
@@ -71,17 +74,17 @@ struct AccessCard: View {
     }
 
     @ViewBuilder
-    private func buttons(_ a: AccessAsk, _ bot: Project?, _ server: McpServer?) -> some View {
+    private func buttons(_ a: AccessAsk, _ bot: Project?, _ offers: [AccessOffer]) -> some View {
         // Side by side while both labels fit in full, else stacked: "Choose folder…" was cut to "Choose fold…".
         ViewThatFits(in: .horizontal) {
             // Sized to their labels side by side; split evenly, the first label was cut even when both fitted.
-            HStack(spacing: 8) { buttonRow(a, bot, server, wide: false) }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 8) { buttonRow(a, bot, server, wide: true) }
+            HStack(spacing: 8) { buttonRow(a, bot, offers, wide: false) }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 8) { buttonRow(a, bot, offers, wide: true) }
         }
     }
 
     @ViewBuilder
-    private func buttonRow(_ a: AccessAsk, _ bot: Project?, _ server: McpServer?, wide: Bool) -> some View {
+    private func buttonRow(_ a: AccessAsk, _ bot: Project?, _ offers: [AccessOffer], wide: Bool) -> some View {
         if let folder {
             button("Read only", key: "ro", quiet: true, wide: wide) { send("ro", ["path": folder.path, "canChange": false]) }
             button("Can change files", key: "rw", wide: wide) { send("rw", ["path": folder.path, "canChange": true]) }
@@ -90,7 +93,9 @@ struct AccessCard: View {
             case "folder":
                 button("Choose folder…", key: "pick", wide: wide) { picking = true }
             case "app":
-                if let server { button("Turn on \(server.name)", key: "app", wide: wide) { send("app", ["mcp": server.id]) } }
+                ForEach(offers) { o in
+                    button("Turn on \(o.label)", key: o.id, wide: wide) { send(o.id, ["mcp": o.id]) }
+                }
             case "computer":
                 if let computer = bot?.computer, !computer.isEmpty {
                     button("Use its computer", key: "computer", wide: wide) { send("computer", ["computer": computer]) }
@@ -118,6 +123,12 @@ struct AccessCard: View {
             sending = nil
         }
     }
+}
+
+/// One app, or one account of it, an access card can turn on.
+struct AccessOffer: Identifiable {
+    let id: String
+    let label: String
 }
 
 /// The words on an access card, the same as the Mac's.
@@ -153,23 +164,27 @@ enum AccessWords {
     }
 
     /// What can't be done from the phone, said plainly under the reason.
-    static func note(_ a: AccessAsk, server: McpServer?, bot: Project?) -> String? {
+    static func note(_ a: AccessAsk, connected: Bool, bot: Project?) -> String? {
         switch a.kind {
         case "folder": return a.path.map { "It suggested \(short($0))." }
-        case "app": return server == nil ? "Connect it on your \(Desktop.word), in Settings, then turn it on here." : nil
+        case "app": return !connected ? "Connect it on your \(Desktop.word), in Settings, then turn it on here." : nil
         case "computer": return bot?.computer?.isEmpty == false ? nil : "Set up a sandbox computer on your \(Desktop.word) first."
         default: return nil
         }
     }
 
-    /// The MCP server from your Mac's library with the app's name in it, or the other way round. Same as the Mac.
-    static func server(for app: String?, in servers: [McpServer]) -> McpServer? {
+    /// The accounts an app's name could mean: the one with that very name, else every account of the first app that
+    /// fits. Same as serversNamed on the Mac.
+    static func servers(for app: String?, in servers: [McpServer]) -> [McpServer] {
         let want = (app ?? "").lowercased().trimmingCharacters(in: .whitespaces)
-        guard !want.isEmpty else { return nil }
-        return servers.first { s in
-            let have = s.name.lowercased()
-            return !have.isEmpty && (have.contains(want) || want.contains(have))
+        guard !want.isEmpty else { return [] }
+        let exact = servers.filter { $0.name.lowercased() == want }
+        if !exact.isEmpty { return exact }
+        let first = servers.first { s in
+            let have = s.name.lowercased(), app = s.appName.lowercased()
+            return !have.isEmpty && (have.contains(want) || want.contains(have) || want.contains(app))
         }
+        return first.map { f in servers.filter { $0.appKey == f.appKey } } ?? []
     }
 
     /// "~/Documents/Finance" for "/Users/me/Documents/Finance".

@@ -116,27 +116,41 @@ export function findToolServers(home = os.homedir(), env: NodeJS.ProcessEnv = pr
   return all.filter((t) => t.servers.length);
 }
 
-/** The same server is already in Settings: same name, or the same command or address. */
-export function alreadyHave(s: FoundServer, have: McpServer[]): boolean {
+/** What a server runs or where it is, without its secrets. */
+const lineOf = (s: Pick<FoundServer, 'kind' | 'url' | 'command' | 'args'>) => (s.kind === 'remote' ? s.url! : [s.command, ...(s.args || [])].join(' '));
+
+/** The lines one tool has more than once under different names: several accounts of one server, told apart by name only. */
+export function sharedLines(servers: FoundServer[]): Set<string> {
+  const lines = servers.map(lineOf);
+  return new Set(lines.filter((l, i) => lines.indexOf(l) !== i));
+}
+
+/** The same server is already in Settings: same name, or the same command or address (unless its tool has several of those). */
+export function alreadyHave(s: FoundServer, have: McpServer[], shared: Set<string> = new Set()): boolean {
   const line = (cmd?: string, args?: string[]) => [cmd || '', ...(args || [])].join(' ').trim();
+  if (shared.has(lineOf(s))) return have.some((h) => h.name.toLowerCase() === s.name.toLowerCase());
   return have.some((h) => h.name.toLowerCase() === s.name.toLowerCase() || (s.kind === 'remote' ? !!s.url && h.url === s.url : h.kind === 'local' && line(h.command, h.args) === line(s.command, s.args)));
 }
 
 /** What the window sees: names and what runs, never the secret values. The same server in two tools shows once. */
 export function foundView(have: McpServer[], home?: string, env?: NodeJS.ProcessEnv): FoundMcpView {
   const seen = new Set<string>();
-  const tools = findToolServers(home, env).map((t) => ({
-    tool: t.tool,
-    label: LABEL[t.tool],
-    // Short on a Mac (~/.claude.json); Windows has no ~ of its own, so the whole path is shown there.
-    file: process.platform === 'win32' ? t.file : t.file.replace(os.homedir(), '~'),
-    servers: t.servers.map((s) => {
-      const id = s.kind === 'remote' ? s.url! : [s.command, ...(s.args || [])].join(' ');
-      const dup = seen.has(id);
-      seen.add(id);
-      return { name: s.name, kind: s.kind, line: s.kind === 'remote' ? s.url! : [s.command, ...(s.args || [])].join(' '), secrets: Object.keys(s.secrets), have: alreadyHave(s, have) || dup };
-    }),
-  }));
+  const tools = findToolServers(home, env).map((t) => {
+    const shared = sharedLines(t.servers);
+    return {
+      tool: t.tool,
+      label: LABEL[t.tool],
+      // Short on a Mac (~/.claude.json); Windows has no ~ of its own, so the whole path is shown there.
+      file: process.platform === 'win32' ? t.file : t.file.replace(os.homedir(), '~'),
+      servers: t.servers.map((s) => {
+        const line = lineOf(s);
+        const named = `${line}\n${s.name.toLowerCase()}`;
+        const dup = seen.has(shared.has(line) ? named : line);
+        seen.add(line).add(named);
+        return { name: s.name, kind: s.kind, line, secrets: Object.keys(s.secrets), have: alreadyHave(s, have, shared) || dup };
+      }),
+    };
+  });
   return { tools, count: tools.reduce((n, t) => n + t.servers.filter((s) => !s.have).length, 0) };
 }
 
