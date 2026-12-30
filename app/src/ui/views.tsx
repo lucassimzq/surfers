@@ -1709,7 +1709,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
       <Icon name="back" size={16} />
       <span className="task-back-av">
         <ProjectAvatar project={project} size={24} />
-        {leadNew > 0 && <Badge n={leadNew} />}
+        {leadNew > 0 && <Badge n={leadNew} over />}
       </span>
       <span className="task-peek" role="tooltip">
         <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · {keys('⌘[')} to go back</small>
