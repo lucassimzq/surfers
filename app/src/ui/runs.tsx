@@ -7,6 +7,7 @@ export { runShowsAtEnd } from '../shared/run-at-end';
 import { JobReports, JobsBit } from './app-sent';
 import { jobsTitle } from '../shared/app-sent';
 import { Icon, Text } from './ui';
+import { WorkPill } from './working';
 
 /** "38s", "1m 52s". */
 export function duration(ms: number): string {
@@ -128,7 +129,7 @@ export function Under({ at, run }: { at: number; run?: Message }) {
  * this draws nothing until you open it there. A turn with no reply, one that was cut short, or one a background job
  * reported in keeps one quiet line.
  */
-export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], under, liveNote, waiting }: { /** Its message, which its reply opens it by. */ id?: string; run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; /** A reply under it says how long it took. */ under?: boolean; liveNote?: string; /** It stands still, waiting for you. */ waiting?: boolean }) {
+export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], under, liveNote, waiting, replying }: { /** Its reply is being written: the reply took the line's place. */ replying?: boolean; /** Its message, which its reply opens it by. */ id?: string; run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; /** A reply under it says how long it took. */ under?: boolean; liveNote?: string; /** It stands still, waiting for you. */ waiting?: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const [liveOpen, setLiveOpen] = useState(false);
   const doneOpen = useRunOpen(id);
@@ -140,6 +141,7 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
   const jobs = reports.flatMap((m) => (m.app?.job ? [m.app.job] : []));
   if (!run.phases.length && !notes.length && (run.live || !jobs.length)) return null;
   if (!run.live && folded && under && !jobs.length && !run.cut) return null;
+  if (run.live && folded && replying) return null;
   const toggle = (i: number) =>
     setOpen((o) => {
       const n = new Set(o);
@@ -149,7 +151,7 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
   const total = (run.endedAt || Date.now()) - run.startedAt;
   const title = run.live ? liveRunTitle(run, liveNote) : '';
   return (
-    <div className={'run' + (fresh ? ' fresh' : '')}>
+    <div className={'run' + (fresh && !run.live ? ' fresh' : '')}>
       {run.live ? (
         <button
           type="button"
@@ -158,8 +160,7 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
           aria-label={`${title}. ${folded ? 'Show' : 'Hide'} technical details`}
           onClick={() => setLiveOpen((f) => !f)}
         >
-          <span className={'shimmer-text' + (waiting ? ' waiting' : '')} key={title}>{title}</span>
-          <Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />
+          <WorkPill words={title} waiting={waiting} chevron={<Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />} />
         </button>
       ) : (
         <button

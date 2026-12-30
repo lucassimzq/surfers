@@ -19,6 +19,8 @@ export interface LiveEntry {
 export interface LiveMeta {
   on: boolean;
   replacedBy?: string;
+  /** Saved, but too short to have been a bubble: its words stay in the working line until its message shows. */
+  note?: true;
 }
 
 const OFF: LiveMeta = { on: false };
@@ -41,7 +43,7 @@ function set(key: string, e: LiveEntry | undefined) {
   else entries.delete(key);
   const was = metas.get(key) || OFF;
   const on = !!e && !!e.text.trim() && longerThanNote(e.text);
-  if (was.on !== on || was.replacedBy !== e?.replacedBy) metas.set(key, on ? { on, replacedBy: e?.replacedBy } : OFF);
+  if (was.on !== on || was.replacedBy !== e?.replacedBy) metas.set(key, on ? { on, replacedBy: e?.replacedBy } : e?.replacedBy ? { on, replacedBy: e.replacedBy, note: true } : OFF);
   for (const f of subs.get(key) || []) f();
 }
 
@@ -92,13 +94,16 @@ export function useLive(chat: string): LiveEntry | undefined {
   return useSyncExternalStore(sub, () => entries.get(key));
 }
 
-/** The words being written while they are still short enough to be a note (for the working line), else ''. */
+/**
+ * The words being written while they are still short enough to be a note (for the working line), else ''. Saved ones
+ * stay until their message shows, so the line never goes back to "Thinking" for a moment in between.
+ */
 export function useLiveNote(chat: string): string {
   const key = scoped(chat);
   const sub = useCallback((f: () => void) => subscribe(key, f), [key]);
   return useSyncExternalStore(sub, () => {
     const e = entries.get(key);
-    return e && !e.replacedBy && !longerThanNote(e.text) ? e.text.trim() : '';
+    return e && !longerThanNote(e.text) ? e.text.trim() : '';
   });
 }
 

@@ -578,7 +578,7 @@ struct GroupQuestion: View {
     }
 }
 
-/// Someone at work in a thread: their face, the typing dots, and what they're doing.
+/// Someone at work in a thread: their face, and what they're doing where their reply will be.
 struct LiveLine: View {
     let bot: Project?
     let group: ChatGroup
@@ -587,12 +587,7 @@ struct LiveLine: View {
     var body: some View {
         HStack(spacing: 8) {
             if let bot { AvatarView(id: bot.avatarId, accessory: bot.avatarAccessoryId, size: 28) } else { GroupFace(group: group, size: 28) }
-            TypingDots()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Theme.raised, in: Capsule())
-            Text(label).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
+            WorkPill(words: label)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)

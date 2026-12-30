@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { routeScene } from './scene-route.mjs';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
@@ -159,18 +160,21 @@ try {
   // ---------- the lead chat ----------
   await sending('lead: Enter', lead, async () => { await leadBox.fill('what is this project about?'); await leadBox.press('Enter'); }, { done: replyAfter(lead, await replies(lead)) });
 
-  // Your words lift out of the box: the bubble comes up from below to its place in one go, also when its saved copy
-  // takes over on the way, and nothing of it is left once it is there. With Reduce motion it is simply there.
+  // The message box becomes your bubble (ui/lift.ts): a picture starts as the box, goes straight to the bubble and is
+  // gone once it is there, also when the saved copy takes over on the way. With Reduce motion it is simply there.
   const lifted = async (words) => {
     await wheelToEnd(lead);
     await page.waitForTimeout(900);
     await leadBox.fill(words);
+    await calm(page);
     await page.evaluate((words) => {
-      const seen = (window.__lift = []);
+      const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, h: b.height }; };
+      const seen = (window.__lift = { box: r(document.querySelector('[aria-label="Chat"] .composer')), frames: [] });
       const t0 = performance.now();
       const look = () => {
         const el = [...document.querySelectorAll('[aria-label="Chat"] .user-msg > .bubble')].filter((e) => e.textContent.includes(words)).at(-1);
-        if (el) { const m = new DOMMatrix(getComputedStyle(el).transform); seen.push({ t: Math.round(performance.now() - t0), x: Math.round(m.e), y: Math.round(m.f), cut: !!el.closest('.lifting') }); }
+        const pic = document.querySelectorAll('.lift');
+        if (el) seen.frames.push({ t: Math.round(performance.now() - t0), n: pic.length, pic: pic[0] && r(pic[0]), to: r(el), hidden: getComputedStyle(el).visibility === 'hidden' });
         if (performance.now() - t0 < 1500) requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
@@ -180,14 +184,18 @@ try {
     await idle();
     return page.evaluate(() => window.__lift);
   };
-  const up = await lifted('what does the lift look like?');
-  const way = up.filter((f) => f.y);
+  const { box: boxAt, frames: up } = await lifted('what does the lift look like?');
+  const way = up.filter((f) => f.pic);
   if (TRACE) console.log('lift', JSON.stringify(way));
-  assert.ok(way.length > 3 && way[0].y > 20, 'the bubble comes up from the box: ' + JSON.stringify(up.slice(0, 6)));
-  way.forEach((f, i) => assert.ok(f.cut && (!i || f.y <= way[i - 1].y), 'straight to its place: ' + JSON.stringify(way)));
-  assert.deepEqual(up.at(-1), { t: up.at(-1).t, x: 0, y: 0, cut: false }, 'and rests there');
+  const near = (a, b, px) => Math.abs(a - b) <= px;
+  assert.ok(way.length > 3, 'the box becomes the bubble: ' + JSON.stringify(up.slice(0, 6)));
+  assert.ok(near(way[0].pic.l, boxAt.l, 60) && near(way[0].pic.r, boxAt.r, 4) && near(way[0].pic.t, boxAt.t, 12), 'it starts as the box: ' + JSON.stringify([boxAt, way[0].pic]));
+  way.forEach((f, k) => assert.ok(f.n === 1 && f.hidden && (!k || (f.pic.t <= way[k - 1].pic.t + 0.5 && f.pic.l >= way[k - 1].pic.l - 0.5)), 'one picture, straight to its place: ' + JSON.stringify([way[k - 1], f])));
+  const end = way.at(-1);
+  assert.ok(near(end.pic.l, end.to.l, 1.5) && near(end.pic.r, end.to.r, 1.5) && near(end.pic.t, end.to.t, 1.5) && near(end.pic.h, end.to.h, 1.5), 'and ends on the bubble: ' + JSON.stringify(end));
+  assert.ok(up.at(-1).n === 0 && !up.at(-1).hidden, 'which then shows itself');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal((await lifted('and with less motion?')).filter((f) => f.y).length, 0, 'with Reduce motion it is simply there');
+  assert.equal((await lifted('and with less motion?')).frames.filter((f) => f.pic || f.hidden).length, 0, 'with Reduce motion it is simply there');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   // A long draft makes the message box tall; sending shrinks it again, which resizes the chat above it.

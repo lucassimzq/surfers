@@ -1299,7 +1299,7 @@ export function Composer({
     const before = getDraft(draftKey);
     const t = text.trim();
     if (t) rememberSent(draftKey, t);
-    liftFrom(t ? box.current?.querySelector('.rich') : null);
+    liftFrom(t ? box.current : null);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     // The bubble of what you send draws your pictures from their local copies, there from its first frame.
     for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);

@@ -8,6 +8,32 @@ import { POP } from './pops';
 export const D = { d1: 120, d2: 180, d3: 260, d4: 420 };
 export const EASE = { out: 'cubic-bezier(.2, .8, .2, 1)', io: 'cubic-bezier(.65, 0, .35, 1)', spring: 'cubic-bezier(.22, 1.2, .36, 1)', in: 'cubic-bezier(.4, 0, 1, 1)' };
 
+/**
+ * The one spring (DESIGN.md, Motion): fast at first, soft at the end, never past it. `left` is how much of the way is
+ * still to go `ms` after it started, for a spring that takes `seconds`; the iPhone's Motion.swift has the same two.
+ */
+export function left(ms: number, seconds: number): number {
+  const t = (Math.max(0, ms) / 1000) * ((2 * Math.PI) / seconds);
+  return (1 + t) * Math.exp(-t);
+}
+/** When it is as good as there: less than a thousandth is left. */
+const restMs = (seconds: number) => Math.round(seconds * 1480);
+
+/** The same spring for element.animate(). Where the browser has no linear() (macOS before 14.2), the nearest curve. */
+function spring(seconds: number): { duration: number; easing: string } {
+  const ms = restMs(seconds);
+  const points = Array.from({ length: 33 }, (_, i) => (i === 32 ? 1 : 1 - left((ms * i) / 32, seconds)).toFixed(4));
+  const easing = `linear(${points.join(', ')})`;
+  const can = typeof CSS !== 'undefined' && !!CSS.supports?.('transition-timing-function', 'linear(0, 1)');
+  return can ? { duration: ms, easing } : { duration: Math.round(seconds * 1000), easing: EASE.out };
+}
+/** One thing becoming another, a highlight, a row finding its place. */
+export const MOVE_S = 0.35;
+export const MOVE = spring(MOVE_S);
+export const MOVE_MS = restMs(MOVE_S);
+/** Something fading in where it belongs. */
+export const SOFT = EASE.out;
+
 export function reduced(): boolean {
   try {
     return matchMedia('(prefers-reduced-motion: reduce)').matches;

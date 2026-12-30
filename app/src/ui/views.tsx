@@ -8,6 +8,7 @@ import { accountLine, needsNewKey } from '../shared/ai-account';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { useLift } from './lift';
+import { GrownReply, WorkPill, useGrow } from './working';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
@@ -17,7 +18,7 @@ import { AppStepLine, Badge, Composer, type NextControls, Icon, MessageActions, 
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
-import { reduced, usePresence } from './motion';
+import { MOVE_MS, MOVE_S, left, reduced, usePresence } from './motion';
 import { Num } from './num';
 import { RunBlock, Under, runShowsAtEnd, runsUnder } from './runs';
 import { AppLine, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
@@ -174,7 +175,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // The saved copy of a message you just sent takes the sending one's place without settling in again.
   if (sending.landed) for (const m of msgs) if (m.role === 'user' && !isPendingId(m.id)) seen.current.ids.add(m.id);
   // A reply that was written live takes its bubble's place without settling in again.
-  if (live.replacedBy) seen.current.ids.add(live.replacedBy);
+  if (live.replacedBy && !live.note) seen.current.ids.add(live.replacedBy);
   const fresh = (id: string) => (seen.current!.ids.has(id) ? '' : ' fresh');
   const lastReply = lastReplyId(msgs);
   // Continue shows on a cut-off note only while nothing was said after it.
@@ -224,7 +225,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
-    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
+    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} replying={live.on} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -266,7 +267,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (crew.newsFolded.has(m.id)) return null;
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} m={m} live={crew.asking.get(m.fromTask.id) === m.id} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
     const work = crew.rows.get(m.id);
-    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply names={namesIn(m)} onTask={ctx.openTask} choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{work && !plain && <TaskBranch ctx={ctx} tasks={work} sent={sentOf(crew.hosts.get(m.id)!)} joined />}{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && plain && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></div>;
+    return <GrownReply key={m.id} fresh={!!fresh(m.id)} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply names={namesIn(m)} onTask={ctx.openTask} choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{work && !plain && <TaskBranch ctx={ctx} tasks={work} sent={sentOf(crew.hosts.get(m.id)!)} joined />}{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && plain && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></GrownReply>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -288,7 +289,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', saysTook.has(m.id)];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', !!m.run?.live && live.on, saysTook.has(m.id)];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') {
@@ -736,7 +737,7 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      <span className={special ? 'activity-label is-health' : 'shimmer-text'} key={special ? health!.phase : growing ? 'growing' : shown}>{shown}</span>
+      {special ? <span className="activity-label is-health" key={health!.phase}>{shown}</span> : <WorkPill words={shown} />}
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
           {onRetry && <button type="button" className="qtray-act strong" onClick={onRetry}>Retry</button>}
@@ -889,11 +890,12 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     seen.current = { n, room: room.current };
     const max = el.scrollHeight - el.clientHeight;
     const g = glide.current;
-    const t = g ? (performance.now() - g.t0) / GLIDE_MS : 1;
-    if (t >= 1) glide.current = null;
-    let top = t >= 1 ? max : max - g!.from * (1 - t) ** 3;
+    const ms = g ? performance.now() - g.t0 : MOVE_MS;
+    const rest = ms >= MOVE_MS ? 0 : left(ms, MOVE_S);
+    if (!rest) glide.current = null;
+    let top = rest ? max - g!.from * rest : max;
     // The end came closer by itself (the chat got shorter): the glide goes on from here, not back up.
-    if (g && t < 1 && el.scrollTop > top) (top = Math.min(el.scrollTop, max)), (g.from = (max - top) / (1 - t) ** 3);
+    if (g && rest && el.scrollTop > top) (top = Math.min(el.scrollTop, max)), (g.from = (max - top) / rest);
     if (Math.abs(el.scrollTop - top) > (g ? 0.5 : 1)) el.scrollTop = top;
     stood.current = top;
   };
@@ -1047,6 +1049,14 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     const opts = { passive: true } as const;
     // A live bubble grew (it draws without the chat, so the chat's own after-render check doesn't run): the same check.
     const onGrew = () => (pinned.current ? follow() : (hold(), syncAway(el)));
+    // Something new takes its place at the end (the working pill, the reply that grows out of it): what is above it
+    // makes room on the same spring. Never while you scroll, and never up.
+    const onGlide = () => {
+      if (!pinned.current || held.current || performance.now() - touched.current < 800 || sprung(el)) return;
+      const more = el.scrollHeight - el.clientHeight - stood.current;
+      if (more > 1 && more < el.clientHeight) toEnd(more);
+    };
+    el.addEventListener('surfers-glide', onGlide);
     el.addEventListener('surfers-grew', onGrew);
     el.addEventListener('surfers-unpin', onUnpin);
     el.addEventListener('scroll', onScroll, opts);
@@ -1062,6 +1072,7 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
       later.current = 0;
       el.removeEventListener('surfers-unpin', onUnpin);
       el.removeEventListener('surfers-grew', onGrew);
+      el.removeEventListener('surfers-glide', onGlide);
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchmove', touch);
@@ -1358,10 +1369,11 @@ export function useLiveBubble(key: string, msgs: Message[]): LiveMeta {
   const id = meta.replacedBy;
   let shown = false;
   if (id) for (let i = msgs.length - 1; i >= 0 && !shown; i--) shown = msgs[i].id === id;
-  useEffect(() => {
+  // Before the paint, so its words never show twice: in the message and still in the working line.
+  useLayoutEffect(() => {
     if (shown && id) dropLive(key, id);
   }, [shown, id, key]);
-  return shown ? { on: false, replacedBy: id } : meta;
+  return shown ? { on: false, replacedBy: id, note: meta.note } : meta;
 }
 
 /** The working line under a live bubble: what it is doing, never the words the bubble already shows. */
@@ -1388,6 +1400,7 @@ export function LiveReply({ chatKey, mentions, className = '' }: { chatKey: stri
   const ref = useRef<HTMLDivElement>(null);
   // Before paint: the chat keeps its end in view (or your place) as the bubble grows (useStickToBottom).
   useLayoutEffect(() => void ref.current?.closest('.scroll')?.dispatchEvent(new Event('surfers-grew')), [text]);
+  useGrow(ref, !!e && !!text.trim());
   if (!e || !text.trim()) return null;
   if (e.replacedBy) {
     return <div ref={ref} className={'reply live-reply' + className} data-live={chatKey} aria-live="off"><Text text={text} reply mentions={mentions} /></div>;
@@ -1425,8 +1438,6 @@ export function JumpDown({ show, onClick }: { show: boolean; onClick: () => void
 
 type Anchor = { el: Element; y: number };
 
-/** How long the glide to the end takes after you send. */
-const GLIDE_MS = 450;
 
 /** How far an element's top sits below the top of the scroll area's view. */
 const offsetIn = (box: HTMLElement, el: Element) => el.getBoundingClientRect().top - box.getBoundingClientRect().top;
@@ -1739,6 +1750,11 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
   const hasRuns = msgs.some((m) => m.role === 'run');
+  // Only what is said while you look comes in with a movement; a reply you saw being written is there already.
+  const opened = useRef({ id: taskId, at: Date.now(), written: new Set<string>() });
+  if (opened.current.id !== taskId) opened.current = { id: taskId, at: Date.now(), written: new Set() };
+  if (writing.replacedBy && !writing.note) opened.current.written.add(writing.replacedBy);
+  const fresh = (m: Message) => m.at > opened.current.at && !opened.current.written.has(m.id);
   const artMsgs = withEarlier(tail.before, msgs);
   const arts = layoutAfter(tail.before, artMsgs);
   // A long task draws its newest part, and earlier items as you scroll up.
@@ -1764,7 +1780,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', m.role === 'run' && !!m.run?.live && writing.on, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1803,7 +1819,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, dayBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} replying={writing.on} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1822,7 +1838,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}{m.id !== ends?.id && <Under at={m.at} run={ranFor.get(m.id)} />}</div>
+                <GrownReply key={m.id} fresh={fresh(m)} className={'reply' + (fresh(m) ? ' fresh' : '')} data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}{m.id !== ends?.id && <Under at={m.at} run={ranFor.get(m.id)} />}</GrownReply>
               )))}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
             {report && <TaskReport ctx={ctx} task={t} />}

@@ -73,7 +73,10 @@ struct MessageList: View {
 
     var body: some View {
         content
-            .onShowing { if $0, !shown { shown = true } }
+            .onShowing {
+                older.arrivals.front = $0
+                if $0, !shown { shown = true }
+            }
     }
 
     @ViewBuilder
@@ -119,6 +122,7 @@ struct MessageList: View {
         let liveRun = indicator.runLabel == nil ? nil : messages.last { $0.role == "run" }.flatMap { $0.run?.live == true ? $0.id : nil }
         let lastReply = look.lastReply
         let first = Self.first(firstShown, in: messages)
+        let _ = older.arrivals.look(at: messages)
         ScrollViewReader { proxy in
             ScrollView {
                 // Room between messages, so the chat reads like a calm conversation rather than a log.
@@ -193,8 +197,12 @@ struct MessageList: View {
                 if CACurrentMediaTime() - older.opened < ChatWindow.settle {
                     proxy.scrollTo("end", anchor: .bottom)
                 } else {
-                    withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                    withAnimation(Motion.flow) { proxy.scrollTo("end", anchor: .bottom) }
                 }
+            }
+            // Your message makes its room as it leaves the box, on the same spring.
+            .background {
+                if let chat { SendingWatch(key: chat) { withAnimation(Motion.flow) { proxy.scrollTo("end", anchor: .bottom) } } }
             }
             // Open at the latest message, as the Mac does.
             .onAppear {
@@ -236,9 +244,10 @@ struct MessageList: View {
     }
 
     /// Kept out of SwiftUI's state, so it doesn't redraw the chat.
-    private final class OlderEdge {
+    @MainActor private final class OlderEdge {
         var loading = false
         let opened = CACurrentMediaTime()
+        let arrivals = Arrivals()
     }
 
     private static func first(_ id: String?, in messages: [Message]) -> Int {
@@ -291,6 +300,7 @@ struct MessageList: View {
         } else {
         SameRow(row: MessageRow(message: m, shows: rows.shows[m.id] ?? [], notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
+            .environment(\.grows, older.arrivals.grows(m))
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -704,13 +714,14 @@ struct MessageRow: View {
                     SnippetCard(projectId: message.projectId, file: file)
                 }
                 if !message.text.isEmpty {
-                    Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed))
+                    let words = mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed)
+                    Text(words)
                         .font(.callout)
                         .textSelection(.enabled)
                         .padding(.horizontal, feed ? 0 : 13)
                         .padding(.vertical, feed ? 0 : 7)
                         .foregroundStyle(feed ? Theme.ink : Theme.onInk)
-                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                        .modifier(OwnGround(words: message.text, shown: words, feed: feed))
                         // Same as the Mac's Copy and Quote on your own messages.
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
@@ -1243,7 +1254,7 @@ private struct PhaseRow: View {
     }
 }
 
-/// An agent at work, at the bottom of its chat: dots, what it is doing now, and live retrying/slow/stalled health.
+/// An agent at work, at the bottom of its chat: what it is doing now where its reply will be (WorkPill), and live retrying/slow/stalled health.
 @MainActor
 struct WorkingLine: View {
     @Environment(AppStore.self) private var store
@@ -1287,23 +1298,7 @@ struct WorkingLine: View {
         TimelineView(.periodic(from: .now, by: special ? 1 : 60)) { ctx in
             let shown = healthText(now: ctx.date)
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    TypingDots()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Theme.raised, in: Capsule())
-                    ZStack(alignment: .leading) {
-                        Text(shown)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .id(special ? (health?.phase ?? "") : shown)
-                            .transition(.opacity)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(.easeInOut(duration: 0.3), value: shown)
-                }
+                WorkPill(words: shown, line: special ? health?.phase : nil, stalled: health?.phase == "stalled")
                 if health?.phase == "stalled" {
                     let alt = store.readyAgents.first { $0 != agentId }
                     HStack(spacing: 8) {
@@ -1345,7 +1340,7 @@ struct WorkingLine: View {
 }
 
 /// At the top of a chat while older messages are still to come: the next page goes in once your finger lifts.
-/// The same dots bubble as an agent at work, centred.
+/// Three dots in a bubble, centred.
 struct OlderDots: View {
     var body: some View {
         TypingDots()
@@ -1946,6 +1941,11 @@ struct Composer: View {
     @Environment(\.verticalSizeClass) private var tall
     @State private var sizer = ComposerSizer()
     @State private var boxWidth = ComposerSizer.guess()
+    @State private var place = BoxPlace()
+
+    /// Where the box is on the screen, for a message to start from. Not SwiftUI state: it changes with every frame of
+    /// the keyboard and nothing is drawn from it.
+    private final class BoxPlace { var frame = CGRect.zero }
 
     /// The box's shape with these words in it.
     private func shape(_ text: String, buttons: CGFloat) -> ComposerShape {
@@ -2000,6 +2000,8 @@ struct Composer: View {
         self.sent += 1
         let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
         let taken = files.filter { sent.contains($0.id) }
+        // A post in a group's feed is no bubble of its own kind, and with the Mac away it waits in the outbox.
+        if attached.isEmpty, store.reach == .live, !draftKey.hasPrefix("g:") { Lifts.shared.leave(out, from: place.frame) }
         let shown = store.beginSending(out, files: attached, in: draftKey)
         // On disk before the box lets go of it, so a kill mid-send doesn't lose it (P08).
         let held = store.hold(out, in: draftKey)
@@ -2207,6 +2209,8 @@ struct Composer: View {
             // concentric with the rounded end (owner's pick, option A1, 2026-12-05).
         }
         .composerGlass()
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.frame = $0 }
+        .overlay { LiftPicture() }
     }
 }
 
@@ -2426,6 +2430,19 @@ struct KeyboardUp: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 withAnimation(.snappy(duration: 0.2)) { up = false }
             }
+    }
+}
+
+/// Tells when one more of your messages is on its way in a chat, without the chat itself watching for it.
+struct SendingWatch: View {
+    @Environment(AppStore.self) private var store
+    let key: String
+    let more: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.sending(in: key).count) { old, new in if new > old { more() } }
+            .accessibilityHidden(true)
     }
 }
 
