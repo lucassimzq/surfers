@@ -12,7 +12,13 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 
 const log = { args: process.argv.slice(2), env: { XAI_API_KEY: process.env.XAI_API_KEY || null, GEMINI_API_KEY: process.env.GEMINI_API_KEY || null, GEMINI_CLI_HOME: process.env.GEMINI_CLI_HOME || null, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE || null, TMPDIR: process.env.TMPDIR }, opencode: Object.fromEntries(['OPENCODE_CONFIG_CONTENT', 'OPENCODE_API_KEY', 'OPENROUTER_API_KEY', 'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_CONFIG', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'SURFERS_XDG_CONFIG_HOME', 'SHELL', 'SURFERS_SHELL', 'SURFERS_API_KEY_KIMI'].map((k) => [k, process.env[k] ?? null])), calls: [] };
-const save = () => process.env.FAKE_ACP_LOG && fs.writeFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(log));
+// Written aside and put in place whole: a test reads it while this still runs, and caught it half written on GitHub.
+const save = () => {
+  const to = process.env.FAKE_ACP_LOG;
+  if (!to) return;
+  fs.writeFileSync(`${to}.${process.pid}`, JSON.stringify(log));
+  fs.renameSync(`${to}.${process.pid}`, to);
+};
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 let next = 500;
 const waiting = new Map();
