@@ -31,6 +31,16 @@ function spring(seconds: number): { duration: number; easing: string } {
 export const MOVE_S = 0.35;
 export const MOVE = spring(MOVE_S);
 export const MOVE_MS = restMs(MOVE_S);
+/**
+ * element.animate() for something that ends at rest in its own plain style. The Mac's WebKit now and then draws the
+ * first frame of a movement once more right as it ends (about one in seven, seen frame by frame), so the last frame is
+ * held until the movement is over and only then let go.
+ */
+export function play(el: Element, frames: Keyframe[] | PropertyIndexedKeyframes, how: KeyframeAnimationOptions): Animation {
+  const run = el.animate(frames, { ...how, fill: 'both' });
+  run.addEventListener('finish', () => run.cancel());
+  return run;
+}
 /** Something fading in where it belongs. */
 export const SOFT = EASE.out;
 

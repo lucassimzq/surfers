@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { MOVE, MOVE_S, SOFT, left as still, reduced } from './motion';
+import { MOVE, MOVE_S, SOFT, left as still, play, reduced } from './motion';
 
 /*
  * What an agent is doing, in a bubble of its own (DESIGN.md, Motion, "One thing becomes the next"). It is as tall as a
@@ -29,7 +29,7 @@ export function WorkPill({ words, waiting, chevron }: { words: string; /** Nothi
     if (scroll) left.delete(scroll);
     if (before && performance.now() - before.at < PLACE_MS) was.current = { words: before.words, w: before.w };
     else if (!reduced()) {
-      el.animate([{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: SOFT });
+      play(el, [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: SOFT });
       scroll?.dispatchEvent(new Event('surfers-glide'));
     }
     return () => {
@@ -49,10 +49,10 @@ export function WorkPill({ words, waiting, chevron }: { words: string; /** Nothi
     g.run?.cancel();
     // Wider: it opens over its words. Narrower: its ground closes in behind them.
     const run = Math.abs(from - w) <= 1 ? null
-      : from < w ? el.animate([{ clipPath: `inset(0 ${w - from}px 0 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE)
-      : ground.current!.animate([{ width: from + 'px' }, { width: w + 'px' }], MOVE);
+      : from < w ? play(el, [{ clipPath: `inset(0 ${w - from}px 0 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE)
+      : play(ground.current!, [{ width: from + 'px' }, { width: w + 'px' }], MOVE);
     // The words that leave stay inside it on the way.
-    if (from > w + 1) el.animate([{ clipPath: `inset(0 ${w - from}px 0 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE);
+    if (from > w + 1) play(el, [{ clipPath: `inset(0 ${w - from}px 0 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE);
     way.current = { from, to: w, at: now, run };
     // Words being written only get longer; new ones take the place of the old.
     if (words.startsWith(prev.words)) return;
@@ -65,7 +65,7 @@ export function WorkPill({ words, waiting, chevron }: { words: string; /** Nothi
     old.style.width = prev.w + 'px';
     host.after(old);
     old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 120, easing: 'ease-in', fill: 'forwards' }).onfinish = () => old.remove();
-    host.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 40, easing: SOFT, fill: 'backwards' });
+    play(host, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 40, easing: SOFT });
   }, [words]);
 
   return (
@@ -104,7 +104,7 @@ export function useGrow(reply: { current: HTMLElement | null }, on: boolean): vo
     scroll.dispatchEvent(new Event('surfers-glide'));
     const w = bubble.offsetWidth;
     const h = bubble.offsetHeight;
-    bubble.animate([{ clipPath: `inset(0 ${Math.max(0, w - pill.w)}px ${Math.max(0, h - pill.h)}px 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE);
+    play(bubble, [{ clipPath: `inset(0 ${Math.max(0, w - pill.w)}px ${Math.max(0, h - pill.h)}px 0 round 20px)` }, { clipPath: 'inset(0 0 0 0 round 20px)' }], MOVE);
     // The words you already read in the pill are only handed over.
     const read = pill.words.length > 24 && (bubble.textContent || '').startsWith(pill.words.replace(/…$/, ''));
     for (const part of bubble.children) {
@@ -113,12 +113,12 @@ export function useGrow(reply: { current: HTMLElement | null }, on: boolean): vo
       const at = Math.min(LINES_MS, 80 + box.offsetTop * 1.5);
       const tall = box.offsetHeight;
       const line = 24;
-      if (read || tall < line * 1.5 || !box.matches('p')) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: read ? 120 : 220, delay: read ? 0 : at, easing: 'ease-out', fill: 'backwards' });
+      if (read || tall < line * 1.5 || !box.matches('p')) play(box, [{ opacity: 0 }, { opacity: 1 }], { duration: read ? 120 : 220, delay: read ? 0 : at, easing: 'ease-out' });
       else {
         // Line by line, from the top: a soft edge runs down over the words.
-        box.animate(
+        play(box,
           [{ maskImage: 'linear-gradient(#000, transparent)', maskRepeat: 'no-repeat', maskSize: '100% 0px' }, { maskImage: 'linear-gradient(#000 60%, transparent)', maskRepeat: 'no-repeat', maskSize: `100% ${Math.round(tall * 1.8)}px` }],
-          { duration: Math.min(420, 180 + (tall / line) * 60), delay: 80, easing: 'ease-out', fill: 'backwards' },
+          { duration: Math.min(420, 180 + (tall / line) * 60), delay: 80, easing: 'ease-out' },
         );
       }
     }
@@ -126,7 +126,7 @@ export function useGrow(reply: { current: HTMLElement | null }, on: boolean): vo
     let i = 0;
     for (const next of el.children) {
       if (next === bubble || next.matches('.under')) continue;
-      next.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: Math.min(320, 140 + 60 * i++), easing: SOFT, fill: 'backwards' });
+      play(next, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: Math.min(320, 140 + 60 * i++), easing: SOFT });
     }
   });
 }
