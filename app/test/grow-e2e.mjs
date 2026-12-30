@@ -32,10 +32,11 @@ try {
   const errors = [];
   page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));
   const p = await api('POST', '/api/projects', { name: 'Harbour', folders: [dir] });
+  await api('POST', '/api/projects', { name: 'Lagoon', folders: [dir] });
   await api('POST', `/api/projects/${p.id}/messages`, { text: 'make an artifact called "Trip"' });
   for (const end = Date.now() + 20_000; ; await new Promise((r) => setTimeout(r, 150))) {
     const s = await api('GET', '/api/state');
-    if (s.messages.some((m) => m.role === 'artifact') && !s.projects[0].leadBusy) break;
+    if (s.messages.some((m) => m.role === 'artifact') && !s.projects.find((x) => x.id === p.id).leadBusy) break;
     if (Date.now() > end) throw new Error('never made the artifact');
   }
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
@@ -92,6 +93,17 @@ try {
   assert.ok(await page.evaluate(() => { const b = document.querySelector('.main .composer .rich').getBoundingClientRect(); return !document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.closest('.aw'); }), 'the message box takes a press while the page closes');
   await full.waitFor({ state: 'detached' }); await calm(page);
   ok('nothing waits for it to close');
+
+  // Off to another chat while it closes, and back: nothing of it is left over the chat.
+  await card.click(); await full.waitFor(); await calm(page);
+  const other = await page.locator('.side .prow', { hasText: 'Lagoon' }).first().boundingBox();
+  await page.mouse.move(other.x + 80, other.y + other.height / 2);
+  await page.keyboard.press('Escape'); await page.mouse.down(); await page.mouse.up();
+  await page.getByRole('heading', { name: 'Lagoon', level: 1 }).waitFor();
+  await page.locator('.side .prow', { hasText: 'Harbour' }).first().click();
+  await card.waitFor(); await calm(page);
+  assert.equal(await page.locator('.aw').count(), 0, 'nothing is left of it after a visit to another chat');
+  ok('leaving the chat while it closes leaves nothing behind');
 
   // ---- A menu ----
   const add = page.locator('.side-foot [aria-label="New"]'); const b = await add.boundingBox();

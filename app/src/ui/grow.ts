@@ -54,7 +54,9 @@ export function useCardMotion(ref: RefObject<HTMLElement | null>, id: string, fu
     if (reduced() || document.hidden) return void (leaving && gone());
     const going = run.current?.playState === 'running' ? run.current : null;
     if (first) {
-      if (!full || leaving) return;
+      // You went to another chat while it was on its way out, and came back: it is long gone.
+      if (leaving) return gone();
+      if (!full) return;
       const card = cardOf(id) || recent();
       if (!card || card.width < 40) return;
       run.current = play(el, [{ ...asCard(card, el.getBoundingClientRect()), opacity: 0 }, { opacity: 1, offset: 0.12 }, { ...whole, opacity: 1 }], OPEN);
