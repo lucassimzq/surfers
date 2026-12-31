@@ -77,6 +77,8 @@ try {
     const say = (n, role, more = {}) => ({ id: 'xw' + n, projectId: harbour.id, taskId: 'm-ready', role, text: 'Words ' + n, at: t0 - 58 + n, ...more });
     s.messages.push(say(1, 'assistant'), say(2, 'user'), say(3, 'assistant', { progress: true }), say(4, 'assistant'));
   });
+  // The one-line list, Compact in Settings. Classic has its own test (side-classic-e2e).
+  await page.addInitScript(() => window === top && localStorage.setItem('surfers-side-look', 'compact'));
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const shoot = async (name) => {
     for (const scheme of ['light', 'dark']) {

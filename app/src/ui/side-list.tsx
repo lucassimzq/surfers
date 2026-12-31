@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { clip, lastMessage } from '../shared/format';
 import { SIDE_LABEL, type SideSection } from '../shared/side';
 import { reduced } from './motion';
@@ -13,6 +13,9 @@ import { Badge, Icon, NeedMark, RowPin, when } from './ui';
 
 /** The face on every row. Faces centre 28px from the window's edge. */
 export const SIDE_FACE = 24;
+
+/** The face on Classic's big rows. */
+export const BIG_FACE = 40;
 
 /** What pointing at a row says: its last words. */
 export const rowTip = (line: string) => clip(line, 160);
@@ -49,6 +52,38 @@ export function RowEnd({ at, pinned, onPin, needs, onNeeds, fresh, marked }: { a
         marked && <span className="row-mark"><Badge n="New" /></span>
       )}
     </span>
+  );
+}
+
+/**
+ * What Classic's big rows have beside their face: the name, and under it the chat's last words on one soft line. Words
+ * that run past the row fade out at its end, and only those get the tip with all of them (data-cut).
+ */
+export function RowWords({ name, says }: { name: ReactNode; says: string }) {
+  const line = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (!el) return;
+    const look = () => el.classList.toggle('long', el.scrollWidth > el.clientWidth);
+    look();
+    const size = new ResizeObserver(look);
+    size.observe(el);
+    return () => size.disconnect();
+  }, [says]);
+  return (
+    <span className="prow-w">
+      <span className="prow-n">{name}</span>
+      {says && <span ref={line} className="prow-says" data-cut>{says}</span>}
+    </span>
+  );
+}
+
+/** Classic's quiet line for what it leaves out ("10 more", "4 Apps"). A press unfolds it right there. */
+export function MoreRow({ label, open, onToggle }: { label: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="prow more" data-press data-list-item aria-expanded={open} onClick={onToggle}>
+      <span className="prow-name">{label}</span>
+    </button>
   );
 }
 

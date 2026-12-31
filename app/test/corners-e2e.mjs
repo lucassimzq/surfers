@@ -229,8 +229,8 @@ try {
     near(tb.l, 88, 'the button starts 8px after the traffic lights'); near(tb.cy, 26, 'on the top line'); near(tb.h, 36, '36px tall');
     assert.equal(await page.locator('.side-bar button').count(), 0, 'and nothing else is in the row');
     const sb = await box('.side-foot [aria-label="Search"]'), nb = await box('.side-foot [aria-label="New"]');
-    near(nb.l - sb.r, 8, 'Search and New sit 8px apart'); near((await box('.side')).r - nb.r, 8, 'New ends 8px from the edge');
-    near((await box('.app')).b - nb.b, 8, 'and 8px from the bottom');
+    near(nb.l - sb.r, 8, 'Search and New sit 8px apart'); near((await box('.side')).r - nb.r, 12, 'New ends 12px from the edge (Classic; 8px in Compact)');
+    near((await box('.app')).b - nb.b, 12, 'and 12px from the bottom');
     assert.match(await toggle.getAttribute('aria-label'), /^Close sidebar/);
     const gone = async (what) => {
       assert.equal(await page.locator('.side').evaluate((el) => getComputedStyle(el).display), 'none', `${what}: the sidebar is gone`);
@@ -258,7 +258,7 @@ try {
     near((await box('.aw.aw-full')).l, 0, 'a full screen artifact starts at the window\'s edge'); await clear('.aw-full .aw-head > *', 'an artifact\'s name');
     await look('closed, artifact', { hover: false });
     // The button works over a full screen artifact too.
-    await toggle.click(); await wait(300); near((await box('.aw.aw-full')).l, 272, 'opening the sidebar moves the artifact over'); await toggle.click(); await wait(300);
+    await toggle.click(); await wait(300); near((await box('.aw.aw-full')).l, 304, 'opening the sidebar moves the artifact over'); await toggle.click(); await wait(300);
     await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
     await page.locator('.task-panel [data-changes]').click(); await page.locator('.prw').waitFor();
     await page.locator('.prw .prw-acts').getByRole('button', { name: 'More' }).click(); await page.getByRole('menuitem', { name: 'Full screen' }).click(); await page.locator('.prw.aw-full').waitFor(); await wait(300);
@@ -274,20 +274,20 @@ try {
     // It stays closed across a restart, opens by ⌘\, and closes by dragging its edge in.
     await page.reload(); await page.locator('.side-toggle').waitFor(); await wait(500); await gone('after a restart');
     await page.keyboard.press(MOD + '+\\'); await wait(300);
-    near((await box('.side')).w, 272, 'open again, at its width');
-    await page.mouse.move(272, 400); await page.mouse.down(); await page.mouse.move(250, 400, { steps: 4 });
+    near((await box('.side')).w, 304, 'open again, at its width');
+    await page.mouse.move(304, 400); await page.mouse.down(); await page.mouse.move(250, 400, { steps: 4 });
     near((await box('.side')).w, 272, 'it never gets narrower than its smallest width');
     await page.mouse.move(120, 400, { steps: 6 }); await wait(100); await gone('dragged in');
     await page.mouse.move(340, 400, { steps: 6 }); await wait(100); near((await box('.side')).w, 340, 'and back out in the same drag');
     await page.mouse.move(100, 400, { steps: 6 }); await page.mouse.up(); await wait(200); await gone('let go');
-    await toggle.click(); await wait(300); near((await box('.side')).w, 272, 'and the button brings it back');
+    await toggle.click(); await wait(300); near((await box('.side')).w, 304, 'and the button brings it back');
     assert.deepEqual(wrong, [], 'corners with the sidebar closed');
     // With another app in front, animations stop. A job opened then still ends up in its place, not at the slide's start.
     await page.locator('.pgroup[data-project] > .prow', { hasText: 'Surfers' }).click(); await wait(300);
     await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains('anim-paused')), true, 'animations stop in the background');
     await page.locator('.wrow').first().evaluate((e) => e.click()); await page.locator('.task-panel').waitFor(); await wait(500);
-    near((await box('.task-panel .g-back')).l - 272, 8, 'Back is in its corner with the window in the background');
+    near((await box('.task-panel .g-back')).l - 304, 8, 'Back is in its corner with the window in the background');
     assert.equal(await page.locator('.task-panel').evaluate((e) => getComputedStyle(e).opacity), '1', 'and the job is fully drawn');
     assert.deepEqual(errors, [], 'no page errors');
     console.log('corners-e2e: ok, shots in ' + shots);

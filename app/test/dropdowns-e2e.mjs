@@ -54,6 +54,8 @@ try {
     s.prs = Array.from({ length: 7 }, (_, i) => ({ id: 'pr' + i, projectId: dev.id, taskId: t.id, folderName: 'repo', host: 'github', number: 12 + i, url: 'https://github.com/me/repo/pull/' + (12 + i), title: 'Change ' + (i + 1), state: 'open', checks: 'pass', branch: 'fix/' + i, base: 'main', mergeable: 'clean', updatedAt: t.createdAt }));
     s.messages.push({ id: 'x-link', projectId: dev.id, role: 'assistant', text: 'It is on [the site](https://example.com/a).', at: Date.now() - 1000 });
   });
+  // Compact: its headings have a + with a menu of their own, which Classic doesn't.
+  await page.addInitScript(() => window === top && localStorage.setItem('surfers-side-look', 'compact'));
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
 
   const wrong = [];

@@ -13,9 +13,10 @@ import { KeepPlaces } from './chat-place';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Badge, Icon, NeedMark } from './ui';
-import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
+import { BIG_FACE, MoreRow, NeedsBelow, RowEnd, RowWords, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
+import { useSideLook } from './side-look';
 import { MENU_EVENT } from './menu-bar';
-import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
+import { allApps, classicList, foldedRaw, foldedSections, lastWords, sideSections, type SideItem, type SideLook, type SideSection } from '../shared/side';
 import { appOwner, type BotApp } from '../shared/apps';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
@@ -148,7 +149,8 @@ const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 // closes it. Closed, it is gone and that button stays where it was (owner, 2026-12-22: the folded rail was an almost
 // empty strip).
 const SIDE_MIN_W = 272;
-const SIDE_DEFAULT_W = SIDE_MIN_W;
+/** What it opens at until you drag it. Classic's rows have a line of words, so they get a little more. */
+const SIDE_DEFAULT_W: Record<SideLook, number> = { classic: 304, compact: SIDE_MIN_W };
 const SIDE_MAX_W = 404;
 // Dragging the sidebar narrower than this closes it.
 const SIDE_SNAP_CLOSE = 190;
@@ -170,6 +172,7 @@ interface Place {
   column: Column;
   groupPanelOpen: boolean;
   shut: SideSection[];
+  moreOut: boolean;
   memOpen: string;
   skillOpen: string;
   newSince: { pid: string; at: number } | null;
@@ -248,10 +251,14 @@ export function App() {
     sideScroll.current = el;
     if (el?.parentElement) el.parentElement.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`);
   }, []);
-  const [sideW, setSideW] = useState<number>(() => {
+  const look = useSideLook();
+  // null: never dragged, or double-clicked back, so each look opens at its own width.
+  const [sideOwnW, setSideOwnW] = useState<number | null>(() => {
     const saved = Number(recall(SIDE_W_KEY));
-    return saved > 0 ? clampSideW(saved) : SIDE_DEFAULT_W;
+    return saved > 0 ? clampSideW(saved) : null;
   });
+  const sideW = sideOwnW ?? SIDE_DEFAULT_W[look];
+  const setSideW = useCallback((w: number) => setSideOwnW(w === SIDE_DEFAULT_W[look] ? null : w), [look]);
   const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
   const [sideDragging, setSideDragging] = useState(false);
   // The sections of the list you folded.
@@ -261,10 +268,12 @@ export function App() {
     setShut(next);
     keep(SECTIONS_KEY, foldedRaw(next));
   };
+  // Classic: whether what stands behind "10 more" is out. Every start begins with the short list.
+  const [moreOut, setMoreOut] = useState(false);
   const [sideSnapZone, setSideSnapZone] = useState(false);
   useEffect(() => {
-    remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
-  }, [sideW]);
+    remember(SIDE_W_KEY, sideOwnW ? String(sideOwnW) : null);
+  }, [sideOwnW]);
   // Closed for good, or for now while a drag is past the point where letting go closes it.
   const sideClosed = sideDragging ? sideSnapZone : sideCollapsed;
   // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends. The class makes room for
@@ -319,7 +328,7 @@ export function App() {
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [sideW],
+    [sideW, setSideW],
   );
   const openArt = useOpenArtifact();
   // What stands on the right, also while an artifact opened full screen covers it.
@@ -549,6 +558,7 @@ export function App() {
         setColumn((c) => back?.column || (c.details || c.peek ? { ...c, details: false, peek: false } : c));
         setGroupPanelOpen(!!back?.groupPanelOpen);
         setShut(back ? back.shut : foldedSections(nextId ? null : recall(SECTIONS_KEY)));
+        setMoreOut(!!back?.moreOut);
         setNewSince(back ? back.newSince : null);
         setMemWant((w) => (back?.view === 'memory' && back.memOpen ? { id: back.memOpen, n: (w?.n || 0) + 1 } : undefined));
         setSkillWant((w) => (back?.view === 'skills' && back.skillOpen ? { id: back.skillOpen, n: (w?.n || 0) + 1 } : undefined));
@@ -1108,7 +1118,7 @@ export function App() {
   // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
   useMinute();
 
-  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, memOpen, skillOpen, newSince, art: null };
+  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, moreOut, memOpen, skillOpen, newSince, art: null };
 
   if (!token) {
     return (
@@ -1375,29 +1385,32 @@ export function App() {
   // One row per crew member and per project, and never a task under it (owner's pick 2026-12-28, "B"): a project's tasks
   // are in its Work column, and its row says how much is new there. A press opens the chat; a press on the yellow mark
   // goes straight to the task that waits for you.
-  const row = (p: Project) => {
+  // big: Classic's row, with the chat's last words (or what it asks) under its name.
+  const row = (p: Project, big = false) => {
     const open = !group && project?.id === p.id;
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
     const needNow = needs(p);
     const asks = sections(tasksOf(p), Date.now()).needs.find((t) => t.id !== taskId);
+    const says = big ? blockedLine(p) || (asks ? replyText(asks.question?.text || '') || asks.title : lastWords(p.lastLine) || p.job || '') : '';
     return (
       <div className="pgroup" data-project={spaceOf(p) === 'projects' ? p.name : undefined}>
         <RowTag
-          className={'prow' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
+          className={'prow' + (big ? ' big' : '') + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
           data-press={renaming === p.id ? undefined : ''}
           data-list-item={renaming === p.id ? undefined : ''}
           aria-current={open ? 'page' : undefined}
-          data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine))}
+          data-tip={renaming === p.id ? undefined : rowTip(big ? says : blockedLine(p) || replyText(p.lastLine))}
+          data-tip-cut={big ? '' : undefined}
           data-tip-pos="right"
           data-needs={needNow ? p.name : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => [...(fresh || needNow || marked(p, open) ? rowWhen(p.lastActivity) : []), ...projectMenu(p, open)]), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
-            <ProjectAvatar project={p} size={SIDE_FACE} />
+            <ProjectAvatar project={p} size={big ? BIG_FACE : SIDE_FACE} />
           </span>
-          {rowName(p)}
+          {big ? <RowWords name={rowName(p)} says={says} /> : rowName(p)}
           {renaming !== p.id && (
             <RowEnd
               at={p.lastActivity}
@@ -1438,7 +1451,16 @@ export function App() {
     const out = shut.includes(x) ? bySection[x].filter((y) => !isOpen(y)) : [];
     return { needs: out.some(itemNeeds), fresh: out.reduce((n, y) => n + itemNew(y), 0) };
   };
-  const listItems = [...pinnedItems, ...shownIn('crews'), ...shownIn('projects')];
+  const classic = look === 'classic';
+  const short = classicList(sideItems, {
+    waits: (x) => itemNeeds(x) || itemNew(x) > 0 || marked((x.p || x.g)!, false),
+    open: group ? group.id : project?.id,
+    unfolded: moreOut,
+    now: Date.now(),
+  });
+  // What the keys step through, and everything that can wait on you, both in the order it is drawn.
+  const listItems = classic ? [...short.pinned, ...short.latest, ...(moreOut ? short.more : [])] : [...pinnedItems, ...shownIn('crews'), ...shownIn('projects')];
+  const everyItem = classic ? [...short.pinned, ...short.latest, ...short.more] : [...pinnedItems, ...bySection.crews, ...bySection.projects];
   const apps = perList(appMessages(snapNow.messages), 'allApps', () => allApps(appMessages(snapNow.messages)));
   // An App opens in its owner's chat, so what you ask to change goes to whoever made it.
   const openApp = (a: BotApp) => {
@@ -1471,7 +1493,7 @@ export function App() {
       // Everything waiting on you, in sidebar order: a crew member's question or form in its chat, its tasks that ask,
       // and group threads that ask. Goes to the one after where you are, round to the first.
       const spots: { key: string; go: () => void }[] = [];
-      for (const x of [...pinnedItems, ...bySection.crews, ...bySection.projects]) {
+      for (const x of everyItem) {
         if (x.p) {
           const p = x.p;
           if (leadNeeds(p)) spots.push({ key: p.id, go: () => pick(p, null) });
@@ -1487,20 +1509,22 @@ export function App() {
       spots[(at + 1) % spots.length].go();
     },
   };
-  const sideRow = (x: SideItem) =>
+  const sideRow = (x: SideItem, big = false) =>
     x.g ? (
       <GroupRow
         key={x.id}
         ctx={ctx}
         group={x.g}
+        big={big}
         open={group?.id === x.g.id}
         onOpen={(threadId) => (threadId ? pickGroup(x.g!, threadId) : pickGroup(x.g!))}
         onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)}
         onPin={() => void run(() => api('PATCH', `/api/groups/${x.g!.id}`, { pinned: !x.g!.pinnedAt }))}
       />
     ) : x.p ? (
-      row(x.p)
+      row(x.p, big)
     ) : null;
+  const bigRow = (x: SideItem) => sideRow(x, true);
   // What + adds, for the whole list or one section of it. Crew you hid, or who are only in a group, are offered too.
   const newMenu = (x?: 'crews' | 'projects'): MenuItem[] => {
     const again = (s: 'crews' | 'projects'): MenuItem[] =>
@@ -1531,10 +1555,49 @@ export function App() {
           addMenu={x === 'crews' || hiddenIn(x).length > 0}
           onAdd={(b) => (x === 'projects' && !hiddenIn(x).length ? setModal('newproject') : openMenuUnder(b, newMenu(x)))}
         />
-        <LatestList items={shownIn(x)} row={sideRow} />
+        <LatestList items={shownIn(x)} row={(y) => sideRow(y)} />
       </section>
     );
-  const sideAll = (
+  const appRows = !shut.includes('apps') && (
+    <LatestList
+      items={apps.map((a) => ({ id: appOwner(a.m) + a.m.text, a }))}
+      row={({ a }) => (
+        <button className="prow app-row" data-press data-list-item data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
+          <span className="prow-av"><AppIcon title={a.m.text} icon={a.icon} size={24} /></span>
+          <span className="prow-name">{a.m.text}</span>
+        </button>
+      )}
+    />
+  );
+  const emptySide = !sideItems.length && (
+    <p className="side-empty">
+      {projects.length ? `No active chats. Click + or press ${shortcut('⌘K')} to start a group or message any crew member.` : 'Add a crew member or create a group to get started.'}
+    </p>
+  );
+  const sideClassic = (
+    <>
+      {short.pinned.length > 0 && (
+        <section data-section="pinned" aria-label="Pinned">
+          <LatestList items={short.pinned} row={bigRow} />
+        </section>
+      )}
+      {short.latest.length > 0 && (
+        <section data-section="latest" aria-label="Latest">
+          <LatestList items={short.latest} row={bigRow} />
+        </section>
+      )}
+      {(short.more.length > 0 || apps.length > 0) && (
+        <section data-section="more" aria-label="More">
+          {short.more.length > 0 && <MoreRow label={moreOut ? 'Fewer' : `${short.more.length} more`} open={moreOut} onToggle={() => setMoreOut(!moreOut)} />}
+          {moreOut && <LatestList items={short.more} row={(x) => sideRow(x)} />}
+          {apps.length > 0 && <MoreRow label={shut.includes('apps') ? (apps.length === 1 ? '1 App' : `${apps.length} Apps`) : 'Hide Apps'} open={!shut.includes('apps')} onToggle={() => foldSection('apps')} />}
+          {apps.length > 0 && appRows}
+        </section>
+      )}
+      {emptySide}
+    </>
+  );
+  const sideCompact = (
     <>
       {pinnedItems.length > 0 && (
         <section data-section="pinned">
@@ -1546,7 +1609,7 @@ export function App() {
               </span>
             }
           />
-          <LatestList items={pinnedItems} row={sideRow} />
+          <LatestList items={pinnedItems} row={(y) => sideRow(y)} />
         </section>
       )}
       {section('crews')}
@@ -1554,24 +1617,10 @@ export function App() {
       {apps.length > 0 && (
         <section data-section="apps">
           <SideHead section="apps" folded={shut.includes('apps')} onFold={() => foldSection('apps')} />
-          {!shut.includes('apps') && (
-            <LatestList
-              items={apps.map((a) => ({ id: appOwner(a.m) + a.m.text, a }))}
-              row={({ a }) => (
-                <button className="prow app-row" data-press data-list-item data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
-                  <span className="prow-av"><AppIcon title={a.m.text} icon={a.icon} size={24} /></span>
-                  <span className="prow-name">{a.m.text}</span>
-                </button>
-              )}
-            />
-          )}
+          {appRows}
         </section>
       )}
-      {!sideItems.length && (
-        <p className="side-empty">
-          {projects.length ? `No active chats. Click + or press ${shortcut('⌘K')} to start a group or message any crew member.` : 'Add a crew member or create a group to get started.'}
-        </p>
-      )}
+      {emptySide}
     </>
   );
   const dock = (
@@ -1651,7 +1700,7 @@ export function App() {
       {sideClosed && <div className="side-strip" data-tauri-drag-region={drag('deep')} />}
       {sideClosed && <ConnLost down={down} alone />}
       {sideClosed && <UpdateButton ctx={ctx} />}
-      <nav className="side" aria-label="Sidebar">
+      <nav className={'side' + (classic ? ' classic' : '')} aria-label="Sidebar">
         <div className="side-col">
           {/* Beside the traffic lights there is only the button that closes the sidebar; the rest of the row drags the window. */}
           <div className="side-bar" data-tauri-drag-region={drag('deep')} />
@@ -1679,7 +1728,7 @@ export function App() {
             <>
               <div className="side-scroll" data-list ref={sideList}>
                 {/* One per profile, so no row, rename or "Show all" carries over to the other. */}
-                <Fragment key={lastKey}>{sideAll}</Fragment>
+                <Fragment key={lastKey}>{classic ? sideClassic : sideCompact}</Fragment>
               </div>
               <NeedsBelow list={sideScroll} />
             </>
@@ -1697,7 +1746,7 @@ export function App() {
         aria-valuemin={SIDE_MIN_W}
         aria-valuemax={SIDE_MAX_W}
         onPointerDown={startSideResize}
-        onDoubleClick={() => setSideW(SIDE_DEFAULT_W)}
+        onDoubleClick={() => setSideW(SIDE_DEFAULT_W[look])}
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
