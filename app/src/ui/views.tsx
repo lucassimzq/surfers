@@ -8,6 +8,7 @@ import { accountLine, needsNewKey } from '../shared/ai-account';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { useLift } from './lift';
+import { WorkMark } from './work-mark';
 import { GrownReply, WorkPill, useGrow } from './working';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
@@ -228,7 +229,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
-    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} replying={live.on} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
+    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} cat={avatarOf(project)} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} replying={live.on} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -741,7 +742,8 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      {special ? <span className="activity-label is-health" key={health!.phase}>{shown}</span> : <WorkPill words={shown} />}
+      {special && <WorkMark job={health!.phase === 'stalled' ? 'rest' : 'think'} cat={avatarOf(project)} />}
+      {special ? <span className="activity-label is-health" key={health!.phase}>{shown}</span> : <WorkPill words={shown} cat={avatarOf(project)} job={note ? 'think' : undefined} />}
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
           {onRetry && <button type="button" className="qtray-act strong" onClick={onRetry}>Retry</button>}
@@ -1824,7 +1826,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, dayBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} replying={writing.on} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} cat={project && avatarOf(project)} chatKey={'task:' + taskId} run={m.run} replying={writing.on} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (

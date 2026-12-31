@@ -15,7 +15,7 @@ import type { Tap } from './tap';
 import { lastOfYours, staleStep } from './offers';
 import { costLabel } from '../shared/token-use';
 import { replyText, chooseQuestion } from '../shared/reply-text';
-import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../shared/avatars';
+import { APP_AVATAR, accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../shared/avatars';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -32,6 +32,7 @@ import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, Replie
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
 import { WorkPill } from './working';
+import { jobOf } from '../shared/job-look';
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
@@ -1441,7 +1442,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {th.coordBusy && !writing.on && (
             <div className="g-msg g-live" role="status">
               <span className="g-who"><GroupFace ctx={ctx} group={group} size={28} /></span>
-              <div className="g-body"><WorkPill words="Picking who answers" /></div>
+              <div className="g-body"><WorkPill words="Picking who answers" cat={APP_AVATAR} /></div>
             </div>
           )}
           {working.map((t) => {
@@ -1453,7 +1454,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <WorkPill words={(b?.name ? `${b.name} · ` : '') + doing} />}
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <WorkPill words={(b?.name ? `${b.name} · ` : '') + doing} cat={b ? avatarOf(b) : APP_AVATAR} job={jobOf(doing, lastStep)} />}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>

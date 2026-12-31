@@ -98,6 +98,8 @@ struct TaskView: View {
         )
             // A new list for another task (switched from the title pill), so it opens at its latest message too.
             .id("t:" + id)
+            .environment(\.workCat, store.project(task.projectId)?.avatarId ?? Avatars.appFace)
+            .environment(\.workAsks, task.question != nil)
             .navigationDestination(item: $viewing) { open in
                 FileViewerScreen(taskId: open.taskId, files: files, index: open.index)
             }

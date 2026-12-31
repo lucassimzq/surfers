@@ -1162,6 +1162,8 @@ private struct NoteLine: View {
 
 @MainActor
 private struct PhaseRow: View {
+    @Environment(\.workCat) private var cat
+    @Environment(\.workAsks) private var asks
     let phase: RunPhase
     /// Said in place of the title while this is the live phase of the run that ends the chat (RunBlock.liveLabel).
     var label: String? = nil
@@ -1202,7 +1204,7 @@ private struct PhaseRow: View {
                 HStack(spacing: 9) {
                     Group {
                         switch phase.state {
-                        case "live": ProgressView().controlSize(.small)
+                        case "live": WorkMark(job: asks ? .ask : Job(words: title, step: phase.steps.last), cat: cat)
                         case "done": Image(systemName: "checkmark.circle")
                         default: Image(systemName: "circle.dashed")
                         }
@@ -1258,6 +1260,7 @@ private struct PhaseRow: View {
 @MainActor
 struct WorkingLine: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.workCat) private var cat
     let label: String
     var health: RunHealth? = nil
     var agentId: String = "claude"
@@ -1298,7 +1301,7 @@ struct WorkingLine: View {
         TimelineView(.periodic(from: .now, by: special ? 1 : 60)) { ctx in
             let shown = healthText(now: ctx.date)
             VStack(alignment: .leading, spacing: 8) {
-                WorkPill(words: shown, line: special ? health?.phase : nil, stalled: health?.phase == "stalled")
+                WorkPill(words: shown, line: special ? health?.phase : nil, cat: cat, job: special ? (health?.phase == "stalled" ? .rest : .think) : nil)
                 if health?.phase == "stalled" {
                     let alt = store.readyAgents.first { $0 != agentId }
                     HStack(spacing: 8) {

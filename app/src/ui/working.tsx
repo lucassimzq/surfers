@@ -1,4 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import type { AvatarId } from '../shared/avatars';
+import { jobOf, type Job } from '../shared/job-look';
+import { WorkMark } from './work-mark';
 import { MOVE, MOVE_S, SOFT, left as still, play, reduced } from './motion';
 
 /*
@@ -12,7 +15,7 @@ const left = new WeakMap<Element, { w: number; h: number; words: string; at: num
 /** How long after a pill left the reply still counts as taking its place. */
 const PLACE_MS = 300;
 
-export function WorkPill({ words, waiting, chevron }: { words: string; /** Nothing is running: it waits for you. */ waiting?: boolean; chevron?: ReactNode }) {
+export function WorkPill({ words, cat, job, chevron }: { words: string; /** Whose fur its mark wears. */ cat: AvatarId; /** What the mark shows, when the words don't say it themselves. */ job?: Job; chevron?: ReactNode }) {
   const pill = useRef<HTMLSpanElement>(null);
   const ground = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -71,10 +74,7 @@ export function WorkPill({ words, waiting, chevron }: { words: string; /** Nothi
   return (
     <span ref={pill} className="work-pill">
       <span ref={ground} className="wp-ground" aria-hidden="true" />
-      <svg className={'wp-mark' + (waiting ? ' still' : '')} viewBox="0 0 18 18" aria-hidden="true">
-        <circle cx="9" cy="9" r="7" />
-        <path d="M9 2a7 7 0 0 1 7 7" />
-      </svg>
+      <WorkMark job={job || jobOf(words)} cat={cat} />
       <span className="wp-words"><span ref={text} className="shimmer-text">{words}</span></span>
       {chevron}
     </span>
