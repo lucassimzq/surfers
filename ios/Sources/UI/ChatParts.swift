@@ -83,7 +83,9 @@ struct MessageList: View {
     private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
         let open = look.map { ready || primed || $0.rows.count <= 2 } ?? false
-        Group {
+        // One view whichever is in it. As a Group, what a screen puts on the chat (the message box too) was made again
+        // when the messages came: tapped as the chat opened, the box lost its keyboard.
+        ZStack {
             if let look, open { chatBody(look) } else { coming(look) }
         }
         // The shapes of a chat while it is read, and the chat comes through them.

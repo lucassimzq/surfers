@@ -63,6 +63,37 @@ final class ComposerWideTests: XCTestCase {
         XCTAssertEqual(ComposerShape.most(line: 62, short: true), 2)
     }
 
+    /// Letters that come faster than the box is drawn, as when a chat is busy: each one was handed to the draft while
+    /// the drawing of the one before still waited, and that drawing took it out again.
+    func testNoLetterIsLostWhenTypingOutrunsTheDrawing() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let w = UIWindow(windowScene: scene)
+        w.frame = scene.screen.bounds
+        let store = AppStore()
+        store.drafts[BigChat.chat] = nil
+        store.preview(BigChat.snapshot(BigChat.state(messages: 6, busy: false)))
+        w.rootViewController = UIHostingController(rootView: NavigationStack { ProjectView(id: BigChat.bot) }.environment(store))
+        w.makeKeyAndVisible()
+        defer { w.isHidden = true; store.drafts[BigChat.chat] = nil }
+        func find(_ v: UIView) -> PasteTextView? { (v as? PasteTextView) ?? v.subviews.lazy.compactMap(find).first }
+        _ = await Wait.until { find(w) != nil }
+        let v = try XCTUnwrap(find(w))
+        v.becomeFirstResponder()
+        let words = "Still on for tonight or tomorrow, two of us"
+        for (i, c) in words.enumerated() {
+            v.insertText(String(c))
+            if i % 7 == 6 { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertEqual(v.text, words)
+        XCTAssertEqual(store.drafts[BigChat.chat], words)
+        XCTAssertTrue(find(w) === v && v.isFirstResponder, "the same box, still typed in, though the chat came in meanwhile")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(v.text, words, "and it stays")
+        store.drafts[BigChat.chat] = nil
+        _ = await Wait.until { v.text.isEmpty }
+        XCTAssertEqual(v.text, "", "emptied from outside, as Send does")
+    }
+
     /// The real box in a window: same text view, still being typed in, with the words where they should be.
     func testTheRealBoxKeepsTheKeyboardAndCaret() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)

@@ -229,6 +229,7 @@ struct ComposerText: UIViewRepresentable {
     func updateUIView(_ holder: ComposerTextHolder, context: Context) {
         let v = holder.words
         context.coordinator.parent = self
+        let text = context.coordinator.handing ? v.text ?? "" : text
         let changed = v.text != text || holder.drawn != text
         holder.drawn = text
         if v.text != text {
@@ -296,6 +297,10 @@ struct ComposerText: UIViewRepresentable {
         var parent: ComposerText
         /// Set while the text is put in from outside, so the caret isn't reported in the middle of a view update.
         var updating = false
+        /// What you typed is on its way to the draft. SwiftUI first finishes a drawing that was still waiting, with the
+        /// words from before this letter: put in then, they took the letter out again. It happened when letters came
+        /// faster than the chat drew, like while it was busy.
+        var handing = false
         init(_ parent: ComposerText) { self.parent = parent }
         var painted: [String] = []
         var paintedText = ""
@@ -303,7 +308,9 @@ struct ComposerText: UIViewRepresentable {
         func textViewDidBeginEditing(_ v: UITextView) { parent.onEditing?() }
         func textViewDidChange(_ v: UITextView) {
             paint(v)
+            handing = true
             parent.text = v.text
+            handing = false
         }
         /// Orange "@Name" tags, set on the text's attributes so the caret and typing stay where they are.
         func paint(_ v: UITextView) {
