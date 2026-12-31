@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// The sidebar (SideDeck slides the chat off it): one plain list of who you talk to, and you, Search and + at the
-/// bottom, within the thumb's reach. A row is a face and a name; it carries the yellow mark or a number only while
-/// something waits there. The open chat is highlighted, and the highlight slides to the chat you pick.
+/// bottom, within the thumb's reach. In Classic a row is a big face, a name and the chat's last words, and most chats
+/// stand behind one line; in Compact every chat is a face and a name on one line, in sections (SideStyle, picked in
+/// Settings). A row carries the yellow mark or a number only while something waits there. The open chat is highlighted,
+/// and the highlight slides to the chat you pick.
 @MainActor
 struct SideView: View {
     @Environment(AppStore.self) private var store
@@ -19,6 +21,10 @@ struct SideView: View {
     let signOut: () -> Void
 
     @AppStorage("surfers.sideFolded") private var foldedRaw = ""
+    @AppStorage(SideStyle.key) private var style = SideStyle.classic
+    /// Classic: the chats and the Apps it leaves out, while you have them out.
+    @State private var restOut = false
+    @State private var appsOut = false
     /// The list as it was when the sidebar closed: behind the chat it rests, so nothing there costs anything.
     @State private var kept = SideKept()
     @State private var seen: Set<String> = []
@@ -27,7 +33,7 @@ struct SideView: View {
     var body: some View {
         let _ = Redraws.note("SideView")
         // An empty one isn't kept: the first list is built as soon as there is one, not under the first swipe.
-        let items = side.showing || (kept.items ?? []).isEmpty ? kept.keep(listed) : kept.items ?? []
+        let items = side.showing || (kept.items ?? []).isEmpty || kept.style != style ? kept.keep(listed, style) : kept.items ?? []
         let ids = items.map(\.id)
         VStack(spacing: 0) {
             // Over the list, not in it: it opens on the chat you are in, which can be far down.
@@ -55,6 +61,8 @@ struct SideView: View {
                 // Opened on a chat further down: it comes into view, without a slide of its own.
                 .onChange(of: side.showing) { _, on in
                     if on, let open, !seen.contains(open), ids.contains(open) { proxy.scrollTo(open, anchor: .center) }
+                    // Out of sight, Classic puts away what you had brought out: it always opens on the short list.
+                    if !on { (restOut, appsOut) = (false, false) }
                 }
                 .mask { SideFade() }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -76,7 +84,7 @@ struct SideView: View {
                             .transition(calm ? .opacity : .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
                         }
                         if store.reach != .down, let card = store.live.updateCard {
-                            UpdateCardView(card: card).padding(.horizontal, SideLook.foot)
+                            UpdateCardView(card: card).padding(.horizontal, SideLook.foot(style))
                         }
                         foot
                     }
@@ -92,7 +100,11 @@ struct SideView: View {
 
     private var listed: [SideList.Item] {
         guard store.loaded else { return [] }
-        return SideList.items(rows: store.sideRows, apps: Apps.all(in: store.index.appMessages), tasks: { store.index.project($0).ownTasks },
+        let apps = Apps.all(in: store.index.appMessages)
+        guard style == .compact else {
+            return SideList.classic(rows: store.sideRows, apps: apps, waits: { store.needs($0) || store.unread($0) > 0 }, open: open, restOut: restOut, appsOut: appsOut)
+        }
+        return SideList.items(rows: store.sideRows, apps: apps, tasks: { store.index.project($0).ownTasks },
                               needs: { store.needs($0) }, open: open, folded: SideList.folded(foldedRaw))
     }
 
@@ -105,8 +117,17 @@ struct SideView: View {
                 foldedRaw = SideList.raw(now)
             }
         case .chat(let row):
-            SideChat(row: row, on: row.id == open, space: space, openBoard: openBoard) { pick(row) }
+            SideChat(row: row, on: row.id == open, style: style, space: space, openBoard: openBoard) { pick(row) }
                 .modifier(OnShow(id: item.id, seen: $seen))
+        case .big(let row):
+            SideBig(row: row, on: row.id == open, space: space, openBoard: openBoard) { pick(row) }
+                .modifier(OnShow(id: item.id, seen: $seen))
+        case .gap:
+            Color.clear.frame(height: SideLook.section).accessibilityHidden(true)
+        case .rest(let count, let out):
+            SideMore(words: out ? "Fewer" : "\(count) more", said: out ? "Show fewer chats" : count == 1 ? "1 more chat" : "\(count) more chats") { restOut.toggle() }
+        case .apps(let count, let out):
+            SideMore(words: out ? "Hide Apps" : count == 1 ? "1 App" : "\(count) Apps", said: out ? "Hide Apps" : count == 1 ? "1 App" : "\(count) Apps") { appsOut.toggle() }
         case .task(let id, let title, let mark):
             SideTask(id: id, title: title, mark: mark) { if let t = store.task(id) { openTask(t) } }
                 .modifier(OnShow(id: item.id, seen: $seen))
@@ -125,8 +146,8 @@ struct SideView: View {
                 store.artifactSmall = false
                 store.openArtifact = app.message
             } label: {
-                HStack(spacing: SideLook.gap) {
-                    AppIcon(title: app.title, icon: app.icon, size: SideLook.face - 4).frame(width: SideLook.face)
+                HStack(spacing: style == .classic ? SideLook.bigGap : SideLook.gap) {
+                    AppIcon(title: app.title, icon: app.icon, size: SideLook.face - 4).frame(width: SideLook.column(style))
                     Text(app.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).nameLines()
                     Spacer(minLength: 0)
                 }
@@ -144,7 +165,7 @@ struct SideView: View {
     private func below(_ items: [SideList.Item]) -> (id: String, name: String)? {
         guard side.open, #available(iOS 18, *), let last = items.lastIndex(where: { seen.contains($0.id) }) else { return nil }
         for item in items[(last + 1)...] {
-            if case .chat(let row) = item, store.needs(row) { return (item.id, row.name) }
+            if let row = item.row, store.needs(row) { return (item.id, row.name) }
         }
         return nil
     }
@@ -169,7 +190,7 @@ struct SideView: View {
             newMenu
         }
         .chromeTextCap()
-        .padding(.horizontal, SideLook.foot)
+        .padding(.horizontal, SideLook.foot(style))
     }
 
     /// You, with the computer's state as a dot. The menu picks which computer to talk to, and opens Settings.
@@ -234,8 +255,10 @@ struct SideView: View {
 @MainActor
 private final class SideKept {
     private(set) var items: [SideList.Item]?
-    func keep(_ new: [SideList.Item]) -> [SideList.Item] {
+    private(set) var style: SideStyle?
+    func keep(_ new: [SideList.Item], _ style: SideStyle) -> [SideList.Item] {
         items = new
+        self.style = style
         return new
     }
 }
@@ -288,12 +311,36 @@ private struct SideHead: View {
     }
 }
 
-/// One chat: a crew member, a project or a group.
+/// One chat: a crew member, a project or a group, on one line.
 @MainActor
 private struct SideChat: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var calm
-    @Environment(\.sideShowing) private var showing
+    let row: SideRow
+    let on: Bool
+    /// In Classic it is one of the rest: its small face has its middle under the big ones.
+    let style: SideStyle
+    let space: Namespace.ID
+    let openBoard: (String) -> Void
+    let tap: () -> Void
+
+    var body: some View {
+        let _ = Redraws.note("SideChat")
+        let news = store.news(row, on: on, listed: style == .compact)
+        SideRowButton(row: row, on: on, news: news, radius: SideLook.radius, height: SideLook.row, space: space, openBoard: openBoard, tap: tap) {
+            HStack(spacing: style == .classic ? SideLook.bigGap : SideLook.gap) {
+                SideFace(row: row, on: on, size: SideLook.face).frame(width: SideLook.column(style))
+                SideName(row: row, bold: news.shows)
+                Spacer(minLength: 0)
+                SideMark(news: news)
+            }
+        }
+    }
+}
+
+/// Classic's row: a big face, the name, and what the chat said last (or asks you) on one soft line under it.
+@MainActor
+private struct SideBig: View {
+    @Environment(AppStore.self) private var store
     let row: SideRow
     let on: Bool
     let space: Namespace.ID
@@ -301,76 +348,80 @@ private struct SideChat: View {
     let tap: () -> Void
 
     var body: some View {
-        let _ = Redraws.note("SideChat")
-        let (needs, new) = says
-        let busy = store.busy(row)
-        Button(action: tap) {
-            HStack(spacing: SideLook.gap) {
-                face
-                    .overlay(alignment: .bottomTrailing) { if busy { RunningDot(size: SideLook.face, ring: on ? Theme.sideOn : Theme.side) } }
-                Text(row.name)
-                    .font(new > 0 || needs ? .body.weight(.semibold) : .body.weight(.medium))
-                    .foregroundStyle(Theme.ink)
-                    .nameLines()
-                if muted {
-                    Image(systemName: "bell.slash.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.ink3)
+        let _ = Redraws.note("SideBig")
+        let news = store.news(row, on: on, listed: false)
+        let says = store.says(row)
+        SideRowButton(row: row, on: on, news: news, says: says, radius: SideLook.bigRadius, height: SideLook.bigRow, space: space, openBoard: openBoard, tap: tap) {
+            HStack(spacing: SideLook.bigGap) {
+                SideFace(row: row, on: on, size: SideLook.bigFace)
+                VStack(alignment: .leading, spacing: 2) {
+                    SideName(row: row, bold: news.shows)
+                    if !says.isEmpty { SideWords(words: says).foregroundStyle(news.shows ? Theme.ink2 : Theme.ink3) }
                 }
                 Spacer(minLength: 0)
-                // One mark, never two: what needs you comes first. Both have their middles on one line down the list.
-                Group {
-                    if needs { NeedsDot().frame(minWidth: 18) } else if new > 0 { UnreadBadge(count: new) }
-                }
-                .transition(calm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+                SideMark(news: news)
             }
-            .animation(Motion.pop(calm), value: needs)
-            .animation(Motion.pop(calm), value: new > 0)
-            .frame(minHeight: SideLook.row)
-            .padding(.horizontal, SideLook.side - SideLook.inset)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(RowPress(radius: SideLook.radius))
+        .padding(.vertical, SideLook.apart / 2)
+    }
+}
+
+/// What a row of either size is and does: a tap opens the chat, a hold has its menu, and VoiceOver reads it as one.
+@MainActor
+private struct SideRowButton<Content: View>: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var calm
+    let row: SideRow
+    let on: Bool
+    let news: SideNews
+    var says = ""
+    let radius: CGFloat
+    let height: CGFloat
+    let space: Namespace.ID
+    let openBoard: (String) -> Void
+    let tap: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Button(action: tap) {
+            content
+                .animation(Motion.pop(calm), value: news.needs)
+                .animation(Motion.pop(calm), value: news.new > 0)
+                .frame(minHeight: height)
+                .padding(.horizontal, SideLook.side - SideLook.inset)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress(radius: radius))
         .background {
             if on {
-                RoundedRectangle(cornerRadius: SideLook.radius, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Theme.sideOn)
                     .matchedGeometryEffect(id: "open", in: space)
             }
         }
         .padding(.horizontal, SideLook.inset)
-        .contextMenu { menu(new) }
+        .contextMenu { menu }
         // On the button itself, never .accessibilityElement(children: .ignore): that hides the button's own action, so
         // VoiceOver's double tap fell back to a touch in the row's middle.
-        .accessibilityLabel([row.name, kind, needs ? "needs you" : nil, new > 0 ? "\(new) new" : nil, busy ? "running" : nil, muted ? "notifications muted" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(spoken)
+        .accessibilityValue(says)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// A project's tasks are listed under it, so it says only what is its own chat's, or what no line under it shows.
-    private var says: (needs: Bool, new: Int) {
-        guard case .bot(let p) = row, !store.index.project(p.id).plain else { return (store.needs(row), store.unread(row)) }
-        let slice = store.index.project(p.id)
-        return (slice.row.needs, on ? slice.leadUnread : slice.row.new)
+    private var spoken: String {
+        var words = [row.name]
+        if case .group = row { words.append("group") }
+        if news.needs { words.append("needs you") }
+        if news.new > 0 { words.append("\(news.new) new") }
+        if store.busy(row) { words.append("running") }
+        if row.muted { words.append("notifications muted") }
+        return words.joined(separator: ", ")
     }
 
-    private var kind: String? { if case .group = row { "group" } else { nil } }
-
-    private var muted: Bool {
-        if case .bot(let p) = row { return p.muted == true }
-        return false
-    }
-
-    @ViewBuilder private var face: some View {
-        switch row {
-        case .bot(let p): AvatarView(id: p.avatarId, accessory: p.avatarAccessoryId, size: SideLook.face, blink: showing)
-        case .group(let g): GroupFace(group: g, size: SideLook.face, ground: on ? Theme.side : Theme.sideOn)
-        }
-    }
-
-    @ViewBuilder private func menu(_ new: Int) -> some View {
+    @ViewBuilder private var menu: some View {
         let pinned = row.pinnedAt != nil
         Button(pinned ? "Unpin" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin") { store.setPinned(row, !pinned) }
-        if new > 0 {
+        if news.new > 0 {
             Button("Mark as read", systemImage: "envelope.open") {
                 switch row {
                 case .bot(let p): store.markRead(project: p)
@@ -382,8 +433,103 @@ private struct SideChat: View {
             if !store.index.project(p.id).ownStatuses.isEmpty, !store.index.project(p.id).plain {
                 Button("Board", systemImage: "rectangle.stack") { openBoard(p.id) }
             }
-            Button(muted ? "Turn notifications on" : "Mute notifications", systemImage: muted ? "bell" : "bell.slash") { store.setMuted(p, !muted) }
+            Button(row.muted ? "Turn notifications on" : "Mute notifications", systemImage: row.muted ? "bell" : "bell.slash") { store.setMuted(p, !row.muted) }
         }
+    }
+}
+
+/// A chat's face, with the green dot while it works.
+@MainActor
+private struct SideFace: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.sideShowing) private var showing
+    let row: SideRow
+    let on: Bool
+    let size: CGFloat
+
+    var body: some View {
+        face.overlay(alignment: .bottomTrailing) { if store.busy(row) { RunningDot(size: size, ring: on ? Theme.sideOn : Theme.side) } }
+    }
+
+    @ViewBuilder private var face: some View {
+        switch row {
+        case .bot(let p): AvatarView(id: p.avatarId, accessory: p.avatarAccessoryId, size: size, blink: showing)
+        case .group(let g): GroupFace(group: g, size: size, ground: on ? Theme.side : Theme.sideOn)
+        }
+    }
+}
+
+private struct SideName: View {
+    let row: SideRow
+    let bold: Bool
+
+    var body: some View {
+        HStack(spacing: SideLook.gap) {
+            Text(row.name)
+                .font(bold ? .body.weight(.semibold) : .body.weight(.medium))
+                .foregroundStyle(Theme.ink)
+                .nameLines()
+            if row.muted {
+                Image(systemName: "bell.slash.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.ink3)
+            }
+        }
+    }
+}
+
+/// One mark, never two: what needs you comes first. Both have their middles on one line down the list.
+private struct SideMark: View {
+    @Environment(\.accessibilityReduceMotion) private var calm
+    let news: SideNews
+
+    var body: some View {
+        Group {
+            if news.needs { NeedsDot().frame(minWidth: 18) } else if news.new > 0 { UnreadBadge(count: news.new) }
+        }
+        .transition(calm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+    }
+}
+
+/// One line that fades out where the row ends, instead of being cut off with "…".
+private struct SideWords: View {
+    let words: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line
+            line.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .mask {
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 40)
+                    }
+                }
+        }
+    }
+
+    /// Never more than a row can show: a long reply would be laid out whole, for nothing.
+    private var line: some View { Text(words.prefix(160)).font(.subheadline).lineLimit(1).fixedSize() }
+}
+
+/// Classic's quiet line for what it leaves out. A tap brings it out right there.
+private struct SideMore: View {
+    let words: String
+    let said: String
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            Text(words)
+                .font(.body)
+                .foregroundStyle(Theme.ink3)
+                .frame(maxWidth: .infinity, minHeight: SideLook.row, alignment: .leading)
+                .padding(.leading, SideLook.names(.classic) - SideLook.inset)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress(radius: SideLook.radius))
+        .padding(.horizontal, SideLook.inset)
+        .accessibilityLabel(said)
     }
 }
 
@@ -416,6 +562,20 @@ private struct SideTask: View {
         .buttonStyle(RowPress(radius: SideLook.radius))
         .padding(.horizontal, SideLook.inset)
         .accessibilityLabel("\(title), \(mark.word)\(new > 0 ? ", \(new) new" : "")")
+    }
+}
+
+private extension SideRow {
+    var muted: Bool { if case .bot(let p) = self { p.muted == true } else { false } }
+}
+
+private extension AppStore {
+    /// What a chat's row says. `listed`: the project's tasks stand under it (Compact), so it says only what is its own
+    /// chat's, or what no line under it shows. The open one never counts what you are reading.
+    func news(_ row: SideRow, on: Bool, listed: Bool) -> SideNews {
+        guard case .bot(let p) = row, !index.project(p.id).plain else { return SideNews(needs: needs(row), new: unread(row)) }
+        let slice = index.project(p.id)
+        return SideNews(needs: listed ? slice.row.needs : slice.needs, new: on ? slice.leadUnread : listed ? slice.row.new : slice.totalUnread)
     }
 }
 

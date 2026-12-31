@@ -118,6 +118,8 @@ try {
 
   browser = process.env.BROWSER === 'chrome' ? await pw.chromium.launch({ channel: 'chrome' }) : await pw.webkit.launch();
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  // Compact: folding a section is one of the things each account keeps (Classic has no sections to fold).
+  await page.addInitScript(() => window === top && localStorage.setItem('surfers-side-look', 'compact'));
   const errors = [];
   page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));
   /** What the window asked the other computer for. */

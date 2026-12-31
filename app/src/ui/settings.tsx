@@ -28,7 +28,9 @@ import { ACCOUNT_MAX, accountsOf, appGroups, appName, limitOf, toolRule, type Ap
 import { safeHost } from '../shared/safe-host';
 import { Foam } from './surf';
 import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
+import { setSideLook, useSideLook } from './side-look';
 import { setTheme, themeMode, type ThemeMode } from './theme';
+import type { SideLook } from '../shared/side';
 import { RemoteAccountDetail } from './remote-accounts';
 
 export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'git' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
@@ -137,9 +139,15 @@ const NOTIFY: { id: keyof NotifyPrefs; label: string }[] = [
   { id: 'done', label: 'Replies and updates' },
 ];
 
-/** Theme (kept on this computer), staying awake, what notifies (the phone follows it) and Surfers' own version. */
+const LOOKS: { id: SideLook; label: string }[] = [
+  { id: 'classic', label: 'Classic' },
+  { id: 'compact', label: 'Compact' },
+];
+
+/** Theme and the sidebar's look (both kept on this computer), staying awake, what notifies (the phone follows it) and Surfers' own version. */
 function GeneralSettings({ ctx }: { ctx: Ctx }) {
   const [mode, setMode] = useState<ThemeMode>(themeMode());
+  const look = useSideLook();
   const prefs = ctx.snap.settings?.notify || {};
   const remote = !!ctx.remoteAccount;
   const set = (b: object) => ctx.run(() => api('PATCH', '/api/settings', b));
@@ -151,6 +159,15 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
             {THEMES.map((t) => (
               <button key={t.id} type="button" role="radio" aria-checked={mode === t.id} aria-selected={mode === t.id} onClick={() => (setTheme(t.id), setMode(t.id))}>
                 {t.label}
+              </button>
+            ))}
+          </div>
+        </SetRow>
+        <SetRow title="Sidebar" info="Classic shows your pins and latest chats with their last words, and keeps the rest one press away. Compact shows every chat on one line.">
+          <div className="set-seg set-theme" role="radiogroup" aria-label="Sidebar">
+            {LOOKS.map((l) => (
+              <button key={l.id} type="button" role="radio" aria-checked={look === l.id} aria-selected={look === l.id} onClick={() => setSideLook(l.id)}>
+                {l.label}
               </button>
             ))}
           </div>

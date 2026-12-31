@@ -179,6 +179,17 @@ extension AppStore {
         }
     }
 
+    /// What stands under its name in the sidebar's Classic look.
+    func says(_ row: SideRow) -> String {
+        switch row {
+        case .bot(let p):
+            let slice = index.project(p.id)
+            return SideList.words(blocked: slice.blocked.map(Words.blocked), asks: slice.asks, last: p.lastLine, about: p.job)
+        case .group(let g):
+            return SideList.words(blocked: nil, asks: index.group(g.id).asks, last: g.lastLine, about: g.about)
+        }
+    }
+
     /// What waits outside the chat you are in, for the sidebar's button: how many things, as Catch up goes through them.
     func newsElsewhere(than chat: String?) -> SideNews {
         CatchUp.news(index.catchUp, than: chat)
