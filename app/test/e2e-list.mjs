@@ -73,6 +73,7 @@ export const E2E = {
   settings: { covers: ['ui/settings.tsx', 'ui/set-row.tsx', 'ui/agents.tsx', 'ui/image-makers.tsx', 'ui/devices-settings.tsx', 'ui/usage-settings.tsx', 'ui/app-update.tsx', 'shared/updates.ts', 'server/updates.ts'] },
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
   side: { covers: ['ui/App.tsx', 'ui/side-list.tsx', 'ui/side-dock.tsx', 'shared/side.ts', 'shared/spaces.ts', 'shared/order.ts'] },
+  'side-classic': { covers: ['ui/App.tsx', 'ui/side-list.tsx', 'ui/side-look.ts', 'ui/side-dock.tsx', 'shared/side.ts'] },
   spacing: { covers: ['ui/runs.tsx', 'ui/task-cards.tsx', 'ui/reply-format.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },
   'task-branch': { covers: ['ui/crew-chat.tsx', 'ui/task-names.ts', 'shared/crew-chat.ts', 'shared/bot-threads.ts'] },

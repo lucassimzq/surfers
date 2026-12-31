@@ -9,7 +9,10 @@ final class SideViewTests: XCTestCase {
     private var window: UIWindow?
     private var store = AppStore()
 
+    override func setUp() async throws { UserDefaults.standard.removeObject(forKey: SideStyle.key) }
+
     override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: SideStyle.key)
         window?.isHidden = true
         window = nil
         Self.spoken(false)
@@ -123,7 +126,33 @@ final class SideViewTests: XCTestCase {
         XCTAssertFalse(elements(w).contains { ($0.accessibilityLabel ?? "").hasPrefix("Trip Planner needs you") })
     }
 
+    /// Classic, what everyone starts with: no headings, the pins and the latest chats with their last words, and the
+    /// rest one tap away. Closed, the sidebar puts them back.
+    func testClassicKeepsTheRestOneTapAway() async throws {
+        let side = Side(recent: ["p_budget"], open: true)
+        let w = try await show(side)
+        var said = elements(w).compactMap(\.accessibilityLabel)
+        func at(_ start: String) throws -> Int { try XCTUnwrap(said.firstIndex { $0.hasPrefix(start) }, start) }
+        // The pins, the three latest, then the line for the other seven.
+        var order = try ["Dev", "Budget", "Launch, group", "Movie, running", "Trip Planner", "Recipes, notifications muted", "7 more chats"].map(at)
+        XCTAssertEqual(order, order.sorted())
+        XCTAssertFalse(said.contains("Pinned") || said.contains("Crews"), "no headings")
+        XCTAssertFalse(said.contains("Garden"))
+        XCTAssertEqual(try row("Trip Planner", in: w).accessibilityValue, "Flights to Tokyo are 15% lower this week")
+        XCTAssertTrue(try row("7 more chats", in: w).accessibilityActivate())
+        try await Task.sleep(for: .seconds(1))
+        said = elements(w).compactMap(\.accessibilityLabel)
+        order = try ["Recipes", "Show fewer chats", "Reading", "Deals"].map(at)
+        XCTAssertEqual(order, order.sorted())
+        side.open = false
+        try await Task.sleep(for: .seconds(1.5))
+        side.open = true
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNoThrow(try row("7 more chats", in: w), "it opens on the short list")
+    }
+
     func testHeadingsAreHeadingsAndPinnedRowsComeFirst() async throws {
+        UserDefaults.standard.set(SideStyle.compact.rawValue, forKey: SideStyle.key)
         let w = try await show(Side(recent: ["p_budget"], open: true))
         let all = elements(w)
         for words in ["Pinned", "Crews"] {

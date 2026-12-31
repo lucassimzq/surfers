@@ -106,7 +106,7 @@ button, input, textarea { font: inherit; color: inherit; }
 html.mac-accent { --focus: AccentColor; }
 html.bars-always ::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); }
 /* Another app is in front: the sidebar steps back a little, as in every Mac window. */
-html.in-back .side :is(.prow-name, .side-h-fold, .me-t, .iconbtn) { opacity: .62; }
+html.in-back .side :is(.prow-name, .prow-says, .side-h-fold, .me-t, .iconbtn) { opacity: .62; }
 html.in-back .side .prow[aria-current='page'] { background: color-mix(in srgb, var(--raised) 55%, transparent); }
 /* Lighter than typed text, so an example never reads as a value already filled in. */
 ::placeholder { color: color-mix(in srgb, var(--ink3) 62%, transparent); opacity: 1; }
@@ -195,6 +195,34 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .prow-name { flex: 0 1 auto; min-width: 0; font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { color: var(--ink); font-weight: 500; }
 .prow input.rename { margin: -1px -5px; font-size: 14px; font-weight: 500; }
+/* Classic (Settings, General; owner's pick 2027-01-01): few rows, big and far apart. A 40px face, the name, and under it
+   the chat's last words on one soft line. Everything keeps three lines of its own: faces and your own face centre 40px
+   from the window's edge, names start at 76px, and marks and New centre 30px from the sidebar's right edge. What is left
+   out stands behind a quiet line, and unfolds as Compact's rows on those same lines. */
+.side.classic .side-scroll { padding-top: 12px; padding-bottom: 20px; }
+.side.classic .side-scroll section + section { margin-top: 28px; }
+.side.classic .prow { padding: 0 13px 0 12px; gap: 16px; }
+.side.classic .prow-av { width: 40px; }
+.prow.big { height: 64px; border-radius: 18px; }
+.prow.big .prow-av { height: 40px; }
+.plist:has(> .side-item > .pgroup > .big) { gap: 8px; }
+.prow-w { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prow-n { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.prow.big .prow-name { font-size: 15px; line-height: 22px; color: var(--ink); }
+.prow-says { overflow: hidden; white-space: nowrap; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.prow-says.long { mask-image: linear-gradient(to right, var(--mask) calc(100% - 40px), transparent); }
+.prow.has-new .prow-says { color: var(--ink2); }
+.prow.big input.rename { font-size: 15px; }
+/* With nothing at its end, the words have the whole row. */
+.prow.big:not(:hover) .prow-end:not(:has(.row-mark)) { display: none; }
+.side.classic .more { padding-left: 68px; }
+.more .prow-name { color: var(--ink3); }
+.more:hover .prow-name { color: var(--ink); }
+.side.classic .side-foot { padding-bottom: 8px; }
+.side.classic .side-foot-wrap { padding: 0 12px; }
+.side.classic .me-btn { padding-left: 16px; gap: 16px; }
+.side.classic .me-t { margin-left: 8px; }
+.side.classic .side-empty { padding-left: 12px; }
 /* The muted mark sits right after the name. */
 .prow-pin { flex: none; margin-left: -4px; color: var(--ink3); }
 .prow-end { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
@@ -2843,6 +2871,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw-name span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink3); white-space: nowrap; }
 .aw-comment { flex: none; display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-m); padding: 0 14px 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 500; }
 .aw-comment:hover { background: var(--hover); }
+/* In a narrow window only its icon stays, as round as the others: the word pushed Close over the edge. */
+.aw-head { container: aw-head / inline-size; }
+@container aw-head (max-width: 420px) {
+  .aw-comment { width: var(--ctl-m); padding: 0; justify-content: center; }
+  .aw-comment span { display: none; }
+}
 /* Full screen's way back to the chat, spelled out: same pill as Comment. */
 .aw-min { flex: none; display: inline-flex; align-items: center; gap: 8px; height: var(--ctl-m); padding: 0 14px 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 500; }
 .aw-min:hover { background: var(--hover); }

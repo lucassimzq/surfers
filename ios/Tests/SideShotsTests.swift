@@ -2,8 +2,9 @@ import SwiftUI
 import XCTest
 @testable import Surfers
 
-/// Shots of the sidebar and of the chat it opens beside: a crew's list, projects with their tasks, folded sections, an
-/// update card, the computer asleep, a first launch, and the top left button with each of its marks. Light and dark.
+/// Shots of the sidebar and of the chat it opens beside: both looks (SideStyle) and the switch between them, a crew's
+/// list, projects with their tasks, folded sections, an update card, the computer asleep, a first launch, and the top
+/// left button with each of its marks. Light and dark.
 /// Only with TEST_RUNNER_SURFERS_SHOTS=<folder>; each shot leaves a <name>.ready file there for a few seconds, so a
 /// script can take the simulator's own screenshot (drawHierarchy doesn't show the status bar or the glass).
 @MainActor
@@ -109,18 +110,24 @@ final class SideShotsTests: XCTestCase {
         var open = true
         var reach = AppStore.Reach.live
         var folded = ""
+        var style = SideStyle.classic
+        /// The Settings page instead, with the switch between the two looks.
+        var settings = false
     }
 
     func testSideShots() async throws {
         guard let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"], !dir.isEmpty else { return }
         let only = ProcessInfo.processInfo.environment["SURFERS_ONLY"].flatMap { $0.isEmpty ? nil : $0 }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        defer { UserDefaults.standard.removeObject(forKey: "surfers.sideFolded") }
+        defer { for key in ["surfers.sideFolded", SideStyle.key] { UserDefaults.standard.removeObject(forKey: key) } }
         let offer: [String: Any] = ["kind": "offer", "title": "2 updates", "act": "Update all", "later": true, "short": "Update 2"]
         let shots = [
-            Shot(name: "side-projects", state: Self.state(), chat: "p_surfers"),
-            Shot(name: "side-crew", state: Self.crew(needs: true), chat: "p_movie"),
-            Shot(name: "side-folded", state: Self.state(), chat: "p_movie", folded: "projects"),
+            Shot(name: "side-classic", state: Self.crew(needs: true), chat: "p_movie"),
+            Shot(name: "side-classic-projects", state: Self.state(), chat: "p_surfers"),
+            Shot(name: "side-settings", state: Self.crew(), chat: "p_movie", settings: true),
+            Shot(name: "side-projects", state: Self.state(), chat: "p_surfers", style: .compact),
+            Shot(name: "side-crew", state: Self.crew(needs: true), chat: "p_movie", style: .compact),
+            Shot(name: "side-folded", state: Self.state(), chat: "p_movie", folded: "projects", style: .compact),
             Shot(name: "side-update", state: Self.crew(needs: true).merging(["updateCard": offer]) { $1 }, chat: "p_dev"),
             Shot(name: "side-asleep", state: Self.state(), chat: "p_budget", reach: .down),
             Shot(name: "chat-needs", state: Self.state(), chat: "p_budget", open: false),
@@ -134,13 +141,15 @@ final class SideShotsTests: XCTestCase {
         for style in [UIUserInterfaceStyle.dark, .light] {
             for shot in shots where only == nil || only!.split(separator: ",").contains(Substring(shot.name)) {
                 UserDefaults.standard.set(shot.folded, forKey: "surfers.sideFolded")
+                UserDefaults.standard.set(shot.style.rawValue, forKey: SideStyle.key)
                 let store = AppStore()
                 store.preview(BigChat.snapshot(shot.state))
                 store.setReachForTests(shot.reach)
                 let w = UIWindow(windowScene: scene)
                 w.frame = scene.screen.bounds
                 w.overrideUserInterfaceStyle = style
-                w.rootViewController = UIHostingController(rootView: HomeView(side: Side(recent: [shot.chat], open: shot.open)).environment(store).tint(Theme.ink))
+                let screen = shot.settings ? AnyView(SettingsSheet()) : AnyView(HomeView(side: Side(recent: [shot.chat], open: shot.open)))
+                w.rootViewController = UIHostingController(rootView: screen.environment(store).tint(Theme.ink))
                 w.makeKeyAndVisible()
                 try await Task.sleep(for: .seconds(1.5))
                 let file = "\(shot.name)-\(style == .dark ? "dark" : "light")"

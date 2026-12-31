@@ -28,6 +28,14 @@ enum SideList {
         /// "All N tasks", under the open project's.
         case more(project: String, count: Int)
         case app(Apps.BotApp)
+        /// Classic's row: a big face, the name, and the chat's last words under it.
+        case big(SideRow)
+        /// Classic has no headings, only air: the number says which one it is, from the top.
+        case gap(Int)
+        /// Classic's quiet line for the chats it leaves out: "10 more", or "Fewer" once they are out.
+        case rest(count: Int, out: Bool)
+        /// The same for the Apps: "4 Apps", or "Hide Apps".
+        case apps(count: Int, out: Bool)
 
         var id: String {
             switch self {
@@ -36,6 +44,19 @@ enum SideList {
             case .task(let id, _, _): return "task:" + id
             case .more(let p, _): return "more:" + p
             case .app(let a): return "app:" + Apps.owner(a.message) + ":" + a.title
+            // The same chat in either size, so it glides from one to the other.
+            case .big(let r): return r.id
+            case .gap(let n): return "gap:\(n)"
+            case .rest: return "rest"
+            case .apps: return "apps"
+            }
+        }
+
+        /// The chat it is a row of, in either size.
+        var row: SideRow? {
+            switch self {
+            case .chat(let r), .big(let r): return r
+            default: return nil
             }
         }
     }
@@ -71,6 +92,67 @@ enum SideList {
             if !shut { out += apps.map(Item.app) }
         }
         return out
+    }
+
+    /// Classic always shows this many of the latest chats, so a morning doesn't start with an empty list…
+    static let least = 3
+    /// …and never more than this many just because they moved today, so a busy day stays a short list.
+    static let most = 6
+
+    /// Classic's list (owner's pick 2027-01-01; the Mac's is classicList in app/src/shared/side.ts, keep in step): your
+    /// pins, then the latest chats, as big rows; everything else behind one line, and the Apps behind another. A chat
+    /// with something for you always shows, and so does the open one, unless the rest is out: then it stays where you
+    /// tapped it.
+    static func classic(rows: [SideRow], apps: [Apps.BotApp], waits: (SideRow) -> Bool, open: String?, restOut: Bool, appsOut: Bool, now: Double = TaskSections.ms()) -> [Item] {
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: now / 1000)).timeIntervalSince1970 * 1000
+        var pins: [SideRow] = []
+        var latest: [SideRow] = []
+        var rest: [SideRow] = []
+        var at = 0
+        for row in rows {
+            guard row.pinnedAt == nil else {
+                pins.append(row)
+                continue
+            }
+            let recent = at < least || (at < most && row.lastActivity >= today)
+            at += 1
+            if recent || waits(row) || (row.id == open && !restOut) { latest.append(row) } else { rest.append(row) }
+        }
+        var out: [Item] = pins.map(Item.big)
+        var gaps = 0
+        func gap() {
+            guard !out.isEmpty else { return }
+            out.append(.gap(gaps))
+            gaps += 1
+        }
+        if !latest.isEmpty {
+            gap()
+            out += latest.map(Item.big)
+        }
+        guard !rest.isEmpty || !apps.isEmpty else { return out }
+        gap()
+        if !rest.isEmpty {
+            out.append(.rest(count: rest.count, out: restOut))
+            if restOut { out += rest.map(Item.chat) }
+        }
+        if !apps.isEmpty {
+            out.append(.apps(count: apps.count, out: appsOut))
+            if appsOut { out += apps.map(Item.app) }
+        }
+        return out
+    }
+
+    /// What a new chat's last line says before anybody spoke (the server's own words), which is nothing to show.
+    private static let unsaid: Set<String> = ["Nothing running", "No threads yet"]
+
+    /// What stands under a name in Classic: why it can't go on, else what it asks you, else its last words, else what it
+    /// is for. Never what it is doing right now: that changes every few seconds, and a list that keeps moving is hard
+    /// to leave alone.
+    static func words(blocked: String?, asks: String?, last: String, about: String?) -> String {
+        if let blocked { return blocked }
+        if let asks, !asks.isEmpty { return asks }
+        let said = unsaid.contains(last) ? "" : ReplyWords.line(last)
+        return said.isEmpty ? about ?? "" : said
     }
 
     /// The folded sections as they are kept on the phone: names joined by commas.
@@ -121,6 +203,16 @@ enum RecentChats {
     static func save(_ list: [String], _ defaults: UserDefaults = .standard) { defaults.set(list, forKey: key) }
 }
 
+/// How the sidebar looks, picked in Settings and kept on this phone. Classic: your pins and the latest chats as big rows
+/// with their last words. Compact: every chat on one line, in sections.
+enum SideStyle: String, CaseIterable, Identifiable {
+    case classic, compact
+
+    static let key = "surfers.sideStyle"
+    var id: String { rawValue }
+    var word: String { self == .classic ? "Classic" : "Compact" }
+}
+
 /// The sidebar's sizes. A row is one line: a 32pt face 20pt from the edge, 12pt, the name. Its foot's round buttons
 /// have their middles under the faces' middles.
 enum SideLook {
@@ -136,7 +228,21 @@ enum SideLook {
     static let radius: CGFloat = 16
     static let circle: CGFloat = 44
     /// From the edge to the foot's round buttons: their middles then sit under the faces' middles.
-    static var foot: CGFloat { side + face / 2 - circle / 2 }
+    static func foot(_ style: SideStyle) -> CGFloat { side + column(style) / 2 - circle / 2 }
+    /// How wide the faces' column is. In Classic the small faces of the rest have their middles under the big ones.
+    static func column(_ style: SideStyle) -> CGFloat { style == .classic ? bigFace : face }
+    /// From the edge to where the names start.
+    static func names(_ style: SideStyle) -> CGFloat { side + column(style) + (style == .classic ? bigGap : gap) }
+
+    // Classic's big rows.
+    static let bigRow: CGFloat = 72
+    static let bigFace: CGFloat = 48
+    static let bigGap: CGFloat = 14
+    static let bigRadius: CGFloat = 20
+    /// Between two big rows, and what a section adds to it.
+    static let apart: CGFloat = 8
+    static let section: CGFloat = 20
+
     /// How much of the chat stays in view beside the open sidebar.
     static let peek: CGFloat = 92
 

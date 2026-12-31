@@ -1631,6 +1631,11 @@ enum Words {
         return agents.first { $0.id == key }?.label ?? (key.prefix(1).uppercased() + key.dropFirst())
     }
 
+    /// Why a crew member's messages wait, on one line.
+    static func blocked(_ b: AgentBlock) -> String {
+        b.why == "off" ? "Connect an AI" : "\(agent(b.agent)) hit its usage limit"
+    }
+
     /// The models to offer in menus (same as menuModels on the Mac).
     static func menuModels(_ list: [AgentModel]) -> [AgentModel] {
         list.filter { $0.older != true }
