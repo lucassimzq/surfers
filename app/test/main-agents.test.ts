@@ -112,7 +112,7 @@ describe('Codex (ChatGPT)', { timeout: 30000 }, () => {
     expect(stepOf({ type: 'commandExecution', command: 'npm test', commandActions: [] })?.text).toBe('Ran npm test');
     expect(stepOf({ type: 'commandExecution', command: 'cat a/b.ts', commandActions: [{ type: 'read', name: 'a/b.ts' }] })?.text).toBe('Read b.ts');
     expect(stepOf({ type: 'fileChange', changes: [{ path: '/x/a.ts' }, { path: '/x/b.ts' }] })?.text).toBe('Edited a.ts, b.ts');
-    expect(stepOf({ type: 'mcpToolCall', server: 'surfers', tool: 'remember', arguments: {} })?.text).toBe('Saved a note to memory');
+    expect(stepOf({ type: 'mcpToolCall', server: 'surfers', tool: 'remember', arguments: {} })).toBeNull();
     expect(stepOf({ type: 'agentMessage', text: 'hi' })).toBeNull();
   });
 
@@ -134,7 +134,7 @@ describe('Codex (ChatGPT)', { timeout: 30000 }, () => {
     expect(r.asked[0].input.command).toBe('rm -rf build');
     expect(r.asked[1].input.file_path).toBe('/etc/hosts');
     expect(r.thoughts).toEqual(['Looking at the build folder']);
-    expect(r.steps).toEqual(['Saved a note to memory', 'Ran rm -rf build', 'Edited hosts']);
+    expect(r.steps).toEqual(['Ran rm -rf build', 'Edited hosts']);
     const log = readLog(logFile);
     expect(log.env).toEqual({ CODEX_HOME: host.home, OPENAI_API_KEY: null, TMPDIR: '/scratch/t1' });
     expect(log.args.at(-1)).toBe('app-server');
@@ -227,7 +227,7 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     expect(r.thoughts).toEqual(['Thinking it over']);
     expect(r.asked.map((a) => a.name)).toEqual(['Bash', 'Edit']); // its own remember tool was never asked about
     expect(r.saved).toEqual(['remember this']);
-    expect(r.steps).toEqual(['Saved a note to memory', 'Ran npm test', 'Edited hosts']);
+    expect(r.steps).toEqual(['Ran npm test', 'Edited hosts']);
     const log = readLog(logFile);
     expect(log.args).toEqual(['agent', '--model', 'grok-4.6', 'stdio']);
     expect(log.env.XAI_API_KEY).toBeNull(); // not your shell's key: Grok uses its own sign-in

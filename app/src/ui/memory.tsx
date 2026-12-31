@@ -1,9 +1,9 @@
 import { isMac } from './platform';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { MemoryFile, MemoryFileView, Note, Project, SortedFile } from '../shared/types';
+import type { MemoryChangeView, MemoryFile, MemoryFileView, Note, Project, SortedFile } from '../shared/types';
 import { SHARED_MEMORY, WAS_FOR } from '../shared/types';
 import { cleanPath, libraryOf, memoryTree } from '../shared/memory';
-import { clip } from '../shared/format';
+import { clip, dayMonthOf, sameDay, timeOf } from '../shared/format';
 import { AppAvatar } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -19,6 +19,8 @@ import { editNext, useScrollbarWidth } from './views';
  */
 
 const UNSORTED = 'unsorted';
+/** What was added, changed and removed. The chats don't say it, so it is the first row here. */
+const RECENT = 'recent';
 const libName = (shared: boolean) => (shared ? 'Shared by all crew' : 'This crew member');
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -230,6 +232,12 @@ export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
   );
   return (
     <div className="pn-list">
+      <div className="pn-grp">
+        <button className="pn-row pn-file" aria-current={current === RECENT ? 'true' : undefined} onClick={() => onOpen(RECENT)}>
+          <Icon name="clock" size={15} />
+          <span className="pn-file-name">Recent changes</span>
+        </button>
+      </div>
       {group(false, tree.project)}
       {group(true, tree.shared)}
       {tree.unsorted.length > 0 && (
@@ -282,7 +290,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
   }, [want?.n]);
   const open = all.find((f) => f.id === sel);
   // A file just made may not be in the state yet: until it is, the screen shows the first one, and keeps the choice.
-  const current = sel === UNSORTED && tree.unsorted.length ? UNSORTED : open ? open.id : tree.unsorted.length ? UNSORTED : all[0]?.id || '';
+  const current = sel === RECENT ? RECENT : sel === UNSORTED && tree.unsorted.length ? UNSORTED : open ? open.id : tree.unsorted.length ? UNSORTED : all[0]?.id || '';
 
   // Notes an agent saved since you last looked keep their New tag while the file is open; opening it clears it on the Mac.
   const fresh = useRef<Set<string>>(new Set());
@@ -292,7 +300,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
     fresh.current = new Set();
   }
   useEffect(() => onCurrent?.(current), [current]);
-  const openNotes = current === UNSORTED ? tree.unsorted : current ? lib.notesOf(current) : [];
+  const openNotes = current === RECENT ? [] : current === UNSORTED ? tree.unsorted : current ? lib.notesOf(current) : [];
   for (const n of openNotes) if (n.unseen) fresh.current.add(n.id);
   const openUnseen = current === UNSORTED ? openNotes.some((n) => n.unseen) : !!open && (open.unseen || openNotes.some((n) => n.unseen));
   useEffect(() => {
@@ -397,6 +405,10 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
   return (
     <div className="mem">
       <nav className="mem-tree" aria-label="Memory files">
+        <button className="mem-item" aria-current={current === RECENT ? 'true' : undefined} onClick={() => setSel(RECENT)}>
+          <Icon name="clock" size={15} />
+          <span className="mem-item-name">Recent changes</span>
+        </button>
         {group(false, tree.project)}
         {group(true, tree.shared)}
         {tree.unsorted.length > 0 && (
@@ -419,6 +431,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             {/* Shown when the sheet narrows under 480px and .mem-tree hides, so + New, Export and file actions stay reachable. */}
             <div className="mem-narrow-bar">
               <button className="linkbtn" onClick={() => setAdding({ shared: false, folder: '' })}>+ New</button>
+              <button className="linkbtn mem-narrow-recent" aria-current={current === RECENT ? 'true' : undefined} onClick={() => setSel(RECENT)}>Recent changes</button>
               <button className="linkbtn" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportMd()}>{exporting ? 'Exporting…' : 'Export'}</button>
               <span className="mem-narrow-sp" />
               {open && (
@@ -446,7 +459,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
                 <PathField value={open.path} placeholder="folder/name.md" depth={0} onCancel={() => setRenaming(null)} onSave={(path) => renameFile(open, path)} />
               </div>
             )}
-            {tip && (
+            {tip && current !== RECENT && (
               <div className="tip-card" role="note" data-tip-id="memory" style={{ maxWidth: 'none', marginBottom: 18 }}>
                 <AppAvatar size={36} />
                 <div>
@@ -455,7 +468,9 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
                 </div>
               </div>
             )}
-            {current === UNSORTED ? (
+            {current === RECENT ? (
+              <Recent key={project.id} ctx={ctx} project={project} />
+            ) : current === UNSORTED ? (
               <Unsorted ctx={ctx} project={project} notes={tree.unsorted} sort={tree.sort} editing={editing} setEditing={setEditing} isNew={(n) => fresh.current.has(n.id)} />
             ) : open ? (
               <FileView ctx={ctx} project={project} f={open} notes={openNotes} editing={editing} setEditing={setEditing} isNew={(n) => fresh.current.has(n.id)} />
@@ -468,7 +483,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             )}
           </div>
         </div>
-        {open && (
+        {open && current !== RECENT && (
           <div className="dock">
             <Composer key={open.id} placeholder={`Add to ${open.path}`} draftKey={'note:' + open.id} onSend={(text) => ctx.run(() => api('POST', `/api/memory/files/${open.id}/notes`, { text }))} />
           </div>
@@ -541,6 +556,76 @@ function FileView({ ctx, project, f, notes, editing, setEditing, isNew }: {
         <p className="muted mem-none">No notes yet. Add one below, or ask the agent to remember something here.</p>
       )}
       {f.shared && !f.replaced && <p className="mem-quiet mem-foot">Every crew member sees this file. {project.name} is one of them.</p>}
+    </>
+  );
+}
+
+const DONE = { saved: 'Added', updated: 'Changed', removed: 'Removed' } as const;
+/** Changes shown at first, and how many more each press adds. */
+const PAGE = 30;
+
+/** "Added to design/rules.md · Fix login · 14:02", or with the day when it wasn't today. */
+function changeLine(c: MemoryChangeView): string {
+  const file = c.path ? `${c.kind === 'saved' ? ' to' : c.kind === 'removed' ? ' from' : ' in'} ${c.shared ? 'shared ' : ''}${c.path}` : '';
+  const who = c.from.replace(/^From /, '').replace(/, \d{1,2} \p{L}+\.?$/u, '');
+  const when = sameDay(c.at, Date.now()) ? timeOf(c.at) : `${dayMonthOf(c.at)}, ${timeOf(c.at)}`;
+  return [DONE[c.kind] + file, who === 'chat' ? 'From the chat' : who, when].filter(Boolean).join(' · ');
+}
+
+/** What was added to, changed in and removed from memory, newest first, each with Undo and Edit. */
+function Recent({ ctx, project }: { ctx: Ctx; project: Project }) {
+  const [list, setList] = useState<MemoryChangeView[] | null>(null);
+  const [failed, setFailed] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  const [editing, setEditing] = useState('');
+  const [busy, setBusy] = useState('');
+  const load = () =>
+    api<{ changes: MemoryChangeView[] }>('GET', `/api/projects/${project.id}/memory/changes`).then(
+      (r) => (setList(r.changes), setFailed('')),
+      (e) => setFailed((e as Error).message),
+    );
+  // The notes are a new list whenever one changed: what an agent does while this is open shows by itself.
+  useEffect(() => void load(), [ctx.snap.notes, project.id]);
+  const undo = async (c: MemoryChangeView) => {
+    if (busy) return;
+    setBusy(c.id);
+    await ctx.run(() => api('POST', `/api/memory/changes/${c.id}/undo`));
+    await load();
+    setBusy('');
+  };
+  return (
+    <>
+      <div className="mem-where">{project.name}</div>
+      <h2 className="mem-title">Recent changes</h2>
+      <p className="mem-sum">Memory looks after itself. This is what went in, changed or came out, in case one is wrong.</p>
+      {failed && !list ? (
+        <p className="muted mem-none" role="alert">Couldn’t load the changes: {failed} <button className="linkbtn" onClick={() => void load()}>Try again</button></p>
+      ) : !list ? null : !list.length ? (
+        <p className="muted mem-none">Nothing yet. What gets added, changed or removed from now on shows here.</p>
+      ) : (
+        <div className="mem-notes">
+          {list.slice(0, shown).map((c) => {
+            const n = editing === c.id ? ctx.snap.notes.find((x) => x.id === c.noteId) : undefined;
+            if (n) return <NoteEditor key={c.id} ctx={ctx} n={n} onDone={() => setEditing('')} />;
+            return (
+              <div key={c.id} className={'note mem-change' + (c.undone ? ' undone' : '')} data-change={c.kind}>
+                <div>
+                  <span>{c.text}</span>
+                  {c.was && <span className="note-was">Was <s>{c.was}</s></span>}
+                  <small>{c.undone ? 'Undone · ' : ''}{changeLine(c)}</small>
+                </div>
+                {(c.canEdit || c.canUndo) && (
+                  <span className="answers">
+                    {c.canEdit && <button className="btn small quiet" onClick={() => setEditing(c.id)}>Edit</button>}
+                    {c.canUndo && <button className="btn small quiet" disabled={busy === c.id} onClick={() => void undo(c)}>Undo</button>}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          {list.length > shown && <button className="btn quiet mem-older" onClick={() => setShown((s) => s + PAGE)}>Show older</button>}
+        </div>
+      )}
     </>
   );
 }

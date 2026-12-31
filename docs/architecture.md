@@ -74,6 +74,7 @@ Everything else is plain git, which is why the host barely matters.
 - Sessions start with a one-line index of the files (path and summary); agents decide which to open with `read_memory`, and find things with `search_memory`. Nobody sets when a file loads.
 - The lead attaches the files a task needs with `start_task`'s `memory`; those load in full into the task's prompt.
 - A finishing task's notes go straight into the file it names, marked New.
+- Every save, change and removal is kept in `memory-changes.json` next to the state (`memory-log.ts`), for Recent changes and Undo. It is not in the state, so it is only sent when that screen asks. Memory lines of older chats moved there.
 
 ### State
 

@@ -786,8 +786,6 @@ struct MessageRow: View {
             }
         case "run":
             if let run = message.run { RunBlock(run: run, notes: notes, jobs: jobs.compactMap { $0.app?.job }, liveLabel: runLabel) }
-        case "memory":
-            if message.memory != nil { MemoryLine(message: message) }
         case "data":
             if message.dataChange != nil { DataLine(message: message) }
         case "artifact":
@@ -2343,45 +2341,6 @@ enum Stamp {
         let time = d.formatted(date: .omitted, time: .shortened)
         if Calendar.current.isDate(d, inSameDayAs: now) { return time }
         return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
-    }
-}
-
-/// "Saved to memory: …" where an agent saved, changed or removed a note, with Edit and Undo. Same as the Mac.
-@MainActor
-struct MemoryLine: View {
-    @Environment(AppStore.self) private var store
-    let message: Message
-    @State private var editing: Note?
-
-    var body: some View {
-        if let c = message.memory {
-            let note = store.live.notes.first { $0.id == c.noteId }
-            let head = c.undone == true
-                ? (c.kind == "saved" ? "Undone, not in memory" : c.kind == "updated" ? "Undone, memory says" : "Undone, back in memory")
-                : (c.kind == "saved" ? "Saved to memory" : c.kind == "updated" ? "Updated memory" : "Removed from memory")
-            let words = c.undone == true && c.kind == "updated" ? (c.was ?? c.text) : c.text
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "bookmark").font(.caption).foregroundStyle(Theme.ink3)
-                    (Text(head + ": ").foregroundStyle(Theme.ink2) + Text(words).fontWeight(c.undone == true ? .regular : .semibold).foregroundStyle(c.undone == true ? Theme.ink2 : Theme.ink))
-                        .font(.footnote)
-                }
-                if c.undone != true {
-                    HStack(spacing: 14) {
-                        if c.kind != "removed", let note { Button("Edit") { editing = note } }
-                        if c.kind != "updated" || note != nil {
-                            Button("Undo") { Task { @MainActor in await store.undoMemory(message) } }
-                        }
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Theme.ink2)
-                    .buttonStyle(.plain)
-                    .padding(.leading, 20)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .sheet(item: $editing) { note in NoteEditSheet(note: note) }
-        }
     }
 }
 

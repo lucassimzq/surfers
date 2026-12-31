@@ -1,8 +1,10 @@
 import { z } from 'zod';
-import type { MemoryChange, MemoryFile, Note, Project, Snapshot, SortedFile, Task } from '../shared/types.js';
+import type { MemoryChange, MemoryChangeView, MemoryFile, Note, Project, Snapshot, SortedFile, Task } from '../shared/types.js';
 import { SHARED_MEMORY } from '../shared/types.js';
 import { cleanPath, fileMarkdown, libraryOf, memoryTree, titleFromPath, type Library } from '../shared/memory.js';
 import type { ToolSpec } from './engine.js';
+import { looksSecret } from './looks-secret.js';
+import { MemoryLog } from './memory-log.js';
 import { HttpError, newId } from './store.js';
 import { MAC } from './platform.js';
 
@@ -29,6 +31,62 @@ const wordsOf = (text: string) => new Set(text.toLowerCase().split(/[^\p{L}\p{N}
  */
 const SAID_AGAIN = 0.65;
 
+/** From here up a note is close enough to show the agent, which then decides whether its new one takes that one's place. */
+const CLOSE = 0.45;
+/** At most this many close notes are shown. */
+const CLOSE_MAX = 3;
+
+/** Names in a note: words with a capital that don't start a sentence. */
+const namesIn = (text: string) => new Set([...text.matchAll(/(?<=[^\s.!?:]\s+["“'(]?)\p{Lu}[\p{L}\p{N}_]+/gu)].map((m) => m[0].toLowerCase()));
+
+/**
+ * The same sentence about somebody or something else: each names what the other doesn't ("Acme said no", "Globex said
+ * no"). Those are two facts, however alike their words are.
+ */
+export function otherSubject(a: string, b: string): boolean {
+  const lacks = (x: string, y: string) => {
+    const words = wordsOf(y);
+    return [...namesIn(x)].some((n) => !words.has(n) && !words.has(n.replace(/s$/, '')));
+  };
+  return lacks(a, b) && lacks(b, a);
+}
+
+/**
+ * A note the owner said, wrote or decided. Only something newer they said replaces or removes it. Notes from before
+ * `yours` was kept go by where they came from and whether they name the owner.
+ */
+export function isYours(n: Pick<Note, 'yours' | 'source' | 'text'>): boolean {
+  return !!n.yours || n.source === 'From you' || (n.yours === undefined && /^From chat\b/.test(n.source)) || /\bowner(?:['’]s)?\b/i.test(n.text);
+}
+
+/** How many notes use each word worth naming a file by. `written` gets each word as it was first written. */
+function countWords(list: Note[], written?: Map<string, string>): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const x of list) {
+    const once = new Set<string>();
+    for (const w of x.text.split(/[^\p{L}\p{N}_-]+/u)) {
+      const key = w.toLowerCase().replace(/^-+|-+$/g, '').replace(/s$/, '');
+      if (key.length < 4 || key.length > 24 || /\d/.test(key) || PLAIN.has(key) || PLAIN.has(w.toLowerCase())) continue;
+      once.add(key);
+      if (written && !written.has(key)) written.set(key, /^\p{Lu}\p{Ll}/u.test(w) ? w.toLowerCase() : w);
+    }
+    for (const k of once) n.set(k, (n.get(k) || 0) + 1);
+  }
+  return n;
+}
+
+export const SECRET_NOTE = 'That looks like a password or a key, and memory is plain text, so it isn’t kept there. Take the secret out and save the rest.';
+
+/** Thrown when an agent tries to save a secret, so the chat can say that is why. */
+export class SecretNote extends Error {
+  constructor() {
+    super('Not saved: that looks like a password, key or other secret, and memory never keeps those. Save it without the secret, or leave it. If the owner asked for it, tell them it was not saved and why, without repeating the secret.');
+  }
+}
+
+/** Common words that say nothing about what a file holds. */
+const PLAIN = new Set('about after again also always because been before being between both cannot could does each every from have into itself just keep kept like make made more most must need never note only other over same should since some such than that their them then there these they this those through under until used uses using very want wants what when where which while will with without your owner surfers'.split(' '));
+
 /** "shared:git/rules.md" or "shared/git/rules.md" names a shared file; anything else, the project's (or shared, if only there). */
 function splitRef(ref: unknown, library?: unknown): { path: string | null; shared?: boolean } {
   let raw = String(ref ?? '').trim();
@@ -45,6 +103,19 @@ const libWord = (f: MemoryFile) => (f.projectId === SHARED_MEMORY ? 'shared' : '
 const fileRef = (f: MemoryFile) => `${libWord(f)} · ${f.path}`;
 const day = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
+/** Something the owner asked to have remembered or forgotten that didn't happen. No words when they held a secret. */
+export interface UnsavedNote {
+  kind: 'remember' | 'forget';
+  text: string;
+  secret?: boolean;
+}
+
+/** What the chat says about it. */
+export function unsavedLine(u: UnsavedNote): string {
+  if (u.secret) return 'Not saved to memory: it looks like a password or a key.';
+  return u.kind === 'forget' ? 'Couldn’t remove that note from memory. You can delete it on the Memory screen.' : `Couldn’t save this to memory: “${short(u.text, 140)}”. Ask again, or add it on the Memory screen.`;
+}
+
 export interface FileInput {
   path?: string;
   shared?: boolean;
@@ -53,7 +124,7 @@ export interface FileInput {
 }
 
 export class MemoryLibrary {
-  constructor(private data: () => Snapshot, private changed: () => void) {}
+  constructor(private data: () => Snapshot, private changed: () => void, readonly log: MemoryLog = new MemoryLog()) {}
 
   private get files(): MemoryFile[] {
     const d = this.data();
@@ -93,22 +164,33 @@ export class MemoryLibrary {
   }
 
   /**
-   * The note in a file that these words say again: most of its own words are in them, a rare one (a test's name) counting
-   * for more than one that is in every note. Very short notes are left out: their few words turn up by chance.
+   * Notes that these words say again, wholly or partly, closest first: how much of each one's own words are in them, a
+   * rare one (a test's name) counting for more than one that is in every note. Very short notes are left out: their few
+   * words turn up by chance.
    */
-  saidBefore(file: MemoryFile, text: string, except?: string): Note | undefined {
-    const all = this.data().notes.filter((n) => n.projectId === file.projectId && n.id !== except).map((n) => ({ n, words: wordsOf(n.text) }));
+  private alike(pool: Note[], text: string, min: number, except?: string): Note[] {
+    const all = pool.filter((n) => n.id !== except).map((n) => ({ n, words: wordsOf(n.text) }));
     const seen = new Map<string, number>();
     for (const { words } of all) for (const w of words) seen.set(w, (seen.get(w) || 0) + 1);
     const weight = (words: Iterable<string>) => [...words].reduce((sum, w) => sum + Math.log((all.length + 1) / ((seen.get(w) || 0) + 1)) + 0.1, 0);
     const now = wordsOf(text);
-    let best: { n: Note; share: number } | undefined;
-    for (const { n, words } of all) {
-      if (n.fileId !== file.id || words.size < 8) continue;
-      const share = weight([...words].filter((w) => now.has(w))) / weight(words);
-      if (share >= SAID_AGAIN && share > (best?.share ?? 0)) best = { n, share };
-    }
-    return best?.n;
+    return all
+      .filter(({ words }) => words.size >= 8)
+      .map(({ n, words }) => ({ n, share: weight([...words].filter((w) => now.has(w))) / weight(words) }))
+      .filter((x) => x.share >= min)
+      .sort((x, y) => y.share - x.share)
+      .map((x) => x.n);
+  }
+
+  /** The note in a file that these words say again. Never one about something else (otherSubject). */
+  saidBefore(file: MemoryFile, text: string, except?: string): Note | undefined {
+    const own = this.data().notes.filter((n) => n.projectId === file.projectId);
+    return this.alike(own, text, SAID_AGAIN, except).find((n) => n.fileId === file.id && !otherSubject(n.text, text));
+  }
+
+  /** Close notes anywhere this project sees, for the agent that just saved one: it may repeat or correct them. */
+  close(projectId: string, text: string, except?: string): Note[] {
+    return this.alike(this.data().notes.filter((n) => n.projectId === projectId || n.projectId === SHARED_MEMORY), text, CLOSE, except).slice(0, CLOSE_MAX);
   }
 
   /** A note this project may change: one of its own, or one in the shared library. Ids may come in brackets. */
@@ -236,6 +318,7 @@ export class MemoryLibrary {
     const f = this.file(fileId);
     const words = text.trim();
     if (!words) throw new HttpError(400, 'Type a note first');
+    if (looksSecret(words)) throw new HttpError(400, SECRET_NOTE);
     const same = this.same(f.projectId, words);
     if (same) throw new HttpError(409, 'That’s already in memory');
     const n: Note = { id: newId('n'), projectId: f.projectId, fileId: f.id, text: words, source, status: 'kept', at: Date.now(), ...(unseen ? { unseen: true } : {}) };
@@ -265,9 +348,132 @@ export class MemoryLibrary {
   dropProject(projectId: string): void {
     const d = this.data();
     d.memoryFiles = this.files.filter((f) => f.projectId !== projectId);
+    this.log.dropProject(projectId);
+  }
+
+  // ---------- recent changes ----------
+
+  private record(at: { projectId: string; taskId?: string }, from: string, c: MemoryChange): void {
+    this.log.add({ ...c, id: newId('mc'), projectId: at.projectId, ...(at.taskId ? { taskId: at.taskId } : {}), from, at: Date.now() });
+  }
+
+  private where(f?: MemoryFile): Pick<MemoryChange, 'path' | 'shared'> {
+    return f ? { path: f.path, ...(f.projectId === SHARED_MEMORY ? { shared: true } : {}) } : {};
+  }
+
+  private fileOfNote(n: Note): MemoryFile | undefined {
+    return n.fileId ? this.files.find((f) => f.id === n.fileId) : undefined;
+  }
+
+  /** What changed in a project's memory and in the shared library, newest first. */
+  changes(projectId: string): MemoryChangeView[] {
+    const notes = new Map(this.data().notes.map((n) => [n.id, n]));
+    return this.log
+      .all()
+      .filter((e) => e.projectId === projectId || e.shared)
+      .map(({ before: _b, removed: _r, newFile: _f, ...e }) => {
+        const n = notes.get(e.noteId);
+        const asLeft = !!n && n.text === e.text;
+        return { ...e, canUndo: !e.undone && (e.kind === 'removed' ? !n : asLeft), canEdit: !e.undone && e.kind !== 'removed' && asLeft };
+      })
+      .reverse();
+  }
+
+  /** Undo in Recent changes: takes a save, change or removal back. What you put back is yours: agents leave it alone. */
+  undo(id: string): void {
+    const e = this.log.get(id);
+    if (!e) throw new HttpError(404, 'Nothing to undo');
+    if (e.undone) return;
+    const d = this.data();
+    const n = d.notes.find((x) => x.id === e.noteId);
+    const known = (fileId?: string) => !!fileId && this.files.some((f) => f.id === fileId);
+    if (e.kind !== 'removed' && n && n.text !== e.text) throw new HttpError(409, 'That note has changed again since. Undo the newer change first.');
+    if (e.kind === 'saved') {
+      d.notes = d.notes.filter((x) => x.id !== e.noteId);
+      // A file the agent made for this note goes too, if nothing else went into it since.
+      if (e.newFile && known(e.newFile) && !this.notesOf(e.newFile).length) this.deleteFile(e.newFile);
+    } else if (e.kind === 'updated') {
+      if (!n) throw new HttpError(409, 'That note was deleted since');
+      // Back in its place too, unless that file is gone.
+      if (e.before && (!e.before.fileId || known(e.before.fileId))) Object.assign(n, { fileId: e.before.fileId, projectId: e.before.projectId, source: e.before.source, at: e.before.at });
+      n.text = e.before?.text || e.was || n.text;
+      delete n.was;
+      delete n.changedAt;
+      Object.assign(n, { unseen: false, yours: true });
+    } else if (!n && e.removed) {
+      const back: Note = { ...e.removed, unseen: false, yours: true };
+      // Its file was deleted since: it comes back among the project's older notes.
+      if (back.fileId && !known(back.fileId)) {
+        delete back.fileId;
+        if (back.projectId === SHARED_MEMORY) back.projectId = d.projects.some((p) => p.id === e.projectId) ? e.projectId : back.projectId;
+      }
+      d.notes.push(back);
+    }
+    e.undone = true;
+    this.log.save();
+    this.changed();
+  }
+
+  /** You deleted a note on the Memory screen. It can be put back from Recent changes. */
+  removeByYou(id: string): void {
+    const n = this.data().notes.find((x) => x.id === id);
+    if (n) this.remove(n, { projectId: n.projectId }, 'You');
+  }
+
+  private remove(n: Note, at: { projectId: string; taskId?: string }, from: string): void {
+    const d = this.data();
+    this.record(at, from, { kind: 'removed', noteId: n.id, text: n.text, removed: { ...n }, ...this.where(this.fileOfNote(n)) });
+    d.notes = d.notes.filter((x) => x.id !== n.id);
+    this.changed();
+  }
+
+  /** New words for a note, with the old ones shown on Memory for a day and kept in Recent changes. */
+  private change(n: Note, a: { text: string; source: string; to?: MemoryFile; yours?: boolean }, at: { projectId: string; taskId?: string }): void {
+    const before = { ...n };
+    if (a.to) Object.assign(n, { fileId: a.to.id, projectId: a.to.projectId });
+    Object.assign(n, { text: a.text, was: before.text, changedAt: Date.now(), unseen: true, status: 'kept', source: a.source, ...(a.yours ? { yours: true } : {}) });
+    const f = this.fileOfNote(n);
+    if (f) Object.assign(f, { unseen: true, updatedAt: Date.now() });
+    this.record(at, a.source, { kind: 'updated', noteId: n.id, text: a.text, was: before.text, before, ...this.where(f) });
+    this.changed();
   }
 
   // ---------- what sessions get ----------
+
+  private hints = new Map<string, { of: string; words: string }>();
+  private counts = new Map<string, { of: string; n: Map<string, number> }>();
+
+  /**
+   * What a file's index line says it holds. A file a finished task made has only its title as a summary ("Daemon"),
+   * which tells no session when to open it: that one adds the words its notes keep coming back to.
+   */
+  private about(f: MemoryFile, notes: Note[]): string {
+    const bare = !f.summary || [f.title, titleFromPath(f.path)].some((t) => noteKey(t) === noteKey(f.summary));
+    if (!bare) return f.summary;
+    const of = notes.map((n) => n.id + (n.changedAt || '')).join() + f.title;
+    let hint = this.hints.get(f.id);
+    if (hint?.of !== of) this.hints.set(f.id, (hint = { of, words: this.topWords(f, notes) }));
+    return hint.words ? `${f.title}: ${hint.words}` : f.title;
+  }
+
+  /** The words most of a file's notes use and other files don't, as they are written there. */
+  private topWords(f: MemoryFile, notes: Note[]): string {
+    const own = this.data().notes.filter((n) => n.projectId === f.projectId);
+    // How many of the library's notes use each word, counted once for all its files.
+    const of = own.length + ':' + own.at(-1)?.id;
+    let all = this.counts.get(f.projectId);
+    if (all?.of !== of) this.counts.set(f.projectId, (all = { of, n: countWords(own) }));
+    const written = new Map<string, string>();
+    const here = countWords(notes, written);
+    const inFile = new Set([...wordsOf(f.path), ...wordsOf(f.title)]);
+    return [...here]
+      .filter(([w, n]) => !inFile.has(w) && (n > 1 || notes.length < 4))
+      .map(([w, n]) => ({ w, score: n * Math.log(1 + own.length / (all!.n.get(w) || 1)) }))
+      .sort((x, y) => y.score - x.score || x.w.localeCompare(y.w))
+      .slice(0, 8)
+      .map((x) => written.get(x.w))
+      .join(', ');
+  }
 
   /**
    * The memory part of a lead's or task's prompt: for a task, the files the lead attached in full; then one line
@@ -286,7 +492,7 @@ export class MemoryLibrary {
     const blocks = full.map((f) => `${f.title} (${fileRef(f)}, attached by the lead):\n${notes(f)}`);
     const index = [...lib.own, ...lib.shared].map((f) => {
       if (lib.replaced.has(f.id)) return `- ${fileRef(f)}: replaced here by this project's ${f.path}`;
-      return `- ${fileRef(f)}: ${f.summary || f.title}${full.includes(f) ? ' (in full above)' : ''}`;
+      return `- ${fileRef(f)}: ${this.about(f, lib.notesOf(f.id))}${full.includes(f) ? ' (in full above)' : ''}`;
     });
     const parts = [
       "Memory: the owner's library of short files, kept across sessions. Ids in brackets are for remember (replaces) and forget; never show ids to the owner.",
@@ -325,48 +531,77 @@ export class MemoryLibrary {
   /**
    * Saves a note into the file at path (making the file when summary is given), or, without a path, among the older notes.
    * `fold`: these are a finished task's notes, saved without anyone looking. One that says an older note of its file again
-   * takes its place (Memory shows the old words for a day), so a file doesn't grow by the same fact with every task.
-   * Never in place of your own words, or of a note about what you decided.
+   * takes its place, so a file doesn't grow by the same fact with every task; `replaces` names the note it corrects.
+   * Never in place of your own words, or of a note about what you decided. Every save is in Recent changes.
    */
-  save(p: Project, a: { text: string; path?: string; library?: string; summary?: string; title?: string; source: string; unseen?: boolean; fold?: boolean }): { note: Note; file?: MemoryFile; made?: boolean } {
+  save(
+    p: Project,
+    a: { text: string; path?: string; library?: string; summary?: string; title?: string; source: string; sharedSource?: string; taskId?: string; unseen?: boolean; fold?: boolean; replaces?: string; yours?: boolean },
+  ): { note: Note; file?: MemoryFile; made?: boolean } {
     const text = a.text.trim();
+    if ([text, a.summary, a.title].some((x) => x && looksSecret(x))) throw new SecretNote();
     const d = this.data();
-    if (!a.path) {
-      const note: Note = { id: newId('n'), projectId: p.id, text, source: a.source, status: 'kept', at: Date.now(), ...(a.unseen ? { unseen: true } : {}) };
+    const at = { projectId: p.id, ...(a.taskId ? { taskId: a.taskId } : {}) };
+    const mark = { ...(a.unseen ? { unseen: true } : {}), ...(a.yours === undefined ? {} : { yours: a.yours }) };
+    const named = a.replaces ? this.visibleNote(p.id, a.replaces) : undefined;
+    const r = a.path ? splitRef(a.path, a.library) : undefined;
+    if (r && !r.path) throw new Error('That path has no name. Use one like design/rules.md.');
+    let file = r ? this.find(p.id, r.path!, r.shared) : undefined;
+    const old = named || (a.fold && file ? this.saidBefore(file, text) : undefined);
+    if (old && !isYours(old)) {
+      this.change(old, { text, source: a.source }, at);
+      return { note: old, file: this.fileOfNote(old) };
+    }
+    if (!r) {
+      const note: Note = { id: newId('n'), projectId: p.id, text, source: a.source, status: 'kept', at: Date.now(), ...mark };
       d.notes.push(note);
+      this.record(at, a.source, { kind: 'saved', noteId: note.id, text });
       this.changed();
       return { note };
     }
-    const r = splitRef(a.path, a.library);
-    if (!r.path) throw new Error('That path has no name. Use one like design/rules.md.');
-    let file = this.find(p.id, r.path, r.shared);
-    let made = false;
+    const made = !file;
     if (!file) {
       if (!short(a.summary, 200)) throw new Error(`There is no ${r.path} yet. Prefer a file already in the index; if none fits, call remember again with a one-line summary for the new file.`);
-      file = this.createFile(p.id, { path: r.path, shared: r.shared, summary: a.summary, title: a.title });
-      made = true;
+      file = this.createFile(p.id, { path: r.path!, shared: r.shared, summary: a.summary, title: a.title });
     }
-    const old = a.fold && !made ? this.saidBefore(file, text) : undefined;
-    const yours = !!old && (old.source === 'From you' || /^From chat\b/.test(old.source) || /\bowner\b/i.test(old.text));
-    let note: Note;
-    if (old && !yours) note = Object.assign(old, { text, was: old.text, changedAt: Date.now(), source: a.source, ...(a.unseen ? { unseen: true } : {}) });
-    else {
-      note = { id: newId('n'), projectId: file.projectId, fileId: file.id, text, source: a.source, status: 'kept', at: Date.now(), ...(a.unseen ? { unseen: true } : {}) };
-      d.notes.push(note);
-    }
+    const source = file.projectId === SHARED_MEMORY ? a.sharedSource || a.source : a.source;
+    const note: Note = { id: newId('n'), projectId: file.projectId, fileId: file.id, text, source, status: 'kept', at: Date.now(), ...mark };
+    d.notes.push(note);
     if (a.unseen) file.unseen = true;
     file.updatedAt = Date.now();
+    this.record(at, source, { kind: 'saved', noteId: note.id, text, ...this.where(file), ...(made ? { newFile: file.id } : {}) });
     this.changed();
     return { note, file, made };
   }
 
   // ---------- agent tools ----------
 
-  /** read_memory, search_memory, remember and forget, for leads, bots and tasks. Each save or removal shows as a line in that chat. */
-  tools(p: Project, t: Task | undefined, line: (c: MemoryChange) => void): ToolSpec[] {
+  /**
+   * read_memory, search_memory, remember and forget, for leads, bots and tasks. The chat shows none of it: the agent
+   * confirms what the owner asked for in its own words, and `unsaved` hears of anything they asked for that failed
+   * (and `saved` when it went through after all), so the app can tell them itself.
+   */
+  tools(p: Project, t: Task | undefined, heard: { unsaved?: (what: UnsavedNote) => void; saved?: (what: Pick<UnsavedNote, 'kind' | 'text'>) => void } = {}): ToolSpec[] {
     const source = (shared: boolean) => (shared ? `From ${p.name}${t ? ', ' + t.title : ''}` : t ? 'From ' + t.title : 'From chat') + ', ' + day();
-    const where = (f?: MemoryFile) => (f ? { path: f.path, ...(f.projectId === SHARED_MEMORY ? { shared: true } : {}) } : {});
-    const fileOfNote = (n: Note) => (n.fileId ? this.files.find((f) => f.id === n.fileId) : undefined);
+    const at = { projectId: p.id, ...(t ? { taskId: t.id } : {}) };
+    const fileOfNote = (n: Note) => this.fileOfNote(n);
+    const QUIET = 'The chat doesn’t show this. If the owner asked for it, confirm it in a few words of your own; if not, don’t bring it up.';
+    const YOURS = (n: Note) => `Left as it is: the owner said or decided this one themselves: "${n.text}" (id ${n.id}). Only something newer from them changes it: if they said so, call this again with asked true. Otherwise leave it.`;
+    const ASKED = 'true when the owner themselves asked for this or said it (in the chat, or quoted in your brief). false when it is your own idea.';
+    // A failure of something the owner asked for must reach them, whatever the agent goes on to say.
+    const guarded = (kind: UnsavedNote['kind'], run: (a: any) => Promise<string>) => async (a: any) => {
+      const text = String((kind === 'forget' ? a.id : a.text) || '').trim();
+      try {
+        const out = await run(a);
+        heard.saved?.({ kind, text });
+        return out;
+      } catch (e) {
+        const secret = e instanceof SecretNote;
+        if (a.asked === true) heard.unsaved?.({ kind, text: secret ? '' : text, ...(secret ? { secret } : {}) });
+        if (!secret && e instanceof Error) e.message += ' Nothing was changed. If you can’t fix this and the owner asked for it, tell them it wasn’t done.';
+        throw e;
+      }
+    };
     const listFiles = () => this.lib(p.id).used.map((f) => fileRef(f)).join(', ') || 'none yet';
     return [
       {
@@ -422,51 +657,58 @@ export class MemoryLibrary {
           library: z.enum(['project', 'shared']).optional().describe('project (default): this project\'s library. shared: every project\'s, for the owner\'s general preferences.'),
           summary: z.string().optional().describe('Only for a new file: one line on what the file holds, so later sessions can tell from the index whether to open it'),
           replaces: z.string().optional().describe('The id of the memory note this one changes, as shown in brackets'),
+          asked: z.boolean().optional().describe(ASKED),
         },
-        run: async (a) => {
+        run: guarded('remember', async (a) => {
           const text = String(a.text || '').trim();
           if (!text) throw new Error('Give the note some words');
+          if ([text, a.summary, a.title].some((x) => x && looksSecret(String(x)))) throw new SecretNote();
+          const yours: boolean | undefined = typeof a.asked === 'boolean' ? a.asked : undefined;
           if (a.replaces) {
             const n = this.visibleNote(p.id, a.replaces);
             if (!n) throw new Error(`No note ${a.replaces} in this project's memory. Check the ids in your memory, or search_memory.`);
-            if (noteKey(n.text) === noteKey(text)) return `Memory already says that: "${n.text}".`;
-            const was = n.text;
-            let f = fileOfNote(n);
+            if (noteKey(n.text) === noteKey(text) && !a.path) return `Memory already says that: "${n.text}".`;
+            if (isYours(n) && !yours) return YOURS(n);
+            let to: MemoryFile | undefined;
+            let stayed = '';
             if (a.path) {
               const r = splitRef(a.path, a.library);
-              const to = r.path ? this.find(p.id, r.path, r.shared) : undefined;
-              if (to) (n.fileId = to.id), (n.projectId = to.projectId), (f = to);
+              to = r.path ? this.find(p.id, r.path, r.shared) : undefined;
+              if (!to && r.path && short(a.summary, 200)) to = this.createFile(p.id, { path: r.path, shared: r.shared, summary: a.summary });
+              if (!to) stayed = ` There is no ${r.path || a.path} yet, so it stayed where it was; give a summary to make that file.`;
             }
-            Object.assign(n, { text, was, changedAt: Date.now(), unseen: true, status: 'kept', source: source(n.projectId === SHARED_MEMORY) });
-            if (f) f.unseen = true;
-            line({ kind: 'updated', noteId: n.id, text, was, ...where(f) });
-            this.changed();
-            return `Changed the note to: "${text}" (id ${n.id}${f ? ', in ' + fileRef(f) : ''}). The owner sees the change in the chat and can undo it.`;
+            if (noteKey(n.text) === noteKey(text) && (!to || to.id === n.fileId)) return `Memory already says that: "${n.text}".${stayed}`;
+            this.change(n, { text, source: source((to || n).projectId === SHARED_MEMORY), to, yours }, at);
+            const f = fileOfNote(n);
+            return `Changed the note to: "${text}" (id ${n.id}${f ? ', in ' + fileRef(f) : ''}).${stayed} ${QUIET}`;
           }
           if (!a.path) throw new Error('Say which file it belongs in: pass path from the memory index, like design/rules.md. Prefer an existing file; a new path makes a new file, so give a summary too.');
           const same = this.same(p.id, text);
-          if (same) return `Already in memory: "${same.text}" (id ${same.id}). Nothing added.`;
-          const { note, file, made } = this.save(p, { text, path: a.path, library: a.library, summary: a.summary, source: source(false), unseen: true });
-          if (note.projectId === SHARED_MEMORY) note.source = source(true);
-          line({ kind: 'saved', noteId: note.id, text, ...where(file), ...(made && file ? { newFile: file.id } : {}) });
-          const near = file && this.saidBefore(file, text, note.id);
-          return `Saved to memory${file ? ` (${fileRef(file)}${made ? ', a new file' : ''})` : ''}: "${text}" (id ${note.id}). The owner sees it in the chat and can edit or undo it.${near ? ` That file already had a close one: [${near.id}] "${near.text}". If yours says the same or corrects it, forget the older one.` : ''}`;
-        },
+          if (same) {
+            // An agent's own note that the owner now says too is theirs from here on.
+            if (yours && !same.yours) (same.yours = true), this.changed();
+            return `Already in memory: "${same.text}" (id ${same.id}). Nothing added.`;
+          }
+          const { note, file, made } = this.save(p, { text, path: a.path, library: a.library, summary: a.summary, source: source(false), sharedSource: source(true), taskId: t?.id, unseen: true, yours });
+          const near = this.close(p.id, text, note.id);
+          const list = near.map((n) => { const f = fileOfNote(n); return `[${n.id}] "${n.text}" (${f ? fileRef(f) : 'not in a file'}${isYours(n) ? ', from the owner' : ''})`; }).join('\n');
+          return (
+            `Saved to memory${file ? ` (${fileRef(file)}${made ? ', a new file' : ''})` : ''}: "${text}" (id ${note.id}). ${QUIET}` +
+            (near.length ? `\nClose ones already there:\n${list}\nIf yours says the same as one, corrects it or makes it out of date, forget the older one now, so memory doesn't say two things. If they are different facts, leave them.` : '')
+          );
+        }),
       },
       {
         name: 'forget',
-        description: "Remove a note from the owner's memory when they say it's wrong, out of date or not wanted. Use the note's id, shown in brackets.",
-        shape: { id: z.string().describe('The id of the memory note to remove') },
-        run: async (a) => {
+        description: "Remove a note from the owner's memory when they say it's wrong or not wanted, or when a newer note makes it out of date. Use the note's id, shown in brackets.",
+        shape: { id: z.string().describe('The id of the memory note to remove'), asked: z.boolean().optional().describe(ASKED) },
+        run: guarded('forget', async (a) => {
           const n = this.visibleNote(p.id, String(a.id || ''));
           if (!n) throw new Error(`No note ${a.id} in this project's memory. Check the ids in your memory, or search_memory.`);
-          const f = fileOfNote(n);
-          const d = this.data();
-          d.notes = d.notes.filter((x) => x.id !== n.id);
-          line({ kind: 'removed', noteId: n.id, text: n.text, removed: { ...n }, ...where(f) });
-          this.changed();
-          return `Removed from memory: "${n.text}". The owner can undo it from the chat.`;
-        },
+          if (isYours(n) && a.asked !== true) return YOURS(n);
+          this.remove(n, at, source(n.projectId === SHARED_MEMORY));
+          return `Removed from memory: "${n.text}". ${QUIET}`;
+        }),
       },
     ];
   }

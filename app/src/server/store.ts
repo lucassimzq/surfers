@@ -11,6 +11,7 @@ import { markOldQuiet } from '../shared/bot-threads.js';
 import { markOldReports } from '../shared/app-sent.js';
 import { pickDataDir } from './data-move.js';
 import { devDataDir, isDev } from './channel.js';
+import { takeMemoryLines } from './memory-log.js';
 import { archiveColdTasks, compactOldRuns, deleteTaskArchive, fileOlderNotes, pruneDoneTasks, restoreArchivedTask } from './state-compact.js';
 
 /** Where the app keeps its state, worktrees and (off macOS) secrets: the Surfers folder (data-move.ts moves the old one), or Surfers Dev's own (channel.ts). */
@@ -560,6 +561,14 @@ export class Store {
     const restored = restoreArchivedTask(this.dir, this.data, taskId);
     if (restored) this.changed();
     return restored;
+  }
+
+  /** Takes the memory lines older chats still hold out of them (memory-log.ts). `touched`: something went. */
+  takeMemoryLines(): { lines: Snapshot['messages']; touched: boolean } {
+    const { kept, lines } = takeMemoryLines(this.data.messages);
+    const touched = kept !== this.data.messages;
+    this.data.messages = kept;
+    return { lines, touched };
   }
 
   /** Deletes an archived task's disk file when the task is removed. */

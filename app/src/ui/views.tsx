@@ -205,7 +205,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
     if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
-    if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'image') return <MadeImage key={m.id} m={m} run={ctx.run} className={fresh(m.id)} />;
     if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} />;
@@ -262,7 +261,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', crew.folded.has(m.id), ...tasksOf(day || (t ? [t] : [])), t?.routineId ? (ctx.snap.routines || []).find((r) => r.id === t.routineId)?.name : ''];
     }
     if (m.role === 'routine') return [...base, (ctx.snap.routines || []).find((r) => r.id === m.routine?.routineId)];
-    if (m.role === 'memory') return [...base, ctx.snap.notes.some((n) => n.id === m.memory?.noteId)];
     if (m.role === 'access') return [...base, project, ctx.snap.mcpServers];
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
@@ -1779,8 +1777,6 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
                 m.app ? <AppLine key={m.id} m={m} /> : m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
-              ) : m.role === 'memory' ? (
-                m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} /> : null
               ) : m.role === 'data' ? (
                 m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} /> : null
               ) : m.role === 'talk' ? (
@@ -2537,37 +2533,10 @@ export function deleteTask(ctx: Ctx, t: Task) {
   });
 }
 
-/** Edit on a "Saved to memory" line in a chat: the Memory tab opens with that note ready to edit. */
+/** A note to open ready to edit when Memory opens next (openMemory). */
 export const editNext = { id: '' };
 
-// ---------- memory ----------
-
-/** "Saved to memory: …" in a chat, where an agent saved, changed or removed a note. Same on iPhone. */
-function MemoryLine({ ctx, m, fresh }: { ctx: Ctx; m: Message; fresh?: boolean }) {
-  const c = m.memory!;
-  const there = ctx.snap.notes.some((n) => n.id === c.noteId);
-  const head = c.kind === 'saved' ? 'Saved to memory' : c.kind === 'updated' ? 'Updated memory' : 'Removed from memory';
-  const undone = c.kind === 'saved' ? 'Undone, not in memory' : c.kind === 'updated' ? 'Undone, memory says' : 'Undone, back in memory';
-  const words = c.undone && c.kind === 'updated' ? c.was || c.text : c.text;
-  const edit = !c.undone && c.kind !== 'removed' && there;
-  const undo = !c.undone && (c.kind !== 'updated' || there);
-  return (
-    <p className={'sys mem-line' + (fresh ? ' fresh' : '') + (c.undone ? ' undone' : '')}>
-      <Icon name="memory" size={14} />
-      <span className="mem-line-txt">
-        {c.undone ? undone : head}
-        {c.path && <> <span className="mem-line-path">{c.shared ? 'shared ' : ''}{c.path}</span></>}: <b>{words}</b>
-        {/* Edit and Undo follow the note's last word, together, and wrap as one. */}
-        {(edit || undo) && (
-          <span className="mem-line-acts">
-            {edit && <button className="linkbtn" onClick={() => ctx.openMemory(c.noteId)}>Edit</button>}
-            {undo && <button className="linkbtn" onClick={() => void ctx.run(() => api('POST', `/api/messages/${m.id}/undo-memory`))}>Undo</button>}
-          </span>
-        )}
-      </span>
-    </p>
-  );
-}
+// ---------- live data ----------
 
 /** "Updated expenses: +1 row · Ramen ($14.50) [Undo]" in a chat, when an agent writes to the live store. */
 function DataLine({ ctx, m, fresh }: { ctx: Ctx; m: Message; fresh?: boolean }) {

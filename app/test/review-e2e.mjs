@@ -91,11 +91,11 @@ part('dev', async () => {
 });
 
 // 3. Rows drawn once and kept (Same) still redraw when what they show changes: a routine card, an app's access card,
-// a memory line, a task card's PR pill, the PR dot in a task chat, faces and names after a rename.
+// a task card's PR pill, the PR dot in a task chat, faces and names after a rename.
 part('rows', async () => {
   const T = Date.now() - 3600e3;
   const NOW = Date.now();
-  const sc = { rid: '', mcp: false, checks: 'pending', note: true, conflicts: false };
+  const sc = { rid: '', mcp: false, checks: 'pending', conflicts: false };
   const hdr = { 'content-type': 'application/json', 'x-surfers-token': 'e2e' };
   const { page, errors, stop, call, pid } = await longChat({
     pairs: 20,
@@ -108,7 +108,6 @@ part('rows', async () => {
       s.messages.push({ id: 'rtmsg', projectId: pid, role: 'routine', routine: { routineId: sc.rid }, text: 'Morning', at: NOW - 5000 });
       s.messages.push({ id: 'acc1', projectId: pid, role: 'access', access: { kind: 'app', why: 'To read your issues', app: 'Linear', status: 'open' }, text: '', at: NOW - 4000 });
       s.messages.push({ id: 'mem1', projectId: pid, role: 'memory', memory: { kind: 'saved', noteId: 'n1', text: 'Likes tea' }, text: '', at: NOW - 3000 });
-      if (sc.note) s.notes.push({ id: 'n1', projectId: pid, text: 'Likes tea', at: T });
       s.messages.push({ id: 'wcard', projectId: pid, role: 'card', cardTaskId: 'wt1', text: '', at: NOW - 1000 });
       s.messages.push({ id: 'tu1', projectId: pid, taskId: 'wt1', role: 'user', text: 'Tidy it', at: T + 1000 });
       s.messages.push({ id: 'tr1', projectId: pid, taskId: 'wt1', role: 'assistant', text: 'Opened https://github.com/a/b/pull/3', at: T + 2000 });
@@ -136,9 +135,8 @@ part('rows', async () => {
     r.access = { before: await txt(`${lead} .access-card .answers .btn`) };
     sc.mcp = true; await changed();
     r.access.after = await txt(`${lead} .access-card .answers .btn`);
-    r.memory = { before: await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count() };
-    sc.note = false; await changed();
-    r.memory.after = await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count();
+    // A server from before 2026-12-31 still sends memory lines: the chat leaves them out.
+    r.memory = await page.locator(lead, { hasText: 'Likes tea' }).count();
     // The thread strip no longer repeats PRs (threads.tsx CountPills); its row in the Work column and the PR link in the task chat still follow it.
     sc.conflicts = true; await changed();
     await page.locator('#side-panel .wrow-t').last().evaluate((el) => el.click());
@@ -162,7 +160,7 @@ part('rows', async () => {
   assert.equal(r.routine.enabled, false, 'Pause paused it');
   assert.equal(r.routine.enabledAfter2nd, true, 'a second click resumes it, not pauses again');
   assert.notEqual(r.access.after, r.access.before, 'the access card shows the app connected');
-  assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
+  assert.equal(r.memory, 0, 'the chat shows no memory line');
   assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['Has conflicts, ready', 'Ready to merge, ready', 'Merged, merged'], 'the row of the task and the link in its chat follow their PR');
   assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
   assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);

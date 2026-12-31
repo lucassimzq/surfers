@@ -768,7 +768,7 @@ export interface Message {
   madeByName?: string;
   /** Developer mode: the recording of the turn this reply ended, for the Inspector. */
   rec?: string;
-  /** For role 'memory': a note the agent saved, changed or removed, with Edit and Undo. */
+  /** For role 'memory', which only a server from before 2026-12-31 sends: the chats leave it out. */
   memory?: MemoryChange;
   /** For role 'artifact' (text is its title): a page, document or picture an agent showed you. */
   artifact?: ArtifactInfo;
@@ -1308,12 +1308,14 @@ export interface Note {
   /** The words an agent replaced, shown struck through for a day (WAS_FOR) so you can see what changed. */
   was?: string;
   changedAt?: number;
+  /** You said it, wrote it or put it back: only something newer from you replaces or removes it (server/memory.ts, isYours). */
+  yours?: boolean;
 }
 
 /** How long Memory shows a note's old words after an agent changed it. */
 export const WAS_FOR = 24 * 60 * 60_000;
 
-/** "Saved to memory", shown in the chat where an agent saved, changed or removed a note. */
+/** A note saved, changed or removed. Never shown in a chat (since 2026-12-31): Memory lists them under Recent changes. */
 export interface MemoryChange {
   kind: 'saved' | 'updated' | 'removed';
   noteId: string;
@@ -1327,10 +1329,31 @@ export interface MemoryChange {
   newFile?: string;
   /** For 'updated': the words before. */
   was?: string;
+  /** For 'updated': the whole note before, so Undo puts it back in its place too. Missing in changes from before 2026-12-31. */
+  before?: Note;
   /** For 'removed': the whole note, so Undo can put it back as it was. */
   removed?: Note;
   /** You pressed Undo. */
   undone?: boolean;
+}
+
+/** One line of Memory's Recent changes, kept in memory-changes.json next to the state (server/memory-log.ts). */
+export interface MemoryEntry extends MemoryChange {
+  id: string;
+  /** The crew member whose chat or task did it, or SHARED_MEMORY when you deleted a shared note. */
+  projectId: string;
+  taskId?: string;
+  /** Who did it, in words: "From Fix login, 3 Dec", or "You". */
+  from: string;
+  at: number;
+}
+
+/** A recent change as the Mac and the phone list it (GET /api/projects/:id/memory/changes). */
+export interface MemoryChangeView extends Omit<MemoryEntry, 'before' | 'removed' | 'newFile'> {
+  /** Undo would work: it wasn't undone, and the note hasn't changed again since. */
+  canUndo: boolean;
+  /** The note is still there with these words, so it can be corrected. */
+  canEdit: boolean;
 }
 
 /** The projectId of files and notes in the library every project shares. */

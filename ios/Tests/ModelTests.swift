@@ -139,8 +139,15 @@ final class ModelTests: XCTestCase {
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         XCTAssertEqual(snap.notes[0].unseen, true)
         XCTAssertNil(snap.notes[0].recentlyReplaced) // changed long ago
-        XCTAssertEqual(snap.messages[0].memory?.kind, "updated")
-        XCTAssertEqual(snap.messages[0].memory?.was, "Use npm")
+        // A memory line, from a Mac that still sends them, is in no chat.
+        XCTAssertNil(StateIndex.compute(snap).chatMessages["p:p"])
+    }
+
+    func testReadsRecentMemoryChanges() throws {
+        let json = #"{"changes":[{"id":"mc_1","projectId":"p","kind":"updated","noteId":"n_1","text":"Use pnpm","was":"Use npm","path":"tools.md","from":"From Fix login, 3 Dec","at":1,"canUndo":true,"canEdit":true},{"id":"mc_2","projectId":"shared","kind":"removed","noteId":"n_2","text":"Old","path":"you.md","shared":true,"undone":true,"from":"You","at":1,"canUndo":false,"canEdit":false}]}"#
+        let list = try JSONDecoder().decode(MemoryChanged.self, from: Data(json.utf8)).changes
+        XCTAssertTrue(list[0].line.hasPrefix("Changed in tools.md · Fix login · "), list[0].line)
+        XCTAssertTrue(list[1].line.hasPrefix("Undone · Removed from shared you.md · You · "), list[1].line)
     }
 
     func testGroupAppsBelongToTheGroupAndCrewAppsAreShared() throws {

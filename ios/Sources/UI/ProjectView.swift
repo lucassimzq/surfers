@@ -69,7 +69,6 @@ struct ProjectView: View {
 
     private func content(_ project: Project) -> some View {
         let _ = Redraws.note("ProjectView")
-        let unseenNotes = store.index.project(id).unseenNotes
         return chat(project)
             .screenBackground()
             .topFade()
@@ -79,7 +78,7 @@ struct ProjectView: View {
                 sideButton
                 // The avatar and name in the middle open settings and Memory, as the chat title does on the Mac.
                 ToolbarItem(placement: .principal) {
-                    NamePill(title: project.name, spoken: "\(project.name), crew member settings and memory\(unseenNotes > 0 ? ", \(unseenNotes) new notes" : "")", dot: unseenNotes > 0, chat: root ? id : nil) {
+                    NamePill(title: project.name, spoken: "\(project.name), crew member settings and memory", chat: root ? id : nil) {
                         ProjectAvatar(project: project, size: 28, live: true)
                     } action: {
                         showSettings = true
@@ -329,6 +328,16 @@ struct Memory: View {
                 if !notes.isEmpty, store.showsTip("memory"), let project = store.project(projectId) {
                     TipCard(id: "memory", title: "Memory belongs to \(project.name), not to the AI.", text: "If you move it to another AI, these notes come along.")
                 }
+                NavigationLink { MemoryChanges(projectId: projectId) } label: {
+                    HStack(spacing: 8) {
+                        Text("Recent changes").font(.callout).foregroundStyle(Theme.ink)
+                        Spacer(minLength: 8)
+                        CentredSymbol("chevron.right", size: 12, weight: .semibold).foregroundStyle(Theme.ink3)
+                    }
+                    .card()
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 if notes.isEmpty {
                     Text("Every session of this crew member starts with these notes. Add one below, or ask the agent to remember something.")
                         .font(.callout)
@@ -411,7 +420,104 @@ struct Memory: View {
     }
 }
 
-/// Change a note's words. Opened from Memory or from Edit on a "Saved to memory" line.
+/// What was added to, changed in and removed from memory, newest first, with Edit and Undo. The chats don't say it.
+/// Same as the Mac's Recent changes.
+@MainActor
+struct MemoryChanges: View {
+    @Environment(AppStore.self) private var store
+    let projectId: String
+    /// Shown instead of asking the Mac (screenshots in tests).
+    var given: [MemoryChange]?
+    @State private var list: [MemoryChange]?
+    @State private var failed = false
+    @State private var shown = 30
+    @State private var editing: Note?
+    @State private var undoing: String?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                Text("Memory looks after itself. This is what went in, changed or came out, in case one is wrong.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink3)
+                    .padding(.horizontal, 4)
+                if let list {
+                    if list.isEmpty {
+                        Text("Nothing yet. What gets added, changed or removed from now on shows here.")
+                            .font(.callout)
+                            .foregroundStyle(Theme.ink3)
+                            .padding(.horizontal, 4)
+                    }
+                    ForEach(list.prefix(shown)) { change in row(change) }
+                    if list.count > shown {
+                        Button("Show older") { shown += 30 }
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: Theme.hit)
+                    }
+                } else if failed {
+                    Button("Couldn't load the changes. Try again") { Task { @MainActor in await load() } }
+                        .font(.callout)
+                        .foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, 4)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .screenBackground()
+        .navigationTitle("Recent changes")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: store.live.notes) { await load() }
+        .refreshable { await load() }
+        .sheet(item: $editing) { note in NoteEditSheet(note: note) }
+    }
+
+    private func row(_ c: MemoryChange) -> some View {
+        let quiet = c.undone == true || c.kind == "removed"
+        let note = c.canEdit == true ? store.live.notes.first { $0.id == c.noteId } : nil
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(ReplyText.inline(c.text)).font(.callout).foregroundStyle(quiet ? Theme.ink2 : Theme.ink)
+            if let was = c.was {
+                (Text("Was ") + Text(was).strikethrough()).font(.footnote).foregroundStyle(Theme.ink3)
+            }
+            Text(c.line).font(.footnote).foregroundStyle(Theme.ink3)
+            if note != nil || c.canUndo == true {
+                HStack(spacing: 20) {
+                    if let note { Button("Edit") { editing = note }.frame(minHeight: Theme.hit) }
+                    if c.canUndo == true {
+                        Button("Undo") {
+                            undoing = c.id
+                            Task { @MainActor in
+                                await store.undoMemory(c)
+                                await load()
+                                undoing = nil
+                            }
+                        }
+                        .frame(minHeight: Theme.hit)
+                        .disabled(undoing != nil)
+                    }
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.ink2)
+                .buttonStyle(.plain)
+                .padding(.bottom, -10)
+            }
+        }
+        .card()
+    }
+
+    private func load() async {
+        var got = given
+        if got == nil { got = await store.memoryChanges(projectId: projectId) }
+        if let got { (list, failed) = (got, false) } else { failed = true }
+    }
+}
+
+/// Change a note's words. Opened from Memory or from Edit in Recent changes.
 @MainActor
 struct NoteEditSheet: View {
     @Environment(AppStore.self) private var store

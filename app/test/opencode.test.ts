@@ -277,7 +277,7 @@ describe('OpenCode turns through ACP', { timeout: 30000 }, () => {
       await engine.run(r.req);
       expect(asked).toEqual(['mcp__github__create_issue', 'mcp__github__remember', 'mcp__github__remember']);
       expect(JSON.parse(r.texts[0])).toEqual({ surfers_remember: ['once', 'once'], github_create_issue: ['once', 'once'], github_remember: ['reject', 'reject'] });
-      expect(r.steps).toEqual(['Saved a note to memory', 'Used create issue (github)', 'Used remember (github)']);
+      expect(r.steps).toEqual(['Used create issue (github)', 'Used remember (github)']);
       expect(prepared.at(-1).servers).toEqual(['github']);
     } finally {
       delete process.env.FAKE_ACP_TOOLS;

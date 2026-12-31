@@ -766,8 +766,6 @@ struct MessageFields: Decodable, Hashable {
     var cardFrom: String?
     var run: Run?
     var attachments: [Attachment]?
-    /// For role "memory": a note an agent saved, changed or removed, with Edit and Undo.
-    var memory: MemoryChange?
     /// For role "data": a write to this bot/project's live JSON data store, with one-tap Undo.
     var dataChange: DataChange?
     /// For role "artifact": a page, document or picture an agent showed you.
@@ -896,7 +894,6 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var cardFrom: String? { box.f.cardFrom }
     var run: Run? { box.f.run }
     var attachments: [Attachment]? { box.f.attachments }
-    var memory: MemoryChange? { box.f.memory }
     var dataChange: DataChange? { box.f.dataChange }
     var artifact: ArtifactInfo? { box.f.artifact }
     var form: FormState? { box.f.form }
@@ -1343,16 +1340,41 @@ struct Note: Decodable, Identifiable, Hashable {
     }
 }
 
-/// "Saved to memory", a line in the chat where an agent saved, changed or removed a note.
-struct MemoryChange: Decodable, Hashable {
+/// A note saved, changed or removed, as Memory's Recent changes lists it (GET /api/projects/:id/memory/changes).
+struct MemoryChange: Decodable, Hashable, Identifiable {
+    let id: String
     /// "saved", "updated" or "removed".
     let kind: String
     let noteId: String
     /// The words after the change (for "removed": the words it had).
     let text: String
+    /// The memory file, like "design/rules.md".
+    var path: String?
+    var shared: Bool?
     /// For "updated": the words before.
     var was: String?
     var undone: Bool?
+    /// "From Fix login, 3 Dec", or "You".
+    let from: String
+    let at: Double
+    var canUndo: Bool?
+    var canEdit: Bool?
+
+    /// "Added to design/rules.md · Fix login · 14:02", as on the Mac.
+    var line: String {
+        let done = kind == "saved" ? "Added" : kind == "updated" ? "Changed" : "Removed"
+        let link = kind == "saved" ? "to" : kind == "updated" ? "in" : "from"
+        let file = path.map { " \(link) \(shared == true ? "shared " : "")\($0)" } ?? ""
+        var who = from.hasPrefix("From ") ? String(from.dropFirst(5)) : from
+        who = who.replacingOccurrences(of: #", \d{1,2} \p{L}+\.?$"#, with: "", options: .regularExpression)
+        if who == "chat" { who = "From the chat" }
+        let when = Stamp.message(at)
+        return ((undone == true ? ["Undone"] : []) + [done + file, who, when]).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct MemoryChanged: Decodable {
+    let changes: [MemoryChange]
 }
 
 struct ReviewView: Decodable {

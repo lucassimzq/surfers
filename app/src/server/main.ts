@@ -1755,7 +1755,10 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/sort$/, async (m) => orch.sortMemory(m[1])],
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/sort\/accept$/, async (m, b) => orch.acceptSort(m[1], b.files)],
     ['DELETE', /^\/api\/projects\/([\w-]+)\/memory\/sort$/, async (m) => orch.discardSort(m[1])],
-    ['POST', /^\/api\/messages\/([\w-]+)\/undo-memory$/, async (m) => orch.undoMemory(m[1])],
+    // Recent changes: what was added, changed and removed, and Undo. The old address is what phones before 2026-12-31 use.
+    ['GET', /^\/api\/projects\/([\w-]+)\/memory\/changes$/, async (m) => (store.project(m[1]), { changes: orch.memory.changes(m[1]) })],
+    ['POST', /^\/api\/memory\/changes\/([\w-]+)\/undo$/, async (m) => orch.memory.undo(m[1])],
+    ['POST', /^\/api\/messages\/([\w-]+)\/undo-memory$/, async (m) => orch.memory.undo(m[1])],
     // Live bot data stores (backing window.surfers.data in artifacts).
     ['GET', /^\/api\/projects\/([\w-]+)\/data$/, async (m) => orch.readData(m[1])],
     ['POST', /^\/api\/projects\/([\w-]+)\/data\/mutate$/, async (m, b) => orch.mutateData(m[1], b as unknown as import('../shared/types.js').DataMutation)],

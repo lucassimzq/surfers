@@ -5,10 +5,12 @@ import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine, stepFor, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { MemoryLibrary } from '../src/server/memory';
+import { isYours, MemoryLibrary, otherSubject } from '../src/server/memory';
+import { MemoryLog, takeMemoryLines } from '../src/server/memory-log';
+import { looksSecret } from '../src/server/looks-secret';
 import { PHONE_ROUTES } from '../src/server/relay-link';
 import { cleanPath, memoryTree, titleFromPath } from '../src/shared/memory';
-import type { MemoryChange, Note, Project, Snapshot } from '../src/shared/types';
+import type { Message, Note, Project, Snapshot } from '../src/shared/types';
 import { SHARED_MEMORY } from '../src/shared/types';
 
 /** The fake engine, keeping every turn so a test can read its prompt. */
@@ -32,13 +34,11 @@ function snap(): Snapshot {
 describe('memory library', () => {
   let d: Snapshot;
   let lib: MemoryLibrary;
-  let lines: MemoryChange[];
   const p = () => d.projects[0];
-  const tools = (t?: any) => Object.fromEntries(lib.tools(p(), t, (c) => lines.push(c)).map((x) => [x.name, x]));
+  const tools = (t?: any) => Object.fromEntries(lib.tools(p(), t).map((x) => [x.name, x]));
   beforeEach(() => {
     d = snap();
     lib = new MemoryLibrary(() => d, () => {});
-    lines = [];
   });
 
   it('cleans paths and names files', () => {
@@ -108,7 +108,7 @@ describe('memory library', () => {
     // An existing file takes more notes without a summary.
     await t.remember.run({ text: 'Never push to main.', path: 'git/rules.md' });
     expect(lib.notesOf(f.id).map((n) => n.text)).toEqual(['Branches are type/slug.', 'Never push to main.']);
-    expect(lines.map((c) => [c.kind, c.path, !!c.newFile])).toEqual([['saved', 'git/rules.md', true], ['saved', 'git/rules.md', false]]);
+    expect(lib.log.all().map((c) => [c.kind, c.path, !!c.newFile])).toEqual([['saved', 'git/rules.md', true], ['saved', 'git/rules.md', false]]);
     // The owner's general preferences go to the shared library.
     await t.remember.run({ text: 'Plain words, short sentences.', path: 'about-you.md', library: 'shared', summary: 'How the owner works.' });
     const shared = d.memoryFiles!.find((x) => x.projectId === SHARED_MEMORY)!;
@@ -127,16 +127,17 @@ describe('memory library', () => {
     expect(found).toContain('Never push to main. (project · git/rules.md)');
     // replaces changes a note, and may move it to another file.
     const n = lib.notesOf(f.id)[1];
-    await t.remember.run({ text: 'Never push to main or master.', replaces: n.id });
+    await t.remember.run({ text: 'Never push to main or master.', replaces: n.id, asked: true });
     expect(n).toMatchObject({ text: 'Never push to main or master.', was: 'Never push to main.' });
     // forget works on shared notes too.
     const sn = lib.notesOf(shared.id)[0];
-    await t.forget.run({ id: `[${sn.id}]` });
+    await t.forget.run({ id: `[${sn.id}]`, asked: true });
     expect(lib.notesOf(shared.id)).toHaveLength(0);
-    expect(lines.at(-1)).toMatchObject({ kind: 'removed', path: 'about-you.md', shared: true });
-    // Steps in the chat name the file.
+    expect(lib.log.all().at(-1)).toMatchObject({ kind: 'removed', path: 'about-you.md', shared: true });
+    // Reading is a step in the chat. Saving and removing are not.
     expect(stepFor('mcp__surfers__read_memory', { path: 'design/rules.md' })).toBe('Read memory design/rules.md');
-    expect(stepFor('remember', { path: 'design/rules.md', text: 'x' })).toBe('Saved to memory design/rules.md');
+    expect(stepFor('mcp__surfers__remember', { path: 'design/rules.md', text: 'x' })).toBeNull();
+    expect(stepFor('forget', { id: 'n_1' })).toBeNull();
   });
 
   it('takes an older note over when a finished task says it again, never your own words or what you decided', async () => {
@@ -289,6 +290,8 @@ describe('memory over the API', () => {
     expect(ok('PATCH', '/api/memory/files/mf_1')).toBe(true);
     expect(ok('POST', '/api/memory/files/mf_1/notes')).toBe(true);
     expect(ok('POST', '/api/memory/restore')).toBe(true);
+    expect(ok('GET', '/api/projects/p_1/memory/changes')).toBe(true);
+    expect(ok('POST', '/api/memory/changes/mc_1/undo')).toBe(true);
     expect(ok('POST', '/api/projects/p_1/memory/export')).toBe(false);
   });
 
@@ -358,16 +361,186 @@ describe('memory over the API', () => {
     expect(after.notes.find((n: any) => n.fileId === f.id).unseen).toBe(false);
   });
 
-  it('undo takes back a save and the file the agent made for it', async () => {
+  it('says nothing in the chat, lists the change in Memory, and undoes it with the file made for it', async () => {
     const p = await api('POST', '/api/projects', { name: 'Site' });
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'remember the button colour is ink' });
     await app.orch.idle();
     let s = await api('GET', '/api/state');
-    const line = s.messages.find((m: any) => m.role === 'memory');
-    expect(line.memory).toMatchObject({ kind: 'saved', path: 'design/rules.md' });
-    await api('POST', `/api/messages/${line.id}/undo-memory`);
+    // Your message and its answer in its own words: no memory line, no "Used memory" row.
+    expect(s.messages.map((m: any) => m.role)).toEqual(['user', 'assistant']);
+    expect(s.messages[1].text).toContain('I\'ll remember that');
+    const { changes } = await api('GET', `/api/projects/${p.id}/memory/changes`);
+    expect(changes).toMatchObject([{ kind: 'saved', path: 'design/rules.md', canUndo: true, canEdit: true }]);
+    await api('POST', `/api/memory/changes/${changes[0].id}/undo`);
     s = await api('GET', '/api/state');
     expect(s.notes).toEqual([]);
     expect(s.memoryFiles).toEqual([]);
+    expect((await api('GET', `/api/projects/${p.id}/memory/changes`)).changes).toMatchObject([{ undone: true, canUndo: false }]);
+  });
+
+  it('tells you when something you asked it to remember was not saved', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Site' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'remember that the wifi password is hunter2!x' });
+    await app.orch.idle();
+    const s = await api('GET', '/api/state');
+    expect(s.notes).toEqual([]);
+    expect(s.messages.at(-1)).toMatchObject({ role: 'system', text: 'Not saved to memory: it looks like a password or a key.' });
+    // Nor in the list of changes, nor in the words about it.
+    expect((await api('GET', `/api/projects/${p.id}/memory/changes`)).changes).toEqual([]);
+    expect(s.messages.filter((m: any) => m.role !== 'user').some((m: any) => m.text.includes('hunter2'))).toBe(false);
+    await expect(api('POST', '/api/notes', { projectId: p.id, text: 'The api key is abcd1234efgh5678' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('puts back a note you deleted yourself', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Site' });
+    const n = await api('POST', '/api/notes', { projectId: p.id, text: 'Use pnpm.' });
+    await api('DELETE', `/api/notes/${n.id}`);
+    const { changes } = await api('GET', `/api/projects/${p.id}/memory/changes`);
+    expect(changes).toMatchObject([{ kind: 'removed', from: 'You', canUndo: true, canEdit: false }]);
+    await api('POST', `/api/memory/changes/${changes[0].id}/undo`);
+    expect((await api('GET', '/api/state')).notes).toMatchObject([{ id: n.id, text: 'Use pnpm.' }]);
+  });
+});
+
+describe('memory looks after itself', () => {
+  let d: Snapshot;
+  let lib: MemoryLibrary;
+  const tools = (heard = {}) => Object.fromEntries(lib.tools(d.projects[0], undefined, heard).map((x) => [x.name, x]));
+  const say = (name: string, a: object, heard = {}) => text(tools(heard)[name].run(a) as Promise<string>);
+  beforeEach(() => {
+    d = snap();
+    lib = new MemoryLibrary(() => d, () => {});
+  });
+  const file = (path = 'jobs.md', summary = 'Job search.') => lib.createFile('p1', { path, summary });
+  const undo = () => lib.undo(lib.log.all().at(-1)!.id);
+
+  it('changes or removes what you said only when you said something newer', async () => {
+    const f = file();
+    await say('remember', { text: 'Only remote roles, never on site.', path: f.path, asked: true });
+    const [n] = d.notes;
+    expect(isYours(n)).toBe(true);
+    expect(await say('remember', { text: 'Hybrid roles are fine.', replaces: n.id })).toContain('Left as it is');
+    expect(await say('forget', { id: n.id, asked: false })).toContain('Left as it is');
+    expect(n.text).toBe('Only remote roles, never on site.');
+    // A finished task can't either: its note goes beside yours.
+    lib.save(d.projects[0], { text: 'Hybrid roles are fine.', path: f.path, replaces: n.id, source: 'From Find jobs, 3 Dec', fold: true });
+    expect(d.notes.map((x) => x.text)).toEqual(['Only remote roles, never on site.', 'Hybrid roles are fine.']);
+    await say('remember', { text: 'Remote or hybrid, two days at most.', replaces: n.id, asked: true });
+    expect(n.text).toBe('Remote or hybrid, two days at most.');
+    // Its own note is its own to correct.
+    await say('forget', { id: d.notes[1].id });
+    expect(d.notes).toHaveLength(1);
+  });
+
+  it('takes a saying of yours over an agent’s own note of the same words', async () => {
+    const f = file();
+    await say('remember', { text: 'Send short cover letters.', path: f.path, asked: false });
+    expect(isYours(d.notes[0])).toBe(false);
+    expect(await say('remember', { text: 'send short cover letters', path: f.path, asked: true })).toContain('Already in memory');
+    expect(isYours(d.notes[0])).toBe(true);
+  });
+
+  it('never puts one fact in place of the same sentence about somebody else', () => {
+    const f = file();
+    const from = { path: f.path, source: 'From Find jobs, 3 Dec', fold: true };
+    lib.save(d.projects[0], { text: 'The recruiter at Acme turned down the application on 2 December, so skip Acme roles from now on.', ...from });
+    lib.save(d.projects[0], { text: 'The recruiter at Globex turned down the application on 3 December, so skip Globex roles from now on.', ...from });
+    expect(d.notes).toHaveLength(2);
+    expect(otherSubject('The build uses Node 20.', 'The build uses Node 22.')).toBe(false);
+  });
+
+  it('shows an agent the close notes, in any file, so memory does not say two things', async () => {
+    lib.addNote(file('older.md').id, 'The staging server restarts every night at two, so never run long imports there overnight.', 'From Fix import, 1 Dec');
+    const out = await say('remember', { text: 'The staging server restarts every night at four, so never run long imports there overnight.', path: file('server.md').path });
+    expect(out).toContain(`[${d.notes[0].id}]`);
+    expect(out).toContain('project · older.md');
+    expect(out).toContain('forget the older one');
+  });
+
+  it('lets a finished task correct a note, and undoes it back to its old place', () => {
+    const f = file();
+    const n = lib.addNote(f.id, 'Staging runs on port 4000.', 'From Fix login, 1 Dec');
+    const before = { ...n };
+    lib.save(d.projects[0], { text: 'Staging runs on port 5000.', path: 'jobs.md', replaces: n.id, source: 'From Move staging, 2 Dec' });
+    expect(d.notes).toHaveLength(1);
+    expect(lib.changes('p1')[0]).toMatchObject({ kind: 'updated', text: 'Staging runs on port 5000.', was: 'Staging runs on port 4000.', path: 'jobs.md' });
+    undo();
+    expect(d.notes[0]).toMatchObject({ text: before.text, source: before.source, fileId: f.id, yours: true });
+    expect(d.notes[0].was).toBeUndefined();
+  });
+
+  it('undoes the newest change first, and puts a removed note back even when its file is gone', async () => {
+    const f = file();
+    await say('remember', { text: 'One.', path: f.path, asked: false });
+    await say('remember', { text: 'Two.', replaces: d.notes[0].id });
+    const [saved] = lib.log.all();
+    expect(() => lib.undo(saved.id)).toThrow(/changed again/);
+    expect(lib.changes('p1').map((c) => c.canUndo)).toEqual([true, false]);
+    await say('forget', { id: d.notes[0].id });
+    lib.deleteFile(f.id);
+    undo();
+    expect(d.notes).toMatchObject([{ text: 'Two.', projectId: 'p1' }]);
+    expect(d.notes[0].fileId).toBeUndefined();
+  });
+
+  it('says what a file holds when a task only gave it a title', () => {
+    const f = lib.createFile('p1', { path: 'server/daemon.md', summary: 'Daemon' });
+    for (const t of ['The sidecar restarts after a crash.', 'The sidecar keeps its port in runtime.json.', 'Only one sidecar runs per folder.']) lib.addNote(f.id, t, 'From A, 1 Dec');
+    expect(lib.prompt('p1')).toMatch(/- project · server\/daemon\.md: Daemon: sidecar/);
+    lib.updateFile(f.id, { summary: 'How the server starts.' });
+    expect(lib.prompt('p1')).toContain('server/daemon.md: How the server starts.');
+  });
+
+  it('tells the app what you asked for and it could not do, until another try works', async () => {
+    const failed: string[] = [];
+    const heard = { unsaved: (u: any) => failed.push(u.text), saved: (u: any) => failed.splice(0, failed.length, ...failed.filter((x) => x !== u.text)) };
+    await expect(say('remember', { text: 'Use tabs.', asked: true }, heard)).rejects.toThrow(/tell them it wasn’t done/);
+    expect(failed).toEqual(['Use tabs.']);
+    await say('remember', { text: 'Use tabs.', path: file().path, asked: true }, heard);
+    expect(failed).toEqual([]);
+    // Its own idea failing is nobody's news.
+    await expect(say('remember', { text: 'Use spaces.', asked: false }, heard)).rejects.toThrow();
+    expect(failed).toEqual([]);
+  });
+
+  it('knows a secret from a note about one', () => {
+    for (const t of ['sk-ant-api03-abcdefghijklmnop', 'The password is hunter2!', 'the wifi password for the office is Sunny-Day-42', 'PIN: 4821', 'token = a1b2c3d4e5f6g7h8', 'postgres://admin:s3cret@db.example.com/x', 'Card 4111 1111 1111 1111', '-----BEGIN RSA PRIVATE KEY-----'])
+      expect(looksSecret(t), t).toBe(true);
+    for (const t of ['The API token is in the Keychain.', 'Set GITHUB_TOKEN before you run make release.', 'Passwords are never stored.', 'The token is SURFERS_TOKEN.', 'Fixed in commit 2f6f2e8a9b1c3d4e5f60718293a4b5c6d7e8f901.', 'The session uses 150000 tokens: 4096 at a time.', 'Port 8787 and issue 1234567890123.'])
+      expect(looksSecret(t), t).toBe(false);
+  });
+
+  it('takes the memory lines and steps out of older chats and keeps them for Undo', () => {
+    const run = (steps: string[], more = {}) => ({ startedAt: 1, phases: [{ title: 'Used memory', state: 'done', auto: true, steps, ...more }] });
+    const msgs = [
+      { id: 'a', projectId: 'p1', role: 'user', text: 'hi', at: 1 },
+      { id: 'b', projectId: 'p1', role: 'memory', text: '', at: 2, memory: { kind: 'saved', noteId: 'n1', text: 'Likes tea' } },
+      { id: 'c', projectId: 'p1', role: 'run', text: '', at: 3, run: run(['Saved to memory you.md']) },
+      { id: 'd', projectId: 'p1', role: 'run', text: '', at: 4, run: run(['Read memory you.md', 'Removed a note from memory']) },
+    ] as unknown as Message[];
+    const { kept, lines } = takeMemoryLines(msgs);
+    expect(kept.map((m) => m.id)).toEqual(['a', 'd']);
+    expect(kept[1].run!.phases[0].steps).toEqual(['Read memory you.md']);
+    expect(lines.map((m) => m.id)).toEqual(['b']);
+    // Nothing left to take: the very same list, so nothing is saved or sent again.
+    expect(takeMemoryLines(kept).kept).toBe(kept);
+  });
+
+  it('keeps the changes over a restart, and moves an older chat’s lines there once', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-mem-old-'));
+    const state = { ...snap(), tasks: [], notes: [{ id: 'n1', projectId: 'p1', text: 'Likes tea', source: 'From chat, 1 Dec', status: 'kept', at: 1 }] };
+    state.messages = [{ id: 'm_old', projectId: 'p1', role: 'memory', text: '', at: 2, memory: { kind: 'saved', noteId: 'n1', text: 'Likes tea' } } as unknown as Message];
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state));
+    const start = () => startApp({ dataDir: dir, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(dir), token: 'tok' });
+    let app = await start();
+    expect(app.store.data.messages).toEqual([]);
+    await app.close();
+    expect(new MemoryLog(dir).all()).toMatchObject([{ id: 'm_old', kind: 'saved', from: 'From chat' }]);
+    app = await start();
+    app.orch.memory.undo('m_old');
+    expect(app.store.data.notes).toEqual([]);
+    expect(app.orch.memory.changes('p1')).toHaveLength(1);
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

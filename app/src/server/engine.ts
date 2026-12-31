@@ -268,6 +268,9 @@ export function stepFor(name: string, input: Record<string, any>): string | null
   switch (ownToolName(name)) {
     case 'set_plan':
     case 'update_checklist':
+    // Memory looks after itself: a note saved or removed is no step, and shows on the Memory screen only.
+    case 'remember':
+    case 'forget':
       return null;
     case 'close_task':
       return 'Closed a task';
@@ -275,14 +278,10 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Asked you a question';
     case 'ask_form':
       return 'Asked you to fill in a form';
-    case 'remember':
-      return input.path ? 'Saved to memory ' + memRef(input) : input.replaces ? 'Changed a note in memory' : 'Saved a note to memory';
     case 'read_memory':
       return 'Read memory ' + memRef(input);
     case 'search_memory':
       return 'Searched memory for “' + String(input.words || '').slice(0, 40) + '”';
-    case 'forget':
-      return 'Removed a note from memory';
     case 'finish':
       return 'Wrapped up';
     case 'start_task':
@@ -753,7 +752,7 @@ export class FakeEngine implements Engine {
       }
       const keep = req.prompt.match(/^\s*remember\s+(?:that\s+)?(.+)/i);
       if (keep) {
-        await say(req, textOf(await fakeRemember(req, tool, cap(keep[1].trim()))));
+        await say(req, await fakeRemember(tool, cap(keep[1].trim())));
         return { sessionId };
       }
       // "read memory design/rules.md": opens a memory file, shown as a quiet step.
@@ -848,7 +847,7 @@ export class FakeEngine implements Engine {
     }
     const keepIt = req.prompt.match(/^\s*remember\s+(?:that\s+)?(.+)/i);
     if (keepIt && req.tools.some((t) => t.name === 'remember')) {
-      await say(req, textOf(await fakeRemember(req, tool, cap(keepIt[1].trim()))));
+      await say(req, await fakeRemember(tool, cap(keepIt[1].trim())));
       return { sessionId };
     }
     if (/\b(find|source|search)\b[^.]*\bjobs?\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'data_write')) {
@@ -1299,10 +1298,14 @@ function fakeMemoryPath(text: string): { path: string; summary: string } {
   return { path: 'notes.md', summary: 'Other things worth knowing about this project.' };
 }
 
-function fakeRemember(req: TurnRequest, tool: (n: string) => ToolSpec, text: string) {
-  const at = fakeMemoryPath(text);
-  req.onStep(stepFor('remember', at) || '', 'mcp__surfers__remember');
-  return tool('remember').run({ text, ...at });
+/** Saves it as an agent does: quietly, then a confirmation in its own words, or word that it didn't work. */
+async function fakeRemember(tool: (n: string) => ToolSpec, text: string): Promise<string> {
+  try {
+    await tool('remember').run({ text, ...fakeMemoryPath(text), asked: true });
+    return `Got it, I'll remember that: ${text}`;
+  } catch {
+    return 'I couldn’t save that.';
+  }
 }
 
 /** The fake "Sort into files": notes about the owner go to a shared file, the rest by topic. */

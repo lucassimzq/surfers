@@ -143,7 +143,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/projects\/[\w-]+\/memory\/seen$/],
   ['POST', /^\/api\/messages\/[\w-]+\/undo-memory$/],
   // The memory library: files and folders of both libraries, and sorting older notes into files.
-  ['GET', /^\/api\/projects\/[\w-]+\/memory(\/markdown)?$/],
+  ['GET', /^\/api\/projects\/[\w-]+\/memory(\/(markdown|changes))?$/],
   ['POST', /^\/api\/projects\/[\w-]+\/memory\/(files|folders\/move|folders\/delete|sort|sort\/accept)$/],
   ['DELETE', /^\/api\/projects\/[\w-]+\/memory\/sort$/],
   ['GET', /^\/api\/memory\/files\/[\w-]+$/],
@@ -151,6 +151,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['DELETE', /^\/api\/memory\/files\/[\w-]+$/],
   ['POST', /^\/api\/memory\/files\/[\w-]+\/(seen|notes)$/],
   ['POST', /^\/api\/memory\/restore$/],
+  ['POST', /^\/api\/memory\/changes\/[\w-]+\/undo$/],
   // Sandboxes that exist: see, rename, start, stop. Their screens are answered in RelayLink.answer (screen-relay.ts).
   ['GET', /^\/api\/computers$/],
   ['PATCH', /^\/api\/computers\/[\w-]+$/],

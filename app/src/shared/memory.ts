@@ -95,13 +95,6 @@ export function memoryTree(snap: Pick<Snapshot, 'notes' | 'memoryFiles' | 'proje
   };
 }
 
-/** Whether a project's Memory has anything New: a note an agent saved, or a file it saved into, that you haven't opened. */
-export function memoryUnseen(snap: Pick<Snapshot, 'notes' | 'memoryFiles'>, projectId: string): boolean {
-  const lib = libraryOf(snap, projectId);
-  if (lib.unsorted.some((n) => n.unseen)) return true;
-  return [...lib.own, ...lib.shared].some((f) => f.unseen || lib.notesOf(f.id).some((n) => n.unseen));
-}
-
 /** A file and its notes as plain Markdown, for Export and for agents. */
 export function fileMarkdown(f: MemoryFile, notes: Note[]): string {
   return `## ${f.title}\n\n${f.summary ? f.summary + '\n\n' : ''}Path: ${f.projectId === SHARED_MEMORY ? 'shared/' : ''}${f.path}\n\n${notes.map((n) => '- ' + n.text.replace(/\n+/g, ' ')).join('\n') || '(no notes)'}\n`;

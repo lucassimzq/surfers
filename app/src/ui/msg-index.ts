@@ -41,6 +41,8 @@ export function msgIndex(messages: Message[]): MsgIndex {
   if (ix) return (last = ix);
   ix = { task: new Map(), lead: new Map(), thread: new Map(), apps: [] };
   for (const m of messages) {
+    // What went into memory isn't chat (owner, 2026-12-31). Only a server from before then still sends these.
+    if (m.role === 'memory') continue;
     if (m.taskId) add(ix.task, m.taskId, m);
     else add(ix.lead, m.projectId, m);
     if (m.threadId) add(ix.thread, m.threadId, m);

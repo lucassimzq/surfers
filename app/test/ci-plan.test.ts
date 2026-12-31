@@ -72,7 +72,7 @@ describe('the tests that need a Mac', () => {
 
   it('run when anything the safety code is built from changes', () => {
     // Reached only through the app's stored state and the words of an error, which decide nothing about what an agent may do.
-    const beside = ['attachments', 'store', 'state-compact', 'sign-in-errors', 'token-use'];
+    const beside = ['attachments', 'store', 'state-compact', 'memory-log', 'looks-secret', 'sign-in-errors', 'token-use'];
     const seen = new Set<string>();
     const walk = (f: string) => {
       if (seen.has(f)) return;

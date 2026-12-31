@@ -31,4 +31,32 @@ final class CrewChatShotsTests: XCTestCase {
             }
         }
     }
+
+    /// Memory's Recent changes, with one of each kind. Needs only TEST_RUNNER_SURFERS_SHOTS.
+    func testMemoryChangesShots() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"], !dir.isEmpty else { return }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let now = Date().timeIntervalSince1970 * 1000
+        let json = """
+        {"projects":[],"tasks":[],"prs":[],"messages":[],"notes":[{"id":"n1","projectId":"p","text":"Send short cover letters, about 150 words.","source":"From chat, 3 Dec","status":"kept","at":1}],"changes":[
+        {"id":"c1","projectId":"p","kind":"saved","noteId":"n1","text":"Send short cover letters, about 150 words.","path":"jobs/letters.md","from":"From chat, 3 Dec","at":\(now),"canUndo":true,"canEdit":true},
+        {"id":"c2","projectId":"p","kind":"updated","noteId":"n2","text":"Staging runs on port 5000.","was":"Staging runs on port 4000.","path":"server/staging.md","from":"From Move staging, 2 Dec","at":\(now - 9e6),"canUndo":true,"canEdit":false},
+        {"id":"c3","projectId":"p","kind":"removed","noteId":"n3","text":"Fridays are for reviews.","path":"you.md","shared":true,"from":"You","at":\(now - 2e8),"canUndo":true,"canEdit":false},
+        {"id":"c4","projectId":"p","kind":"saved","noteId":"n4","text":"The build needs Node 20.","path":"build.md","undone":true,"from":"From Fix the build, 30 Nov","at":\(now - 3e8),"canUndo":false,"canEdit":false}]}
+        """
+        let store = AppStore()
+        store.preview(try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)))
+        let changes = try JSONDecoder().decode(MemoryChanged.self, from: Data(json.utf8)).changes
+        for style in [UIUserInterfaceStyle.dark, .light] {
+            let w = UIWindow(windowScene: scene)
+            w.frame = scene.screen.bounds
+            w.overrideUserInterfaceStyle = style
+            w.rootViewController = UIHostingController(rootView: NavigationStack { MemoryChanges(projectId: "p", given: changes) }.environment(store))
+            w.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+            try? image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("memory-changes-\(style == .dark ? "dark" : "light").png"))
+            w.isHidden = true
+        }
+    }
 }

@@ -293,12 +293,12 @@ describe('bots', () => {
     const notes = s.notes.filter((n: any) => n.projectId === b.id);
     expect(notes.map((n: any) => [n.text, n.status])).toEqual([['To use the sandbox computer for job sites', 'kept']]);
     expect(notes[0].source).toMatch(/^From chat/);
-    expect(s.messages.at(-1).text).toContain('Saved to memory');
-    // It went into a file the agent picked (made, since it was the first), shown as a quiet step and a chat line.
+    expect(s.messages.at(-1).text).toContain('I\'ll remember that');
+    // It went into a file the agent picked (made, since it was the first), and the chat shows neither a step nor a line for it.
     const file = s.memoryFiles.find((f: any) => f.id === notes[0].fileId);
     expect(file).toMatchObject({ projectId: b.id, path: 'notes.md' });
-    expect(s.messages.find((m: any) => m.role === 'memory').memory).toMatchObject({ kind: 'saved', path: 'notes.md', newFile: file.id });
-    expect(s.messages.find((m: any) => m.role === 'run').run.phases.flatMap((ph: any) => ph.steps)).toContain('Saved to memory notes.md');
+    expect(app.orch.memory.log.all()).toMatchObject([{ kind: 'saved', path: 'notes.md', newFile: file.id }]);
+    expect(s.messages.map((m: any) => m.role)).toEqual(['user', 'assistant']);
     // The next turn sees the file in its index, not the note itself.
     const prompt = leadSystem(s.projects.find((x: any) => x.id === b.id), app.orch.memory.prompt(b.id));
     expect(prompt).toContain('- project · notes.md: Other things worth knowing about this project.');
@@ -321,7 +321,7 @@ describe('task memory', () => {
     const kept = s.notes.filter((n: any) => n.status === 'kept' && n.text.includes('notice period'));
     expect(kept.map((n: any) => n.text)).toEqual(['My notice period is two months']);
     expect(kept[0].source).toMatch(/^From Start a task to fill the job forms, /);
-    expect(s.messages.filter((m: any) => m.taskId === t.id).at(-1).text).toContain('Saved to memory');
+    expect(s.messages.filter((m: any) => m.taskId === t.id).at(-1).text).toContain('I\'ll remember that');
     // It waits Ready for the file it made; saving a note changed nothing, so it went quietly back to Ready.
     expect(t.status).toBe('ready');
     expect(s.tasks[0].status).toBe('ready');
@@ -418,7 +418,7 @@ describe('better memory', () => {
     const orch = app.orch as any;
     const tools = () => Object.fromEntries(orch.memoryTools(app.store.project(p.id)).map((t: any) => [t.name, t]));
     const notes = async () => (await api('GET', '/api/state')).notes.filter((n: any) => n.projectId === p.id);
-    const lines = async () => (await api('GET', '/api/state')).messages.filter((m: any) => m.projectId === p.id && m.role === 'memory');
+    const lines = async () => (await api('GET', `/api/projects/${p.id}/memory/changes`)).changes.reverse();
 
     await tools().remember.run({ text: 'Use npm for installs.', path: 'tools.md', summary: 'Which tools to use.', library: 'project' });
     let [n] = await notes();
@@ -429,11 +429,11 @@ describe('better memory', () => {
     // The prompt shows ids so the agent can change a note.
     expect(await tools().read_memory.run({ path: 'tools.md' })).toContain(`[${n.id}] Use npm for installs.`);
 
-    await tools().remember.run({ text: 'Use pnpm, not npm.', replaces: n.id });
+    await tools().remember.run({ text: 'Use pnpm, not npm.', replaces: n.id, asked: true });
     [n] = await notes();
     expect(n).toMatchObject({ text: 'Use pnpm, not npm.', was: 'Use npm for installs.' });
     let ls = await lines();
-    expect(ls.map((m: any) => m.memory.kind)).toEqual(['saved', 'updated']);
+    expect(ls.map((m: any) => m.kind)).toEqual(['saved', 'updated']);
 
     // Undo the change puts the old words back.
     await api('POST', `/api/messages/${ls[1].id}/undo-memory`);
@@ -448,12 +448,12 @@ describe('better memory', () => {
     await expect(api('POST', '/api/notes', { projectId: p.id, text: 'use pnpm everywhere.' })).rejects.toThrow();
 
     // Forget, then Undo brings it back.
-    await tools().forget.run({ id: n.id });
+    await tools().forget.run({ id: n.id, asked: true });
     expect(await notes()).toHaveLength(0);
     ls = await lines();
     await api('POST', `/api/messages/${ls.at(-1).id}/undo-memory`);
     expect((await notes()).map((x: any) => x.text)).toEqual(['Use pnpm everywhere']);
-    expect((await lines()).at(-1).memory.undone).toBe(true);
+    expect((await lines()).at(-1).undone).toBe(true);
 
     // Opening Memory clears New.
     await tools().remember.run({ text: 'Branches are type/slug', path: 'tools.md' });

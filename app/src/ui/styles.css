@@ -900,6 +900,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .mem-note { display: flex; align-items: flex-start; gap: 8px; margin: -6px 0 14px; font-size: 13px; color: var(--ink2); }
 .mem-note > svg { flex: none; margin-top: 2px; color: var(--ink3); }
 .mem-notes { display: flex; flex-direction: column; gap: 8px; }
+.mem-change.undone > div > span:first-child, .mem-change[data-change="removed"] > div > span:first-child { color: var(--ink2); }
+.mem-older { align-self: center; margin-top: 8px; }
 .mem-none { margin: 0; }
 .mem-foot { margin: 14px 0 0; }
 .mem-blank { max-width: 440px; margin: 64px auto; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
@@ -921,6 +923,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 /* The side panel open on its Memory page already lists the files, so the view's own tree steps aside then too. */
 .app:has(#side-panel.open [data-ps-page="memory"]) .mem-tree { display: none; }
 .app:has(#side-panel.open [data-ps-page="memory"]) .mem-narrow-bar { display: flex; }
+/* The panel has its own Recent changes row. */
+.app:has(#side-panel.open [data-ps-page="memory"]) .mem-narrow-recent { display: none; }
 .h2 { margin: 10px 0 0; padding: 0 4px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; }
 .h2 span { font-weight: 400; color: var(--ink3); }
 

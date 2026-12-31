@@ -70,7 +70,7 @@ Most of what the Mac window does day to day, with the same paths and JSON. Types
 | `POST /api/notes` `{ projectId, text, fileId? }`, `POST /api/notes/:id/keep`, `DELETE /api/notes/:id` | Memory: add (into a file with `fileId`; without it, among the older notes not in a file), keep (old state only), delete |
 | `PATCH /api/notes/:id` `{ text?, fileId?, projectId? }` | Memory: change a note's words (409 if the same words are already there), or move it with `fileId` (another file's id, or `null` to take it out of files; `projectId` says which project a shared note lands in) |
 | `POST /api/projects/:id/memory/seen` `{ unsorted? }` | Memory was opened. No body: clears New on every note and file of the project (what older builds send). `{ unsorted: true }`: only the older notes; files clear one by one with `POST /api/memory/files/:id/seen` |
-| `POST /api/messages/:id/undo-memory` | Undo on a `role: 'memory'` chat line: takes back the save, change or removal. Undoing a save that made a new file removes the file too, if nothing else went in |
+| `POST /api/messages/:id/undo-memory` | The old address of Undo, for phones from before 2026-12-31 (they had it on a chat line). Now `POST /api/memory/changes/:id/undo` |
 | `GET /api/computers`, `PATCH /api/computers/:id`, `POST /api/computers/:id/start`, `/stop` | Sandboxes that exist (with optional `sizeBytes`, `waking`, `active`, `shell`, `localhostBridge`, `viewport`, `attached`; `networkError` says why "Reach apps on this Mac" couldn't be turned off), configuring one (`{ name?, shell?, localhostBridge?, viewport? }`), and starting or stopping one |
 | `POST /api/computers/docker/open` `{ start? }` | Docker (or OrbStack) is closed on the Mac: opens it there, and starts sandbox `start` once it is up. 400 when the Mac has no Docker app to open |
 | `POST /api/computers/:id/screen` | `{ url, relay: true }`: the sandbox's live screen, a noVNC page whose files and websocket go through the relay (docs/relay-api.md, "Sandbox screens"). Macs from before 2026-11-27 answer 404 |
@@ -138,7 +138,7 @@ Memory is a library of short markdown files, so a session starts with a small in
 - A note sits in a file when it has `fileId`. A note without one is an older note from before the library: sessions still get those in full until the owner accepts Sort into files. Notes keep `source`, `unseen` (New), `was` and `changedAt` (the struck-through old words, for `WAS_FOR`).
 - There is no setting for when a file loads: sessions see every file's path and summary and agents open what they need. So the summary is the one thing that decides whether a file gets read; show it under the title and let the owner change it.
 - A project file wins over a shared file at the same path. The tree marks the shared one `replaced: true`; show "This project has its own <path>, so sessions here use that one instead."
-- New: a file shows New while `unseen` is true or any of its notes is `unseen`. Opening the file clears both (`POST /api/memory/files/:id/seen`). The Memory tab has a dot while anything the project sees is New (`memoryUnseen` in `shared/memory.ts`).
+- New: a file shows New while `unseen` is true or any of its notes is `unseen`. Opening the file clears both (`POST /api/memory/files/:id/seen`). No dot or count anywhere outside Memory.
 - `Snapshot.memoryFiles` (in `GET /api/state`) holds every file of every project and the shared library, so the phone can build the tree itself; `GET /api/projects/:id/memory` builds it for you.
 
 **Calls.** All JSON. Errors are `{ error }` with 400 (bad input), 404 (gone) or 409 (that path, or those words, are already there).
@@ -151,7 +151,9 @@ Memory is a library of short markdown files, so a session starts with a small in
 | `PATCH /api/memory/files/:id` `{ path?, title?, summary?, shared?, projectId? }` | Rename (a new `path` may change its folder), retitle, change the summary, or move it to the other library (`shared: true`, or `shared: false` plus the `projectId` it moves into). Notes go with it |
 | `DELETE /api/memory/files/:id` | Delete a file and its notes. Answers `{ file, notes }`: keep it for Undo. Ask first, like every delete |
 | `POST /api/memory/restore` `{ files: [{ file, notes }] }` | Undo a delete: puts the files and notes back as they were (409 if the path was taken since) |
-| `POST /api/memory/files/:id/notes` `{ text }` | Add a note from you to a file ("Add to <path>") |
+| `POST /api/memory/files/:id/notes` `{ text }` | Add a note from you to a file ("Add to <path>"). 400 when it looks like a password or key, as for every note |
+| `GET /api/projects/:id/memory/changes` | Recent changes, `{ changes: MemoryChangeView[] }`, newest first: `kind` (`saved`, `updated`, `removed`), `text`, `was?`, `path?`, `shared?`, `from`, `at`, `undone?`, and whether Undo (`canUndo`) and Edit (`canEdit`) would work. Ask again when `notes` changes |
+| `POST /api/memory/changes/:id/undo` | Takes one back. 409 when the note changed again since. Undoing a save that made a new file removes the file too, if nothing else went in |
 | `POST /api/memory/files/:id/seen` | The file was opened: clears its New and its notes' New |
 | `POST /api/projects/:id/memory/folders/move` `{ shared, folder, to, toShared? }` | Rename a folder (`to` is the new folder path, `""` for the top) or move it to the other library (`toShared`). Every file under it moves |
 | `POST /api/projects/:id/memory/folders/delete` `{ shared, folder }` | Delete a folder: answers `{ files: [{ file, notes }] }` for Undo with `/api/memory/restore` |
@@ -162,8 +164,8 @@ Memory is a library of short markdown files, so a session starts with a small in
 
 **In chat.**
 
-- Agents' steps read "Read memory design/rules.md", "Searched memory for “…”", "Saved to memory design/rules.md" and "Removed a note from memory", grouped under "Used memory" when there is no plan. They come in `run.phases[].steps` like every step.
-- A `role: 'memory'` line's `memory` (`MemoryChange`) now carries `path` and `shared` when the note is in a file: show "Saved to memory `design/rules.md`: <words>" with Edit (opens the file with that note) and Undo.
+- Agents' steps read "Read memory design/rules.md" and "Searched memory for “…”", grouped under "Used memory" when there is no plan. They come in `run.phases[].steps` like every step.
+- Saves, changes and removals never show in a chat (2026-12-31). Leave out any `role: 'memory'` message: only a Mac from before then still sends them. Something the owner asked for that wasn't saved comes as an ordinary `system` line.
 
 ## Done, reopening, Fixed and left, Next
 
