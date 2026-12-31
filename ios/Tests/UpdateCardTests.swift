@@ -19,6 +19,14 @@ final class UpdateCardTests: XCTestCase {
         XCTAssertNil(try snap(#"{"projects":[],"updateCard":"odd"}"#).updateCard, "one that doesn't read never breaks the state")
     }
 
+    /// Where a restart would stop work, the card asks, with a second answer beside the main one.
+    func testAsksBeforeARestartThatStopsWork() throws {
+        let c = try XCTUnwrap(try snap(#"{"projects":[],"updateCard":{"kind":"ask","icon":"surfers","title":"2 jobs are working","act":"When done","alt":"Restart anyway","short":"Restart?"}}"#).updateCard)
+        XCTAssertEqual(c.headline(on: "PC"), "2 jobs are working on your PC")
+        XCTAssertEqual(c.alt, "Restart anyway")
+        XCTAssertFalse(c.spins)
+    }
+
     func testChanges() throws {
         var s = try snap(#"{"projects":[]}"#)
         s = s.applying(try delta(#"{"full":false,"cursor":"a:1","updateCard":{"kind":"updating","icon":"claude","title":"Updating Claude Code…","short":"Updating…"}}"#))
@@ -39,6 +47,7 @@ final class UpdateCardTests: XCTestCase {
             ("many", ["kind": "offer", "title": "2 updates", "act": "Update all", "later": true, "short": "Update 2", "items": [
                 ["id": "claude", "name": "Claude Code", "version": "2.1.358", "notes": "Faster start and fixes for long sessions."],
                 ["id": "surfers", "name": "Surfers", "version": "0.3.0", "notes": "Updates are easy to notice."]]]),
+            ("ask", ["kind": "ask", "icon": "surfers", "title": "2 jobs are working", "sub": "Restarting now stops them partway. They pick up again after, but a command still running is lost.", "act": "When done", "alt": "Restart anyway", "short": "Restart?"]),
             ("updating", ["kind": "updating", "icon": "claude", "title": "Updating Claude Code…", "sub": "Usually under a minute. You can keep working.", "short": "Updating…"]),
             ("failed", ["kind": "failed", "title": "Couldn’t update Claude Code", "note": "The download stopped. You’re still on 2.1.355.", "tone": "bad", "act": "Try again", "close": "Close", "short": "Try again"]),
             ("need", ["kind": "offer", "title": "Claude Code needs an update", "note": "This version stopped working. Waiting work carries on by itself after the update.", "tone": "need", "act": "Update", "agent": "claude", "short": "Update needed"]),

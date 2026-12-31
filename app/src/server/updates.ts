@@ -73,6 +73,8 @@ export interface UpdateTool {
 export interface UpdateDeps {
   tools: Partial<Record<UpdateToolId, UpdateTool>>;
   app?: AppUpdateWatch;
+  /** Restarting Surfers stops the work going on (Windows). */
+  stops?: boolean;
   /** Turns going on now: on one AI, or all work. */
   jobs(id?: UpdateToolId): number;
   /** After a check, with the version that's installed. */
@@ -130,7 +132,7 @@ export class UpdateCenter {
   /** Makes the card again. Cheap, and quiet when nothing changed. */
   refresh(changed = false) {
     const s = this.store.data;
-    const next = updateCard({ updates: s.updates, app: s.appUpdate, daemon: s.daemon, settings: s.settings, win: isWin, now: this.now(), jobs: this.d.jobs });
+    const next = updateCard({ updates: s.updates, app: s.appUpdate, daemon: s.daemon, settings: s.settings, win: isWin, stops: this.d.stops, now: this.now(), jobs: this.d.jobs });
     if (JSON.stringify(next) !== JSON.stringify(s.updateCard)) {
       if (next) s.updateCard = next;
       else delete s.updateCard;
@@ -240,7 +242,10 @@ export class UpdateCenter {
   // ---------- updating ----------
 
   /** The card's main button, or one tool's in Settings. */
-  install(id?: UpdateToolId): { ok: boolean; error?: string } {
+  install(id?: UpdateToolId, anyway = false): { ok: boolean; error?: string } {
+    // Pressed twice, or an answer to "2 jobs are working".
+    const at = this.store.data.appUpdate;
+    if (!id && (at?.hold || at?.state === 'installing')) return this.d.app?.install(anyway) || { ok: false };
     if (this.running) return { ok: true };
     // Only looked up, never installed: copies you installed yourself.
     if (id && !this.state.tools[id]?.canUpdate) return { ok: false };
@@ -312,6 +317,7 @@ export class UpdateCenter {
       this.cancelled = true;
       return this.wake?.();
     }
+    if (this.store.data.appUpdate?.hold) return this.d.app?.cancel();
     const failed = this.state.failed;
     if (failed) {
       // Closing it puts the offer off too, or it would take the card's place at once. Tomorrow is soon enough.

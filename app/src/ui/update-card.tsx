@@ -7,6 +7,7 @@ import { api } from './api';
 import { LogoMark } from './avatar';
 import { useEscape } from './escape';
 import { withUndo } from './menu';
+import { beforeRestart } from './restart';
 import { Icon, NeedMark } from './ui';
 
 /**
@@ -14,7 +15,7 @@ import { Icon, NeedMark } from './ui';
  * words (shared/updates.ts); this draws them. With the sidebar closed it is a small button beside the sidebar's own.
  */
 
-type Act = 'install' | 'later' | 'close';
+type Act = 'install' | 'anyway' | 'later' | 'close';
 
 function useUpdateActs(ctx: Ctx) {
   const [busy, setBusy] = useState<Act | null>(null);
@@ -23,7 +24,8 @@ function useUpdateActs(ctx: Ctx) {
     go: async (act: Act) => {
       if (busy) return;
       setBusy(act);
-      const ok = await ctx.run(() => api('POST', '/api/updates/' + act));
+      if ((act === 'install' || act === 'anyway') && ctx.snap.updateCard?.icon === 'surfers') await beforeRestart();
+      const ok = await ctx.run(() => (act === 'anyway' ? api('POST', '/api/updates/install', { anyway: true }) : api('POST', '/api/updates/' + act)));
       setBusy(null);
       if (ok && act === 'later') withUndo('Put off. It’s still in Settings', { undo: () => ctx.run(() => api('POST', '/api/updates/undo-later')) });
     },
@@ -59,11 +61,12 @@ function Body({ c, acts }: { c: Card; acts: Acts }) {
       )}
       {c.sub && <p className="up-s">{c.sub}</p>}
       {c.kind === 'updating' && <span className="cc-bar" role="progressbar" aria-label={c.title} aria-valuenow={c.progress}>{c.progress === undefined ? <i /> : <b style={{ width: c.progress + '%' }} />}</span>}
-      {(c.act || c.later || c.close) && (
+      {(c.act || c.alt || c.later || c.close) && (
         <div className="up-act">
           {c.later && <button type="button" className="btn small quiet" disabled={!!acts.busy} onClick={() => void acts.go('later')}>Later</button>}
           {c.close && <button type="button" className="btn small quiet" disabled={!!acts.busy} onClick={() => void acts.go('close')}>{c.close}</button>}
-          {c.act && <button type="button" className="btn small" disabled={!!acts.busy} onClick={() => void acts.go('install')} data-update-go>{c.act}</button>}
+          {c.alt && <button type="button" className="btn small quiet" disabled={!!acts.busy} onClick={() => void acts.go('anyway')}>{c.alt}</button>}
+          {c.act && <button type="button" className="btn small" disabled={!!acts.busy} onClick={() => void acts.go('install')} data-update-go>{acts.busy === 'install' && c.act === 'Restart now' ? 'Restarting…' : c.act}</button>}
         </div>
       )}
     </>
@@ -98,9 +101,9 @@ export function UpdateButton({ ctx }: { ctx: Ctx }) {
     window.addEventListener('pointerdown', away, true);
     return () => window.removeEventListener('pointerdown', away, true);
   }, [open]);
-  // A failure says why at once: its few words alone don't.
+  // A failure says why at once, and a question shows its answers: their few words alone don't.
   useEffect(() => {
-    if (c?.kind === 'failed') setOpen(true);
+    if (c?.kind === 'failed' || c?.kind === 'ask') setOpen(true);
     if (!c) setOpen(false);
   }, [c?.kind]);
   if (!c) return null;
@@ -108,7 +111,7 @@ export function UpdateButton({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <div ref={box} className={'up-mini' + (c.tone === 'need' ? ' need' : c.act && c.tone !== 'bad' ? '' : ' soft') + (c.tone === 'bad' ? ' bad' : '')} data-update-button={c.kind}>
-        <button type="button" disabled={!!acts.busy} onClick={() => (c.act ? (setOpen(false), void acts.go('install')) : setOpen(!open))}>{lead}{c.short}</button>
+        <button type="button" disabled={!!acts.busy} onClick={() => (c.act && c.kind !== 'ask' ? (setOpen(false), void acts.go('install')) : setOpen(!open))}>{lead}{c.short}</button>
         <button type="button" className="up-more" aria-label="What’s new" aria-expanded={open} data-tip={open ? undefined : 'What’s new'} onClick={() => setOpen(!open)}><Icon name="chev" size={12} /></button>
       </div>
       {open && <section className="up-pop" aria-label="Updates"><Body c={c} acts={acts} /></section>}

@@ -1757,7 +1757,7 @@ export interface NotifyPrefs {
 /**
  * How Surfers updates itself. auto: downloads and installs when you quit, then says "Updated" once.
  * ask: the update card when one is out, nothing downloads until you press Update.
- * download: downloads in the background, then the update card offers Restart (or it installs when you quit).
+ * download: downloads in the background, then the update card offers Restart now (or it installs when you quit).
  */
 export type AppUpdateMode = 'auto' | 'ask' | 'download';
 
@@ -1794,6 +1794,12 @@ export interface AppUpdateState {
   checkedAt?: number;
   /** You pressed Update or Restart now (or Check now): errors and progress show on the card. */
   asked?: boolean;
+  /**
+   * Restart now was pressed where restarting stops the work going on (Windows). ask: nothing chosen yet; wait: it
+   * restarts when the work is done. jobs: how much there is.
+   */
+  hold?: 'ask' | 'wait';
+  jobs?: number;
   /** The version Later was pressed on: no card for it. */
   dismissed?: string;
   /** The version that ran last time, to notice an update happened. */

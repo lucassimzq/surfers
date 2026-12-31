@@ -1,7 +1,7 @@
 /**
  * Persistent background daemon support (Mac app):
  * - Build identity (`buildId` in `build.json`)
- * - Planned-restart auto-resume (`restart-intent.json`) when a forced swap/update interrupts working tasks
+ * - Planned-restart auto-resume (`restart-intent.json`) when a swap or update interrupts tasks that work or wait for an OK
  * - Drain-then-swap controller (`DaemonController`): stages a newer build and swaps automatically as soon as
  *   active turns and background jobs reach 0, or immediately on explicit "Restart now" / `FORCE=1`.
  */
@@ -26,6 +26,8 @@ export interface StagedBuild {
 
 const INTENT_FILE = 'restart-intent.json';
 const DEFAULT_INTENT_MAX_AGE_MS = 3 * 60 * 1000;
+/** Windows' installer runs between the stop and the start, and can wait for you. */
+const UPDATE_INTENT_MAX_AGE_MS = 15 * 60 * 1000;
 
 /** Reads `buildId` from `<distDir>/build.json`, falling back to `SURFERS_BUILD_ID`. */
 export function readBuildId(distDir: string): string | undefined {
@@ -52,7 +54,7 @@ export function writeRestartIntent(dataDir: string, intent: RestartIntent): void
 }
 
 /** Reads and deletes a planned-restart marker if it is fresh enough; returns null on normal starts or crashes. */
-export function consumeRestartIntent(dataDir: string, maxAgeMs = DEFAULT_INTENT_MAX_AGE_MS, now = Date.now()): RestartIntent | null {
+export function consumeRestartIntent(dataDir: string, maxAgeMs?: number, now = Date.now()): RestartIntent | null {
   const file = path.join(dataDir, INTENT_FILE);
   if (!fs.existsSync(file)) return null;
   let parsed: Partial<RestartIntent> | null = null;
@@ -65,7 +67,7 @@ export function consumeRestartIntent(dataDir: string, maxAgeMs = DEFAULT_INTENT_
     fs.unlinkSync(file);
   } catch {}
   if (!parsed || typeof parsed.at !== 'number') return null;
-  if (now - parsed.at > maxAgeMs || parsed.at - now > 30_000) return null;
+  if (now - parsed.at > (maxAgeMs ?? (parsed.reason === 'update' ? UPDATE_INTENT_MAX_AGE_MS : DEFAULT_INTENT_MAX_AGE_MS)) || parsed.at - now > 30_000) return null;
   return {
     at: parsed.at,
     reason: parsed.reason === 'update' || parsed.reason === 'dev' ? parsed.reason : 'swap',
