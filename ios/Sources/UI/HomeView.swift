@@ -661,7 +661,7 @@ struct ProjectRow: View {
 
     private var line: String {
         if project.leadBusy { return project.leadStep?.isEmpty == false ? project.leadStep! : "Thinking" }
-        if let b = store.blocked(project) { return b.why == "off" ? "Connect an AI" : "\(Words.agent(b.agent)) hit its usage limit" }
+        if let b = store.blocked(project) { return Words.blocked(b) }
         return project.lastLine.isEmpty ? (project.job ?? "No messages yet") : ReplyWords.line(project.lastLine)
     }
 }

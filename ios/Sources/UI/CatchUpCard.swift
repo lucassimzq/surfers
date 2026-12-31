@@ -249,6 +249,7 @@ struct CatchUpBox: View {
 @MainActor
 struct SideCatchUp: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(SideStyle.key) private var style = SideStyle.classic
     let side: Side
     let open: String?
 
@@ -256,10 +257,11 @@ struct SideCatchUp: View {
         let news = store.newsElsewhere(than: open)
         if news.shows {
             Button { side.catchUp(store.index.catchUp, than: open, from: CatchUpSpot.row) } label: {
-                HStack(spacing: SideLook.gap) {
+                // The symbol's middle under the faces' middles, the words where the names start, in both looks.
+                HStack(spacing: SideLook.names(style) - SideLook.side - SideLook.column(style)) {
                     CentredSymbol("rectangle.stack", size: 19, weight: .medium)
                         .foregroundStyle(Theme.ink)
-                        .frame(width: SideLook.face, height: SideLook.face)
+                        .frame(width: SideLook.column(style), height: SideLook.face)
                     Text("Catch up").font(.body.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                     Spacer(minLength: 0)
                     UnreadBadge(count: news.new)
