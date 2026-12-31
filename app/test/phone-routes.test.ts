@@ -11,6 +11,8 @@ import { PHONE_ROUTES } from '../src/server/relay-link';
 const KNOWN: [string, string][] = [
   ['GET', '/api/state'],
   ['GET', '/api/state/delta'],
+  ['POST', '/api/live/watch'],
+  ['GET', '/api/pages/writing/x'],
   ['POST', '/api/updates/install'],
   ['POST', '/api/updates/later'],
   ['POST', '/api/updates/undo-later'],

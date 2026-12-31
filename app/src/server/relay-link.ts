@@ -46,7 +46,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   // The chat a phone has open, for the words being written there: answered right here (answer()), since it is about the phone.
   ['POST', /^\/api\/live\/watch$/],
   // A page a crew member is writing, as far as it is (PhoneLive names it).
-  ['GET', /^\/api\/pages\/writing\/[\w-]{20,64}$/],
+  ['GET', /^\/api\/pages\/writing\/[\w-]+$/],
   ['GET', /^\/api\/state\/delta$/],
   ['GET', /^\/api\/state\/window$/],
   ['GET', /^\/api\/usage\/days$/],

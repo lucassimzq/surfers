@@ -395,6 +395,31 @@ describe('your iPhone through the relay', () => {
     p.ws.close();
   });
 
+  it('sends the words being written to a phone, in the chat it has open and no other', { timeout: 20_000 }, async () => {
+    await signIn();
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).devices.find((d: any) => !d.me).online);
+    const said = () => p.next((m) => m.t === 'live').then((m) => m.ev);
+
+    // Nothing is sent before it asks. Then it gets what is there already, and only what is new after that.
+    const turn = app.orch.live.turn('lead:p1');
+    turn.delta('Let me look');
+    const open = await p.call('POST', '/api/live/watch', { key: 'lead:p1' });
+    expect(open.status).toBe(200);
+    const { now } = JSON.parse(open.body.toString());
+    expect(now).toMatchObject([{ key: 'lead:p1', at: 0, add: 'Let me look' }]);
+    app.orch.live.turn('task:t1').delta('Another chat');
+    turn.delta(' at the fares');
+    expect(await said()).toEqual({ key: 'lead:p1', turn: now[0].turn, at: 11, add: ' at the fares' });
+
+    // Another chat takes over; closing it ends the words.
+    const other = JSON.parse((await p.call('POST', '/api/live/watch', { key: 'task:t1' })).body.toString());
+    expect(other.now).toMatchObject([{ key: 'task:t1', at: 0, add: 'Another chat' }]);
+    expect(JSON.parse((await p.call('POST', '/api/live/watch', { key: null })).body.toString())).toEqual({ now: [] });
+    expect((await p.call('GET', '/api/pages/writing/' + 'a'.repeat(24))).status).toBe(404);
+    p.ws.close();
+  });
+
   it('streams a sandbox screen to your phone, sealed, with a ticket only that phone can use', { timeout: 20_000 }, async () => {
     await signIn();
     // A stand-in for the sandbox's noVNC server: the page, a script, and a websocket that echoes and talks first.

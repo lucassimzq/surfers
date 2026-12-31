@@ -1605,7 +1605,7 @@ export async function startApp(opts: AppOptions = {}) {
       deleteCrew: Array.isArray(b.deleteCrew) ? b.deleteCrew.map(String) : undefined,
       keepHidden: b.keepHidden === true,
     })],
-    ['GET', /^\/api\/pages\/writing\/([\w-]{20,64})$/, async (m) => {
+    ['GET', /^\/api\/pages\/writing\/([\w-]+)$/, async (m) => {
       const page = frames.soFar(m[1]);
       if (!page) throw new HttpError(404, 'This page is gone.');
       return page;
