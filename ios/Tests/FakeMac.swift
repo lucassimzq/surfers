@@ -56,6 +56,15 @@ final class FakeMac: @unchecked Sendable {
     func setDraft(_ id: String, _ draft: [String: Any]) { form(id) { $0["draft"] = draft } }
     func answerOnMac(_ id: String) { form(id) { $0["status"] = "sent"; $0["sentAt"] = 5.0 } }
 
+    /// Changes the Mac's state by hand and tells the phone: an agent that starts, or replies.
+    func change(_ edit: (inout [String: Any]) -> Void) {
+        lock.withLock {
+            edit(&state)
+            seq += 1
+        }
+        onChanged?()
+    }
+
     private func bump() {
         lock.withLock {
             seq += 1

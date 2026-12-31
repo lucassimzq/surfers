@@ -31,6 +31,7 @@ import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, da
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
+import { WorkPill } from './working';
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
@@ -1435,7 +1436,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {th.coordBusy && !writing.on && (
             <div className="g-msg g-live" role="status">
               <span className="g-who"><GroupFace ctx={ctx} group={group} size={28} /></span>
-              <div className="g-body"><span className="g-live-line"><span className="shimmer-text">Picking who answers</span></span></div>
+              <div className="g-body"><WorkPill words="Picking who answers" /></div>
             </div>
           )}
           {working.map((t) => {
@@ -1447,7 +1448,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><span className="shimmer-text">{b?.name ? `${b.name} · ` : ''}{doing}</span></span>}
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <WorkPill words={(b?.name ? `${b.name} · ` : '') + doing} />}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>

@@ -592,8 +592,14 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .user-msg > .sent-files + .bubble { margin-top: 8px; }
 /* A new turn: your message stands a little further from what the crew said before it. */
 .chatcol > * + .user-msg { margin-top: 8px; }
-/* Your message on its way up out of the box (lift.ts): cut where the chat ends, so its picture never makes it longer. */
-.chatcol.lifting { overflow-y: clip; }
+/* The message box on its way to becoming your bubble (lift.ts): a picture over the chat and the box, while the bubble
+   itself already has its place. It is laid out by itself, so the chat isn't laid out again with every frame. */
+.lift { position: absolute; left: 0; top: 0; z-index: 4; contain: strict; border-radius: 20px; pointer-events: none; }
+.lift-ground { position: absolute; inset: 0; background: var(--ink); opacity: 0; }
+.lift > .bubble { position: absolute; left: 0; top: 0; max-width: none; background: none; color: color-mix(in srgb, var(--on-ink) var(--lift-ink, 0%), var(--ink)); }
+.bubble[data-lifting] { visibility: hidden; }
+.dock .rich p.is-editor-empty:first-child::before { transition: opacity var(--d1) var(--e-out); }
+.chatbody[data-lift] > .dock .rich p.is-editor-empty:first-child::before { opacity: 0; transition: none; }
 .sent-files { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .sent-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .sent-img { padding: 0; border: 0; background: none; border-radius: 14px; }
@@ -1044,15 +1050,26 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .b-progress-top { position: absolute; top: 0; left: 0; right: 0; margin: 0; }
 
 /* Live activity: Grok Bot-inspired single clean shimmer row (crew avatar + human title + optional expand chevron). */
-.activity { display: flex; align-items: center; gap: 8px; padding: 0 var(--in); font-size: 13px; line-height: 20px; min-width: 0; }
-.shimmer-row { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 0 var(--in); border-radius: 10px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; transition: background-color var(--d1) var(--e-io); }
+.activity { display: flex; align-items: center; gap: 8px; max-width: min(var(--text-w), 100%); font-size: 13px; line-height: 20px; min-width: 0; }
+.shimmer-row { align-self: flex-start; max-width: min(var(--text-w), 100%); display: inline-flex; border: 0; background: transparent; padding: 0; border-radius: 999px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; transition: background-color var(--d1) var(--e-io); }
 .shimmer-text {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 15px; font-weight: 400;
   color: var(--ink2);
-  animation: surfers-shimmer 2.1s ease-in-out infinite, surfers-in .22s ease-out;
 }
-.shimmer-chev { flex: none; color: var(--ink3); opacity: .4; transform: rotate(-90deg); transition: opacity var(--d1), transform var(--d2) var(--e-out); }
+/* What an agent is doing (working.tsx): a bubble as tall as a one-line reply, where the reply will be. Its ground is a
+   layer of its own, so its width can move without the words or the chat being laid out again. */
+.work-pill { position: relative; align-self: flex-start; min-width: 0; max-width: 100%; height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 var(--in) 0 11px; transform-origin: 20px 50%; line-height: 24px; }
+.wp-ground { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 20px; background: var(--crew); contain: strict; }
+.wp-mark { position: relative; flex: none; width: 18px; height: 18px; fill: none; stroke: var(--work); stroke-width: 1.8; stroke-linecap: round; }
+.wp-mark circle { opacity: .28; }
+.wp-mark path { transform-origin: 9px 9px; animation: run-spin 1.6s linear infinite; }
+.wp-mark.still { stroke: var(--ink3); }
+.wp-mark.still path { animation: none; }
+.wp-words { position: relative; min-width: 0; display: flex; }
+.wp-was { position: absolute; left: 0; top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--ink2); }
+@media (prefers-reduced-motion: reduce) { .wp-mark path { animation: none; } }
+.shimmer-chev { position: relative; flex: none; margin: 0 -4px; color: var(--ink3); opacity: .4; transform: rotate(-90deg); transition: opacity var(--d1), transform var(--d2) var(--e-out); }
 .shimmer-row:hover .shimmer-chev, .shimmer-row[aria-expanded="true"] .shimmer-chev, .shimmer-row:focus-visible .shimmer-chev { opacity: 1; }
 .shimmer-row[aria-expanded="true"] .shimmer-chev { transform: none; }
 .run-live-drawer { margin: 4px 0 4px var(--in); padding-left: 14px; border-left: 2px solid var(--edge); animation: msg-in-soft var(--d2) var(--e-out); }
@@ -1066,7 +1083,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 @keyframes surfers-shimmer { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes surfers-in { from { opacity: 0; transform: translateY(3px) } }
 @media (prefers-reduced-motion: reduce) {
-  .shimmer-text, .activity-label { animation: none; color: var(--ink2); background: none; }
+  .activity-label { animation: none; color: var(--ink2); background: none; }
 }
 
 /* Markdown in replies */
@@ -1587,7 +1604,7 @@ button.set-li:hover { background: var(--hover); }
 
 /* New messages settle in; older ones loaded on open do not animate. */
 .bubble.fresh { animation: msg-in var(--d2) var(--e-out); }
-.reply.fresh, .card.fresh, .sys.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
+.reply.fresh:not([data-grows]), .card.fresh, .sys.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
 @keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes msg-in-soft { from { opacity: 0; transform: translateY(4px); } }
 .typing { animation: fade var(--d2) var(--e-out); }
@@ -4034,7 +4051,6 @@ button.digest-row:hover { background: var(--raised); }
 .pend-item.is-img .pend-open { position: relative; }
 .g-panel.g-promoted .model-chip { max-width: 210px; }
 .choose-note { padding: 4px 8px; font-size: 12px; line-height: 20px; color: var(--ink3); }
-.shimmer-text.waiting { animation: surfers-in .22s ease-out; color: var(--ink3); }
 
 /* feedback fixes: settings, PRs, forms */
 .tip-wrap { display: inline-flex; }

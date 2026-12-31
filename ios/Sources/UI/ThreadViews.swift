@@ -408,9 +408,11 @@ struct ThreadRows: View, Equatable {
     let quoteKey: String
     /// The reply opened from Search, marked for a moment.
     var found: String? = nil
+    @State private var arrivals = Arrivals()
 
     var body: some View {
         let _ = Redraws.note("ThreadRows")
+        let _ = arrivals.look(at: msgs)
         // Each bot's latest reply, found once rather than by looking through the thread again for every row.
         var latestOf: [String: String] = [:]
         for m in msgs where m.role == "assistant" { if let b = m.botId { latestOf[b] = m.id } }
@@ -424,6 +426,7 @@ struct ThreadRows: View, Equatable {
             let isGrouped = groupedIds.contains(m.id)
             ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, shows: shows[m.id] ?? [], bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
+                .environment(\.grows, arrivals.grows(m))
                 .padding(.top, isGrouped ? -14 : 0)
                 .background {
                     // Neutral, since yellow means "needs you".

@@ -42,8 +42,19 @@ try {
   });
   await page.waitForTimeout(300);
   res.afterShrinkGrow = await gap();
-  // 2. Streaming: sample the gap on every frame while a reply comes in.
-  await sc.evaluate((el) => { window.__max = 0; const f = () => { window.__max = Math.max(window.__max, el.scrollHeight - el.clientHeight - el.scrollTop); window.__raf = requestAnimationFrame(f); }; f(); });
+  // 2. Streaming: look on every frame while a reply comes in. When it takes its place the chat glides to its end (one
+  // spring, ui/motion.tsx): it may be away from the end only right after it got longer, and only ever on its way there.
+  await sc.evaluate((el) => {
+    let tall = el.scrollHeight; let grew = -1e9; let was = 0;
+    const f = () => {
+      const now = performance.now(); const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (el.scrollHeight > tall + 0.5) grew = now;
+      if (gap > 1 && (now - grew > 700 || (now !== grew && gap > was + 1))) window.__max = Math.max(window.__max, gap);
+      tall = el.scrollHeight; was = gap;
+      window.__raf = requestAnimationFrame(f);
+    };
+    window.__max = 0; f();
+  });
   await page.waitForTimeout(100);
   await sc.evaluate(() => { window.__max = 0; });
   await box.fill('what would you improve?'); await box.press('Enter');
@@ -72,7 +83,7 @@ try {
 console.log(JSON.stringify(res));
 assert.equal(res.start, 0, 'opens at the end');
 assert.ok(res.afterShrinkGrow <= 1, `back at the end after the chat shrank and grew in one frame (${res.afterShrinkGrow}px off)`);
-assert.ok(res.maxGapWhileStreaming <= 1, `at the end on every frame while a reply came in (${res.maxGapWhileStreaming}px off at worst)`);
+assert.ok(res.maxGapWhileStreaming <= 1, `at the end, or gliding there, while a reply came in (${res.maxGapWhileStreaming}px off at worst)`);
 assert.ok(res.wheelUpStays, 'stays where the wheel put it while more comes in');
 assert.ok(res.gapWhileDragging > 100 && res.gapAfterDrag > 100, 'the scroll bar can drag it away from the end');
 console.log(`Chat stays at the end (${engine}).`);
