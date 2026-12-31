@@ -1133,7 +1133,7 @@ struct RunBlock: View {
     private func phaseRow(_ i: Int) -> some View {
         // The first live phase, as the Mac picks it (liveRunTitle in app/src/ui/runs.tsx).
         let label = run.live && liveLabel != nil && i == run.phases.firstIndex(where: { $0.state == "live" }) ? liveLabel : nil
-        return PhaseRow(phase: run.phases[i], label: label, open: open.contains(i)) {
+        return PhaseRow(phase: run.phases[i], label: label, since: run.live ? run.startedAt : nil, open: open.contains(i)) {
             withAnimation(.snappy) {
                 if open.contains(i) { open.remove(i) } else { open.insert(i) }
             }
@@ -1167,6 +1167,8 @@ private struct PhaseRow: View {
     let phase: RunPhase
     /// Said in place of the title while this is the live phase of the run that ends the chat (RunBlock.liveLabel).
     var label: String? = nil
+    /// When the running turn started: its live phase says for how long, so long work never looks stuck.
+    var since: Double? = nil
     let open: Bool
     let toggle: () -> Void
 
@@ -1212,7 +1214,14 @@ private struct PhaseRow: View {
                     .frame(width: 18)
                     Text(title).multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
-                    Text(meta).font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                    if phase.state == "live", let since {
+                        TimelineView(.periodic(from: Date(timeIntervalSince1970: since / 1000), by: 60)) { now in
+                            Text(ProgressNotes.sofar(since: since, now: now.date.timeIntervalSince1970 * 1000))
+                                .font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                        }
+                    } else {
+                        Text(meta).font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                    }
                     if hasBody {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.bold))

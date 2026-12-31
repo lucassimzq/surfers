@@ -814,6 +814,9 @@ struct MessageFields: Decodable, Hashable {
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?
+    /// With progress: words for you while long work goes on, so they show where they were said (ProgressNotes). Still a
+    /// note everywhere else: never unread or the answer. Missing on older Macs.
+    @Lenient var told: Bool? = nil
     /// For role "assistant" in a bot's chat: the step it suggests, checked by the Mac, which takes it away once it's
     /// done or you write. A [!NEXT] block in the text itself is never drawn. Missing on older Macs.
     @Lenient var next: [NextStep]?
@@ -939,6 +942,14 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
         set {
             var f = box.f
             f.progress = newValue
+            box = Box(f)
+        }
+    }
+    var told: Bool? {
+        get { box.f.told }
+        set {
+            var f = box.f
+            f.told = newValue
             box = Box(f)
         }
     }

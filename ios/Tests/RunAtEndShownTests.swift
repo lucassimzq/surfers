@@ -65,6 +65,7 @@ final class RunAtEndShownTests: XCTestCase {
         XCTAssertNil(RunAtEnd.label(""))
         XCTAssertEqual(RunAtEnd.label(String(repeating: "a", count: 72) + "…")?.count, 72)
         XCTAssertNil(RunAtEnd.label(String(repeating: "a", count: 73)))
+        XCTAssertEqual(RunAtEnd.label("Both apps are read. " + String(repeating: "a", count: 73)), "Both apps are read", "the first sentence, when the whole is too long")
         // A note too long for the row: the run keeps its phase title, and still no second line.
         let s = RunAtEnd.shown(runAtEnd: true, special: false, live: String(repeating: "a", count: 73), working: nil)
         XCTAssertEqual(s, RunAtEnd.Shown(line: nil, runLabel: nil))

@@ -123,6 +123,35 @@ final class ProgressNotesTests: XCTestCase {
         XCTAssertNil(NextCard.place(turn(live: true)).replyId)
     }
 
+    // MARK: Words for you
+
+    /// What it does first stays where it was said, during the turn and after it, and is never the reply.
+    func testToldNotesShowAndAreNeverTheReply() {
+        for live in [true, false] {
+            var list = turn(live: live)
+            list[2].told = true
+            let l = ProgressNotes.layout(list, busy: live)
+            XCTAssertEqual(l.shown.map(\.id), live ? ["u", "r", "t1"] : ["u", "r", "t1", "ans"])
+            XCTAssertEqual(l.notes["r"]?.map(\.id), ["t2"], "the others still fold")
+            XCTAssertTrue(list[2].isProgressNote, "never unread, never notified")
+            let look = ChatLook.make(list, busy: live)
+            XCTAssertEqual(look.lastReply, live ? nil : "ans")
+            XCTAssertEqual(look.latest, live ? nil : "ans")
+        }
+    }
+
+    func testTheLineGoesBackToTheWorkAfterWordsForYou() {
+        var list = turn(live: true)
+        list[3].told = true
+        XCTAssertNil(ProgressNotes.layout(list, busy: true).live, "older words aren't repeated under newer ones")
+    }
+
+    func testSaysHowLongFromAMinuteOn() {
+        XCTAssertEqual(ProgressNotes.sofar(since: 0, now: 59_000), "")
+        XCTAssertEqual(ProgressNotes.sofar(since: 0, now: 190_000), "3m")
+        XCTAssertEqual(ProgressNotes.sofar(since: 0, now: 3_720_000), "1h 2m")
+    }
+
     // MARK: Count and order
 
     func testUpdatesCount() {

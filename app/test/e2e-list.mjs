@@ -60,7 +60,7 @@ export const E2E = {
   'pr-link': { covers: ['ui/pr-link.tsx', 'ui/task-prs.tsx', 'shared/pr-link.ts', 'shared/links.ts', 'server/pr-cards.ts'] },
   'pr-workspace': { covers: ['ui/pr-workspace.tsx', 'ui/pr-tabs.tsx', 'ui/pr-files.ts', 'ui/pr-file-view.tsx', 'ui/diff-view.tsx', 'ui/task-prs.tsx', 'ui/pr-ask.ts', 'ui/review-colour.ts', 'shared/pr-*.ts'] },
   'profile-switch': { covers: ['ui/profiles.ts', 'ui/chat-place.tsx', 'ui/active-remote.ts', 'ui/api.ts', 'ui/remote-accounts.tsx', 'ui/live-text.ts', 'ui/pending-send.ts', 'ui/storage.ts', 'server/state-delta.ts', 'server/remote-accounts.ts'] },
-  progress: { covers: ['ui/runs.tsx', 'shared/progress.ts'] },
+  progress: { covers: ['ui/runs.tsx', 'shared/progress.ts', 'shared/plain-step.ts', 'server/telling.ts'] },
   relay: { covers: ['server/relay-link.ts'], byName: 'needs `make relay-dev` running (make relay-e2e)' },
   'remote-accounts': { covers: ['ui/remote-accounts.tsx', 'ui/active-remote.ts', 'ui/surf.tsx', 'server/remote-accounts.ts', 'server/relay-link.ts'], needs: 'relay' },
   review: { covers: ['ui/lazy-screen.tsx', 'ui/per-list.ts', 'ui/groups.tsx', 'ui/routines.tsx', 'ui/scoped-ctx.ts', 'ui/box-focus.ts'] },

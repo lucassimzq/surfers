@@ -803,6 +803,13 @@ export class FakeEngine implements Engine {
         );
         return { sessionId };
       }
+      // "long job": it says what it does first and as its plan moves on, with set_plan (server/telling.ts).
+      if (/\blong job\b/i.test(req.prompt) && !work) {
+        await fakeLongJob(req);
+        if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+        await say(req, 'Done: three calmer directions, each on its own page.');
+        return { sessionId };
+      }
       // "progress notes": a short note before each step, then the answer, so notes fold into the run (shared/progress.ts).
       if (/\bprogress notes?\b/i.test(req.prompt) && !work) {
         await fakeNotes(req);
@@ -980,6 +987,7 @@ export class FakeEngine implements Engine {
     if (plan) await plan.run({ phases, current: 1 });
     await tickOff(1);
     if (/\bprogress notes?\b/i.test(req.prompt) && !/^Answer:/i.test(req.prompt)) await fakeNotes(req);
+    if (/\blong job\b/i.test(req.prompt) && !/^Answer:/i.test(req.prompt)) await fakeLongJob(req);
     const repos = fs.readdirSync(req.cwd).filter((d) => fs.existsSync(path.join(req.cwd, d, '.git')));
     if (/\bmock\b/i.test(req.prompt) && repos.length && !/^Answer:/i.test(req.prompt)) {
       // "mock": makes a page to look at, saved inside the repo the way real agents sometimes do, and says there's nothing to merge.
@@ -1262,6 +1270,26 @@ async function fakeNotes(req: TurnRequest) {
     req.onStep(step, tool);
     await wait(ms);
   }
+}
+
+/** "long job": the plan's own words to you, at the start and when a phase ends, with steps named as real agents name them. */
+async function fakeLongJob(req: TurnRequest) {
+  const ms = Number(process.env.SURFERS_FAKE_NOTE_MS || 1600);
+  const phases = ['Looking at the app', 'Drawing the directions'];
+  const plan = (current: number, words: string) => req.tools.find((t) => t.name === 'set_plan')?.run({ phases, current, say: words });
+  const step = async (words: string, tool: string) => {
+    if (req.signal.aborted) return;
+    req.onStep(words, tool);
+    await wait(ms);
+  };
+  await plan(0, 'You want Surfers to feel calmer. I’ll go through it on Mac and iPhone first, then draw three directions. You’ll see the first one here.');
+  await step('Read DESIGN.md', 'Read');
+  await step('Inspect exact cat-svg and job-look fur shapes on origin/main', 'Bash');
+  await step('read_file', 'Read');
+  if (req.signal.aborted) return;
+  await plan(1, 'I’ve been through both apps. Most of the noise is the same thing said in three places, so I’m drawing directions around that.');
+  await step('Wrote direction-a.html', 'Write');
+  await step('Check the first page at phone size', 'Bash');
 }
 
 function tick() {

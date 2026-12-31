@@ -4,6 +4,8 @@ extension Message {
     /// A progress note that folds away: an agent's line between tool calls ("Now the pane UI."), flagged by the Mac.
     /// A question, a choice card or next steps always show, whatever the flag says.
     var isProgressNote: Bool { cachedNote }
+    /// A note that shows where it was said: words for you while long work goes on. Never the reply.
+    var isTold: Bool { told == true && cachedNote }
 }
 
 /// Progress notes in a chat: hidden as bubbles, the newest one is the live line while a turn runs, and once the turn
@@ -50,6 +52,12 @@ enum ProgressNotes {
             // A finished turn with no run has no row to fold into: its notes stay as they were.
             guard !runs.isEmpty || running else { out.shown += turn; return }
             for (i, m) in turn.enumerated() {
+                // Words for you (Message.told) show where they were said, and the live line goes back to what it does now.
+                if m.isTold {
+                    out.shown.append(m)
+                    if running { out.live = nil }
+                    continue
+                }
                 guard m.isProgressNote else { out.shown.append(m); continue }
                 // Into the run before it, or the turn's first run when it came before any.
                 if let r = runs.last(where: { $0 < i }) ?? runs.first {
@@ -69,6 +77,12 @@ enum ProgressNotes {
 
     /// " · 9 updates" after the worked row, "1 update" when there is one.
     static func count(_ n: Int) -> String { n == 1 ? "1 update" : "\(n) updates" }
+
+    /// How long a running turn has been at work, "3m". Nothing in its first minute. As the Mac's liveFor (ui/runs.tsx).
+    static func sofar(since: Double, now: Double) -> String {
+        let m = Int((now - since) / 60_000)
+        return m < 1 ? "" : m < 60 ? "\(m)m" : "\(m / 60)h \(m % 60)m"
+    }
 
     /// One line of an unfolded worked row: a phase of the run, or a note.
     enum Entry: Equatable {
