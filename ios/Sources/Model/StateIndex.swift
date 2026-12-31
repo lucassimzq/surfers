@@ -87,6 +87,8 @@ final class StateIndex {
         var needs: Bool = false
         /// What its row in the sidebar says when its tasks that need you are listed under it: those say so themselves.
         var row = SideNews()
+        /// What a task of its asks you, for its row in Classic.
+        var asks: String?
         var blocked: AgentBlock?
         /// A task of its (in its own chat or a group thread) that handed you its sandbox screen, for a sign-in.
         var handoff: AgentTask?
@@ -101,6 +103,8 @@ final class StateIndex {
         var group: ChatGroup?
         var unread: Int = 0
         var needs: Bool = false
+        /// What a thread of its asks you, for its row in Classic.
+        var asks: String?
         var working: Bool = false
         /// Its threads as posts, oldest first (Groups.posts). Changes only when one is added or removed.
         var posts: [Post] = []
@@ -263,6 +267,7 @@ final class StateIndex {
             var needs: Bool
             /// What its row in the sidebar says when its tasks that need you are listed under it: those say so themselves.
             var row = SideNews()
+            var asks: String? = nil
             var blocked: AgentBlock?
             var handoff: AgentTask? = nil
             var apps: [Apps.BotApp]
@@ -273,6 +278,7 @@ final class StateIndex {
             var group: ChatGroup
             var unread: Int
             var needs: Bool
+            var asks: String? = nil
             var working: Bool
             var posts: [Post]
         }
@@ -761,6 +767,7 @@ final class StateIndex {
                 busy: busy,
                 needs: needs,
                 row: SideNews(needs: itself, new: leadUnread + taskUnread - listed),
+                asks: asking.max { $0.lastReply < $1.lastReply }.map { asked($0.question?.text, or: $0.title) },
                 blocked: blocked,
                 handoff: pAllTasks.first { $0.question?.kind == "computer" },
                 apps: apps,
@@ -799,16 +806,20 @@ final class StateIndex {
             let gThreads = threadsByGroup[g.id] ?? []
             var unread = 0
             var needs = false
+            var asks: String?
             var working = false
             for th in gThreads {
                 let td = threadData[th.id]
                 unread += td?.unread ?? 0
                 let st = Groups.status(th, td?.tasks ?? [])
-                if st == "needs" { needs = true }
+                if st == "needs" {
+                    needs = true
+                    asks = asks ?? asked(th.question?.text, or: th.title)
+                }
                 if st == "working" { working = true }
             }
             let posts = Groups.posts(g, threads: gThreads).map { Post(id: $0.id, createdAt: $0.createdAt) }
-            groupData[g.id] = Computed.GroupData(group: g, unread: unread, needs: needs, working: working, posts: posts)
+            groupData[g.id] = Computed.GroupData(group: g, unread: unread, needs: needs, asks: asks, working: working, posts: posts)
         }
 
         let needsYou = snap.tasks.filter { $0.status == "needs" && $0.question != nil }.sorted { $0.updatedAt > $1.updatedAt }
@@ -850,6 +861,12 @@ final class StateIndex {
         out.looksKept = looksKept
         out.keptFrom = old?.facts.rev ?? 0
         return out
+    }
+
+    /// A question on one line, or the name of what asks when it has no words of its own.
+    private nonisolated static func asked(_ question: String?, or title: String) -> String {
+        let words = ReplyWords.line(question ?? "")
+        return words.isEmpty ? title : words
     }
 
     /// Which parts of a new index differ from the one before it, found off the main thread (StateIndex.touched), so
@@ -979,6 +996,7 @@ final class StateIndex {
             if slice.busy != data.busy { slice.busy = data.busy }
             if slice.needs != data.needs { slice.needs = data.needs }
             if slice.row != data.row { slice.row = data.row }
+            if slice.asks != data.asks { slice.asks = data.asks }
             if slice.blocked != data.blocked { slice.blocked = data.blocked }
             if slice.handoff != data.handoff { slice.handoff = data.handoff }
             if slice.apps != data.apps { slice.apps = data.apps }
@@ -997,6 +1015,7 @@ final class StateIndex {
             if slice.group != data.group { slice.group = data.group }
             if slice.unread != data.unread { slice.unread = data.unread }
             if slice.needs != data.needs { slice.needs = data.needs }
+            if slice.asks != data.asks { slice.asks = data.asks }
             if slice.working != data.working { slice.working = data.working }
             if slice.posts != data.posts { slice.posts = data.posts }
         }

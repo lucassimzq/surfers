@@ -50,7 +50,9 @@ try {
   const errors = [];
   page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));
   // The app's shell is there, so files can be dragged out; and one crew member waits for you, with news in another.
+  // Compact, so all nine rows are in the list (side-classic-e2e has the presses and keys in Classic).
   await page.addInitScript(() => {
+    if (window === top) localStorage.setItem('surfers-side-look', 'compact');
     window.__TAURI_INTERNALS__ = { invoke: (cmd) => ((window.__asked ||= []).push(cmd), Promise.resolve()) };
     window.__clicks = [];
     window.addEventListener('click', (e) => window.__clicks.push(e.target.closest('button, a, [role="button"]')?.getAttribute('data-probe') || ''), true);

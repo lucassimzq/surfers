@@ -46,6 +46,8 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 640 }, deviceScaleFactor: 2, colorScheme: 'light' })).newPage();
   const errors = [];
   page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));
+  // The one-line list, Compact in Settings. Classic has its own test (side-classic-e2e).
+  await page.addInitScript(() => window === top && localStorage.setItem('surfers-side-look', 'compact'));
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const row = (name) => page.locator('.side .prow', { has: page.locator('.prow-name', { hasText: new RegExp('^' + name + '$') }) }).first();
   await row('Alfa').waitFor();

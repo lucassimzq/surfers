@@ -461,8 +461,8 @@ function Viewer({ m, snap, mode, leaving, gone, version, reply, onSend, onLink }
       >
         {app ? <AppIcon title={m.text} icon={appIconOf(snap, m)} size={26} /> : <span className="aw-ic"><Icon name={KIND_ICON[kind] || 'file'} size={15} /></span>}
         <span className="aw-name"><b>{m.text}</b><span>{meta}</span></span>
-        <button className={'aw-comment' + (commenting ? ' on' : '')} aria-pressed={commenting} data-tip="Click the artifact to pin a note" onClick={() => setCommenting(!commenting)}>
-          <Icon name="edit" size={14} />Comment
+        <button className={'aw-comment' + (commenting ? ' on' : '')} aria-label="Comment" aria-pressed={commenting} data-tip="Click the artifact to pin a note" onClick={() => setCommenting(!commenting)}>
+          <Icon name="edit" size={14} /><span>Comment</span>
         </button>
         <button className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
         {mode === 'pip' ? (

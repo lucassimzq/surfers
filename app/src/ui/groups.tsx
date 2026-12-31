@@ -9,6 +9,7 @@ import { filledNext, membersOf, replyPrs, stepMessage, threadCost, threadLayout,
 import { groupLiveSummary } from '../shared/active-chats';
 import { livePlan, shimmerTitle } from '../shared/task-meta';
 import { groupAppList } from '../shared/apps';
+import { lastWords } from '../shared/side';
 import { prOfTask } from '../shared/pr-status';
 import { checklistCount, tapKey } from '../shared/next-steps';
 import type { Tap } from './tap';
@@ -45,7 +46,7 @@ import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
 import { Num } from './num';
-import { RowEnd, SIDE_FACE, rowTip, rowWhen } from './side-list';
+import { BIG_FACE, RowEnd, RowWords, SIDE_FACE, rowTip, rowWhen } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -83,7 +84,7 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
 }
 
 /** A group in the sidebar: one line like every other row. Its tip says who does what. */
-export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; /** Its chat, or straight to one of its threads. */ onOpen: (threadId?: string) => void; onMenu: () => MenuItem[]; onPin: () => void }) {
+export function GroupRow({ ctx, group, open, big, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; /** Classic's big row, with its last words. */ big?: boolean; /** Its chat, or straight to one of its threads. */ onOpen: (threadId?: string) => void; onMenu: () => MenuItem[]; onPin: () => void }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
@@ -91,10 +92,13 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
   const working = live.workingCount > 0;
   const needs = live.needsCount > 0;
   const asks = threads.find((th) => threadStatus(th, snap.tasks) === 'needs');
+  // Not what it is doing right now: that changes every few seconds, and a list that keeps moving is hard to leave alone.
+  const says = asks ? asks.question?.text || asks.title : lastWords(group.lastLine);
+  const name = <span className="prow-name">{group.name}</span>;
   return (
     <div className="pgroup">
       <button
-        className={'prow' + (fresh || needs || group.unread ? ' has-new' : '')}
+        className={'prow' + (big ? ' big' : '') + (fresh || needs || group.unread ? ' has-new' : '')}
         data-press
         data-list-item
         aria-current={open ? 'page' : undefined}
@@ -104,14 +108,15 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
           openMenu(e.clientX, e.clientY, [...(fresh || needs || group.unread ? rowWhen(group.lastActivity) : []), ...onMenu()], e.currentTarget);
         }}
         data-group={group.name}
-        data-tip={rowTip(working ? live.liveLine : replyText(group.lastLine))}
+        data-tip={rowTip(big ? says : working ? live.liveLine : replyText(group.lastLine))}
+        data-tip-cut={big ? '' : undefined}
         data-tip-pos="right"
         data-needs={needs ? group.name : undefined}
       >
         <span className="prow-av">
-          <GroupFace ctx={ctx} group={group} size={SIDE_FACE} />
+          <GroupFace ctx={ctx} group={group} size={big ? BIG_FACE : SIDE_FACE} />
         </span>
-        <span className="prow-name">{group.name}</span>
+        {big ? <RowWords name={name} says={says} /> : name}
         <RowEnd at={group.lastActivity} pinned={!!group.pinnedAt} onPin={onPin} needs={needs} onNeeds={asks && { title: asks.title || group.name, go: () => onOpen(asks.id) }} fresh={fresh} marked={!!group.unread} />
       </button>
     </div>

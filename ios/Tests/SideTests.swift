@@ -66,6 +66,58 @@ final class SideTests: XCTestCase {
         XCTAssertEqual(SideList.items(rows: [], apps: [], tasks: { _ in [] }, needs: { _ in false }, open: nil, folded: []), [])
     }
 
+    /// Ten chats, "c0" the latest, all from today unless `ago` says otherwise, and one pin.
+    private func classic(ago: (Int) -> Double = { Double($0) * 60_000 }, waits: Set<String> = [], open: String? = nil, restOut: Bool = false, appsOut: Bool = false) throws -> [String] {
+        // Noon, so "today" is the same day in every time zone the tests run in.
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: now / 1000))!.timeIntervalSince1970 * 1000
+        var bots = try (0..<10).map { try bot("c\($0)", git: $0 % 2 == 0, at: noon - ago($0)) }
+        bots.append(try bot("pin", at: 1, pinned: 5))
+        let apps = Apps.all(in: [try app("a1", "Watchlist", bot: "c1", at: 1), try app("a2", "Budget", bot: "c2", at: 2)])
+        return SideList.classic(rows: SideOrder.latestFirst(projects: bots, groups: []), apps: apps, waits: { waits.contains($0.id) }, open: open, restOut: restOut, appsOut: appsOut, now: noon).map(\.id)
+    }
+
+    func testClassicIsYourPinsAndTheLatestChats() throws {
+        // A busy day: six at most, crew and projects together.
+        XCTAssertEqual(try classic(), ["pin", "gap:0", "c0", "c1", "c2", "c3", "c4", "c5", "gap:1", "rest", "apps"])
+        // A quiet one: always three, however old.
+        let old: (Int) -> Double = { Double($0 + 2) * 86_400_000 }
+        XCTAssertEqual(try classic(ago: old), ["pin", "gap:0", "c0", "c1", "c2", "gap:1", "rest", "apps"])
+        // What waits for you is never behind the line, and the chat you are in isn't either.
+        XCTAssertEqual(try classic(ago: old, waits: ["c8"], open: "c5"), ["pin", "gap:0", "c0", "c1", "c2", "c5", "c8", "gap:1", "rest", "apps"])
+        // With the rest out, the open chat stays where you tapped it, and every chat is there once.
+        let out = try classic(ago: old, waits: ["c8"], open: "c5", restOut: true, appsOut: true)
+        XCTAssertEqual(out, ["pin", "gap:0", "c0", "c1", "c2", "c8", "gap:1", "rest", "c3", "c4", "c5", "c6", "c7", "c9", "apps", "app:c2:Budget", "app:c1:Watchlist"])
+        XCTAssertEqual(Set(out).count, out.count, "one id each, so rows glide when they move")
+        XCTAssertEqual(SideList.classic(rows: [], apps: [], waits: { _ in false }, open: nil, restOut: false, appsOut: false), [])
+        // Nothing left out and nothing pinned: just the chats, with no air above them.
+        XCTAssertEqual(SideList.classic(rows: [.bot(try bot("a"))], apps: [], waits: { _ in false }, open: "a", restOut: false, appsOut: false).map(\.id), ["a"])
+    }
+
+    func testWhatStandsUnderAName() {
+        func words(_ blocked: String? = nil, _ asks: String? = nil, _ last: String, _ about: String? = nil) -> String {
+            SideList.words(blocked: blocked, asks: asks, last: last, about: about)
+        }
+        XCTAssertEqual(words("Connect an AI", "Sat or Sun?", "Done"), "Connect an AI")
+        XCTAssertEqual(words(nil, "Sat or Sun?", "Done"), "Sat or Sun?")
+        XCTAssertEqual(words(nil, nil, "**Done.** Three rooms\nleft"), "Done. Three rooms left", "plain words on one line")
+        // The server's words for a chat with nothing in it say nothing: what it is for does.
+        XCTAssertEqual(words(nil, nil, "Nothing running", "Plans your trips"), "Plans your trips")
+        XCTAssertEqual(words(nil, nil, "No threads yet"), "")
+    }
+
+    /// A row in Classic says what its task or thread asks, the last one first, or its name when it has no words.
+    func testARowKnowsWhatItIsAsked() throws {
+        let store = AppStore()
+        store.preview(BigChat.snapshot(SideShotsTests.state()))
+        XCTAssertEqual(store.index.project("p_surfers").asks, "Messages too, or only names?")
+        XCTAssertEqual(store.index.project("p_lantern").asks, "Epson or Star?")
+        XCTAssertNil(store.index.project("p_harbour").asks)
+        let rows = Dictionary(uniqueKeysWithValues: store.sideRows.map { ($0.id, $0) })
+        XCTAssertEqual(store.says(try XCTUnwrap(rows["p_lantern"])), "Epson or Star?")
+        XCTAssertEqual(store.says(try XCTUnwrap(rows["p_harbour"])), "Map zoom is on its way")
+        XCTAssertEqual(store.says(try XCTUnwrap(rows["g_trip"])), "Planner: flights are booked")
+    }
+
     func testTheQuickSwitchOffersWhereYouWere() throws {
         let rows: [SideRow] = [.bot(try bot("a", at: 5)), .bot(try bot("b", at: 9)), .bot(try bot("c", at: 7)), .bot(try bot("d", at: 1))]
         var recent = RecentChats.add("a", to: [])
@@ -105,7 +157,8 @@ final class SideTests: XCTestCase {
 
     func testSizesLineUp() {
         // Your face at the foot has its middle under the rows' faces.
-        XCTAssertEqual(SideLook.foot + SideLook.circle / 2, SideLook.side + SideLook.face / 2)
+        XCTAssertEqual(SideLook.foot(.compact) + SideLook.circle / 2, SideLook.side + SideLook.face / 2)
+        XCTAssertEqual(SideLook.foot(.classic) + SideLook.circle / 2, SideLook.side + SideLook.bigFace / 2)
         XCTAssertEqual(SideLook.width(420), 320)
         XCTAssertEqual(SideLook.width(375), 283, "a small phone keeps some of the chat in view")
     }
