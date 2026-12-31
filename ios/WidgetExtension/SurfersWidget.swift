@@ -11,9 +11,11 @@ struct SurfersWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: GlanceProvider()) { entry in
             GlanceWidgetView(entry: entry)
                 .containerBackground(for: .widget) { Tones.bg }
+                // Straight to what it counts, one thing at a time.
+                .widgetURL(CatchUpLink.url)
         }
         .configurationDisplayName("Surfers")
-        .description("How many tasks need you, are working and are ready.")
+        .description("What needs you, what is working and what is ready.")
         .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryInline])
     }
 }

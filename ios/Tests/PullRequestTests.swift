@@ -9,6 +9,27 @@ final class PullRequestTests: XCTestCase {
         return try JSONDecoder().decode(PullRequest.self, from: Data(json.utf8))
     }
 
+    /// The pill goes straight to the only pull request there is.
+    func testTheOnlyOneOpensStraightAway() throws {
+        func copy(_ folder: String, _ changed: String = #"["a.ts"]"#) throws -> WorktreeRef {
+            try JSONDecoder().decode(WorktreeRef.self, from: Data(#"{"path":"/x","folderName":"\#(folder)","changed":\#(changed)}"#.utf8))
+        }
+        let one = try pr()
+        XCTAssertEqual(PrsPill.only([one], [])?.id, one.id)
+        XCTAssertEqual(PrsPill.only([one], [try copy("slowjar"), try copy("site", "[]")])?.id, one.id)
+        XCTAssertNil(PrsPill.only([one], [try copy("slowjar"), try copy("site")]), "the other repo's changes are in no pull request yet")
+        XCTAssertNil(PrsPill.only([one, one], []))
+        XCTAssertNil(PrsPill.only([], []))
+    }
+
+    /// One Merge: work with an open pull request is merged there, not from the task's menu too.
+    func testMergeHereIsOnlyForWorkWithNoPullRequest() throws {
+        let review: ReviewView = try JSONDecoder().decode(ReviewView.self, from: Data(#"{"taskId":"t_1","summary":"","repos":[{"folderName":"slowjar","baseBranch":"main","merged":false,"files":[{"path":"a.ts","added":1,"removed":0}]}]}"#.utf8))
+        XCTAssertTrue(RepoPlan(review: review, prs: []).mergesHere)
+        XCTAssertFalse(RepoPlan(review: review, prs: [try pr()]).mergesHere)
+        XCTAssertTrue(RepoPlan(review: review, prs: [try pr(state: "closed")]).mergesHere)
+    }
+
     func testReadsMergeableWithAndWithoutTheField() throws {
         XCTAssertNil(try pr().mergeable)
         XCTAssertNil(try pr(#","mergeable":null"#).mergeable)

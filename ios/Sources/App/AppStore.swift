@@ -179,6 +179,8 @@ final class AppStore {
     }
 
     var signedIn: Bool { relay.signedIn }
+    /// The widget was tapped: Home opens Catch up.
+    var wantsCatchUp = false
     /// The Mac's name, for "Can't reach …".
     var macName: String { relay.mac?.name ?? "your \(Desktop.word)" }
 

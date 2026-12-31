@@ -149,7 +149,7 @@ struct WorkRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .center, spacing: 6) {
                             if let sent { SentTag(sent: sent) }
-                            Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                            Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).nameLines()
                             Spacer(minLength: 4)
                             HStack(spacing: 5) {
                                 if fresh { UnreadBadge(count: slice.new) }

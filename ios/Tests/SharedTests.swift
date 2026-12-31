@@ -73,11 +73,18 @@ final class SharedTests: XCTestCase {
         // Each one's face goes along, for the Share sheet: a real cat id, never empty.
         for row in g.rows { XCTAssertFalse((row.faces ?? []).isEmpty && !row.group, row.name) }
         for id in g.rows.flatMap({ $0.faces ?? [] }) { XCTAssertTrue(Avatars.isFace(id), id) }
-        XCTAssertEqual(g.needs, store.needsYou.count)
+        XCTAssertEqual(g.needs, store.index.catchUp.filter { $0.kind == .asks }.count, "everything the yellow mark stands for")
+        XCTAssertGreaterThan(g.needs, store.needsYou.count, "this state has a form of the chat's own waiting, which isn't a task's question")
         XCTAssertEqual(g.working, store.index.workingCount)
         XCTAssertEqual(g.ready, store.index.readyCount)
         store.saveGlance(to: base)
         XCTAssertEqual(store.lastGlance, g)
+    }
+
+    func testTheWidgetLeadsToCatchUp() throws {
+        XCTAssertTrue(CatchUpLink.opens(try XCTUnwrap(CatchUpLink.url)))
+        XCTAssertFalse(CatchUpLink.opens(try XCTUnwrap(URL(string: "surfers://join?code=abc"))))
+        XCTAssertNil(JoinLink.code(from: try XCTUnwrap(CatchUpLink.url)), "and is no invitation")
     }
 
     // MARK: Shared from another app

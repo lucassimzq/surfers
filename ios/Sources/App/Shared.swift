@@ -10,7 +10,8 @@ extension AppStore {
     /// The counts and the chats in your order, as the widget and the Share extension read them.
     func glance() -> Glance {
         Glance(
-            needs: index.needsYou.count,
+            // The same things the yellow mark stands for: questions, forms, sign-ins, a group's thread. Not questions alone.
+            needs: index.catchUp.filter { $0.kind == .asks }.count,
             working: index.workingCount,
             ready: index.readyCount,
             rows: sideRows.map { row in

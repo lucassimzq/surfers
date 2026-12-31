@@ -540,11 +540,12 @@ struct ArtifactScreen: View {
     }
 
     // MARK: Full screen parts
+    // The page has edges of its own, which cut glass's shadow into boxes: its round buttons are flat, like its reply box.
 
     private var header: some View {
         HStack(spacing: 8) {
             Button { store.openArtifact = nil } label: {
-                CentredSymbol("xmark", size: 17, weight: .semibold).barCircle()
+                CentredSymbol("xmark", size: 17, weight: .semibold).barCircle(fill: Theme.raised)
             }
             .accessibilityLabel("Close")
             HStack(spacing: 8) {
@@ -559,7 +560,7 @@ struct ArtifactScreen: View {
             }
             .frame(maxWidth: .infinity)
             Button { shrink() } label: {
-                CentredSymbol("pip.enter", size: 17, weight: .semibold).barCircle()
+                CentredSymbol("pip.enter", size: 17, weight: .semibold).barCircle(fill: Theme.raised)
             }
             .accessibilityLabel("Picture in picture")
             .accessibilityHint("Keeps it small over the chat")
@@ -617,13 +618,13 @@ struct ArtifactScreen: View {
                         Button("Share", systemImage: "square.and.arrow.up") { sharing = SharedFile(url: local) }
                     }
                 } label: {
-                    MoreIcon().barCircle(Self.fieldHeight)
+                    MoreIcon().barCircle(Self.fieldHeight, fill: Theme.raised)
                 }
                 .accessibilityLabel("More")
                 Button { setCommenting(!commenting) } label: {
                     CentredSymbol(commenting ? "mappin.and.ellipse" : "mappin", size: 17, weight: .semibold) // symbols: mappin, mappin.and.ellipse
                         .foregroundStyle(commenting ? Theme.onInk : Theme.ink)
-                        .barCircle(Self.fieldHeight, fill: commenting ? Theme.ink : nil)
+                        .barCircle(Self.fieldHeight, fill: commenting ? Theme.ink : Theme.raised)
                 }
                 .accessibilityLabel(commenting ? "Stop commenting" : "Comment")
                 .accessibilityHint("Tap the artifact to pin a note")
@@ -640,7 +641,7 @@ struct ArtifactScreen: View {
                         }
                             .foregroundStyle(Theme.onInk)
                             .frame(width: 30, height: 30)
-                            .background(canSend ? Theme.ink : Theme.ink3, in: Circle())
+                            .background(canSend ? Theme.ink : Theme.ink3.opacity(0.5), in: Circle())
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }

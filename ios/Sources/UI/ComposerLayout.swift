@@ -74,6 +74,8 @@ final class ComposerSizer {
         if asked == ask { return shape }
         // The spare room only counts while you type in the same box: another chat or a turned phone starts afresh.
         let wasWide = shape.wide && asked?.chat == ask.chat && asked?.box == ask.box
+        // Another text size while the app is open: with no words of its own, the twin would measure the old one.
+        if asked?.type != ask.type { ComposerText.dress(twin) }
         twin.attributedText = ComposerText.painted(ask.text, names: ask.names)
         let line = UIFont.preferredFont(forTextStyle: .body).lineHeight
         let one = line * 1.5 + ComposerText.inset * 2

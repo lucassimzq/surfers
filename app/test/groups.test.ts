@@ -57,6 +57,18 @@ const settle = async () => {
 };
 
 describe('groups', { timeout: 30_000 }, () => {
+  it('takes a post once by its key, for a phone that sends again after the Mac slept', async () => {
+    const { g } = await team();
+    const send = (key?: string) => app.orch.postInGroup(g.id, 'Plan the launch', undefined, undefined, key);
+    const first = send('phone-1');
+    expect(send('phone-1').id).toBe(first.id);
+    expect(send('phone-2').id).not.toBe(first.id);
+    // An older phone sends no key: each post is its own.
+    expect(send().id).not.toBe(send().id);
+    expect(app.orch.data.messages.filter((m) => m.threadId === first.id && m.role === 'user')).toHaveLength(1);
+    await settle();
+  });
+
   it('reads @mentions by name, longest first', () => {
     const bots = [
       { id: 'a', name: 'Surfers dev' },

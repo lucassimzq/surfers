@@ -2125,9 +2125,9 @@ struct Composer: View {
                 HStack(spacing: 0) {
                     if projectId != nil, talk.can {
                         if talking, !talk.held {
-                            TalkControls(box: { talkBox }).transition(.identity)
+                            TalkControls(box: { talkBox }).transition(calm ? .identity : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
                         } else {
-                            TalkButton(box: { talkBox }).transition(.identity)
+                            TalkButton(box: { talkBox }).transition(calm ? .identity : .opacity)
                         }
                     }
                     if showStop, !talking {
@@ -2189,7 +2189,8 @@ struct Composer: View {
                         .transition(.identity)
                     }
                 }
-                if talking { TalkBar().transition(.opacity) }
+                // Out of the microphone, which was beside Send, and back into it.
+                if talking { TalkBar(mic: boxWidth - RoundIcon.target * 2.5).transition(TalkOutOf.transition(calm)) }
             }
             .sensoryFeedback(.impact(weight: .light), trigger: talk.turns)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in

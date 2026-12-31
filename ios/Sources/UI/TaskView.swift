@@ -81,14 +81,6 @@ struct TaskView: View {
             },
             footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
-                // The whole title: the pill in the bar only has room for its start.
-                Text(task.title)
-                    .font(.headline)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
                 BriefCard(taskId: task.id, text: task.brief, replied: ends?.replied ?? false)
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
@@ -313,7 +305,7 @@ struct TaskView: View {
                             repoAct("pr", task) { await store.openPullRequest($0) }
                         }
                     }
-                    Button("Merge here", systemImage: "arrow.triangle.merge") { askingMerge = true }
+                    if p.mergesHere { Button("Merge here", systemImage: "arrow.triangle.merge") { askingMerge = true } }
                     if let b = p.behind.first {
                         Button("Update from \(RepoPlan.branchName(b.baseBranch))", systemImage: "arrow.down.circle") { repoUpdate(task) }
                     }

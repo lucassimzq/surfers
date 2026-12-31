@@ -47,6 +47,7 @@ struct RootView: View {
         // The Mac's QR code, through the relay's page. Only surfers://join: sign-in callbacks on the same scheme belong
         // to the sign-in sheet. Already signed in, the link is ignored.
         .onOpenURL { url in
+            if CatchUpLink.opens(url) { return store.wantsCatchUp = true }
             guard let code = JoinLink.code(from: url), !store.signedIn else { return }
             store.join(code: code)
         }

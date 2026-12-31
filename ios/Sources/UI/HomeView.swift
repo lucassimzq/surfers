@@ -142,6 +142,7 @@ struct HomeView: View {
             if let id = Self.chat(new) { side.visited(id) }
         }
         .onChange(of: store.openTarget) { follow() }
+        .task(id: store.wantsCatchUp) { await catchUp() }
         .onChange(of: store.loaded) {
             if store.loaded { waited = false }
             follow()
@@ -222,6 +223,18 @@ struct HomeView: View {
     }
 
     // MARK: Going somewhere
+
+    /// From the widget: what is new, one thing at a time. Just started, the app has what it kept, and the Mac's own news
+    /// a moment later; with nothing new there is only the app.
+    private func catchUp() async {
+        guard store.wantsCatchUp else { return }
+        for _ in 0..<30 where Opening.shared.on || store.index.catchUp.isEmpty {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        store.wantsCatchUp = false
+        side.catchUp(store.index.catchUp, than: nil)
+    }
 
     /// The id of the chat a path is in.
     static func chat(_ path: [Route]) -> String? {

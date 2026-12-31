@@ -357,6 +357,9 @@ extension View {
         .contentShape(Rectangle())
     }
 
+    /// A name in a list: one line, or two at the accessibility sizes, where one held about ten letters of it.
+    func nameLines() -> some View { modifier(NameLines()) }
+
     /// Bars and pills around a chat stop growing at the first accessibility size: past it the title pill showed a
     /// dozen letters and the pills pushed the chat off the screen. What you read (messages, cards) keeps growing.
     func chromeTextCap() -> some View { dynamicTypeSize(...DynamicTypeSize.accessibility1) }
@@ -457,5 +460,15 @@ private struct ScrollsToTopOff: UIViewRepresentable {
                 cur = v.superview
             }
         }
+    }
+}
+
+private struct NameLines: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        content
+            .lineLimit(size.isAccessibilitySize ? 2 : 1)
+            .padding(.vertical, size.isAccessibilitySize ? 4 : 0)
     }
 }

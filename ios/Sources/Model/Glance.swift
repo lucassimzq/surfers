@@ -64,3 +64,9 @@ struct Glance: Codable, Equatable {
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
     }
 }
+
+/// Where a tap on the widget goes: Catch up, with what it counted.
+enum CatchUpLink {
+    static let url = URL(string: "surfers://catchup")
+    static func opens(_ url: URL) -> Bool { url.scheme == "surfers" && url.host() == "catchup" }
+}
