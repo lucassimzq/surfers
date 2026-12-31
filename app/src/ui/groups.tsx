@@ -39,6 +39,7 @@ import { ArtifactWindow, closeArtifact, closeOnLeave, dockedOf, openArtifact, us
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
+import { playedAll } from './travel';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
@@ -542,6 +543,7 @@ export function GroupMain({
   const thTasks = th ? threadTasks(th, ctx.snap.tasks) : [];
   // Opening an artifact in split mode promotes the thread to the left pane so you can read and reply beside it.
   const promoted = !!th && !!docked && (thTasks.some((t) => docked.chat === 'task:' + t.id) || docked.chat.startsWith('thread-app:' + th.id + ':') || docked.chat === 'thread-prs:' + th.id);
+  useLayoutEffect(() => void (promoted || playedAll(document.querySelector('.main'))), [promoted]);
   const [panelShown] = usePresence(panelOpen, D.d3);
   useEffect(() => {
     if (promoted) setView(null);

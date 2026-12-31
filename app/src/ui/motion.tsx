@@ -20,7 +20,7 @@ export function left(ms: number, seconds: number): number {
 const restMs = (seconds: number) => Math.round(seconds * 1480);
 
 /** The same spring for element.animate(). Where the browser has no linear() (macOS before 14.2), the nearest curve. */
-function spring(seconds: number): { duration: number; easing: string } {
+export function spring(seconds: number): { duration: number; easing: string } {
   const ms = restMs(seconds);
   const points = Array.from({ length: 33 }, (_, i) => (i === 32 ? 1 : 1 - left((ms * i) / 32, seconds)).toFixed(4));
   const easing = `linear(${points.join(', ')})`;

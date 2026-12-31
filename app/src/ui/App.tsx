@@ -54,6 +54,7 @@ import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
 import { flushTaps } from './tap';
+import { playedAll } from './travel';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
@@ -955,6 +956,8 @@ export function App() {
   // name in the sidebar, Back or Esc go back to its chat. An artifact the crew's own chat opened keeps the chat.
   const leadArtOpen = !!project && !group && docked?.chat === 'lead:' + project.id;
   const focusTask = !browser && !leadArtOpen && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
+  // Back from a task the chat is simply there: what came in it before doesn't come in again.
+  useLayoutEffect(() => void (focusTask || playedAll(document.querySelector('.main'))), [focusTask]);
   // What the task made sits beside it, where the task's own computer view would be.
   const taskArtOpen = !!focusTask && docked?.chat === 'task:' + focusTask;
   useEffect(() => {
