@@ -99,6 +99,8 @@ export interface TurnRequest {
    * comes with the whole block when it ends. Thinking never comes here.
    */
   onTextDelta?(chunk: string): void;
+  /** A tool call's input as it is written, in pieces of JSON: first the tool's name with no text, then the pieces. Only from engines that get them. */
+  onToolInput?(chunk: string, tool?: string): void;
   /** A tool step in plain words, and the tool's name. */
   onStep(summary: string, tool?: string): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
@@ -225,11 +227,14 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (typeof after === 'number' && after > 0) req.onContext?.(after);
     return;
   }
-  // Words as they are written (includePartialMessages / --include-partial-messages): text deltas of the main
-  // conversation only, never thinking or a tool's input. The whole block still comes as an assistant message.
+  // Words as they are written (includePartialMessages / --include-partial-messages): the main conversation's text, and
+  // what goes into a tool call (a page is drawn while it is written, page-writing.ts), never thinking. The whole block
+  // still comes as an assistant message.
   if (m?.type === 'stream_event') {
     const ev = m.event;
     if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') req.onTextDelta?.(ev.delta.text);
+    if (!m.parent_tool_use_id && ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') req.onToolInput?.('', String(ev.content_block.name || ''));
+    if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta' && typeof ev.delta.partial_json === 'string') req.onToolInput?.(ev.delta.partial_json);
     return;
   }
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
@@ -734,9 +739,11 @@ export class FakeEngine implements Engine {
       if (ARTIFACT_ASK.test(req.prompt) && !/\btask\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
         // "… called "Plan"" names it, so one chat can hold more than one.
         const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Server routing mock';
-        req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
         // "… as an App with 🏄": keeps it as an App, with that icon.
         const app = /\bas an app\b/i.test(req.prompt) ? { kind: 'app', ...(req.prompt.match(/\bwith (\p{Extended_Pictographic})/u) ? { icon: req.prompt.match(/\bwith (\p{Extended_Pictographic})/u)![1] } : {}) } : {};
+        await writePage(req, { title, content: FAKE_PAGE, ...app });
+        if (req.signal.aborted) return { sessionId };
+        req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
         const out = textOf(await tool('show_artifact').run({ title, content: FAKE_PAGE, ...app }).catch((e: Error) => 'Failed: ' + e.message));
         // "… then explain it": two more replies after the page, so the card has to move to the end of the turn.
         if (/\bthen explain\b/i.test(req.prompt) && !out.startsWith('Failed')) {
@@ -903,6 +910,8 @@ export class FakeEngine implements Engine {
       // "as an App with 🗓️" keeps it as an App (in a group thread, the group's App).
       const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Server routing mock';
       const app = /\bas an app\b/i.test(req.prompt) ? { kind: 'app', ...(req.prompt.match(/\bwith (\p{Extended_Pictographic})/u) ? { icon: req.prompt.match(/\bwith (\p{Extended_Pictographic})/u)![1] } : {}) } : {};
+      await writePage(req, { title, content: FAKE_PAGE, ...app });
+      if (req.signal.aborted) return { sessionId };
       req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
       await tool('show_artifact').run({ title, content: FAKE_PAGE, ...app });
       await say(req, 'This is the fake engine, so the mock is a placeholder. It shows a list of servers with a weight slider.');
@@ -1282,6 +1291,20 @@ async function say(req: TurnRequest, text: string, ms = STREAM_MS) {
     if (req.signal.aborted) return;
   }
   req.onText(text);
+}
+
+/** The fake engine writes a page piece by piece, as Claude does, before the call that shows it. SURFERS_FAKE_PAGE_MS: how long that takes. */
+async function writePage(req: TurnRequest, input: Record<string, unknown>) {
+  const ms = Number(process.env.SURFERS_FAKE_PAGE_MS ?? (process.env.VITEST ? 0 : 900));
+  if (!(ms > 0) || !req.onToolInput) return;
+  const json = JSON.stringify(input);
+  const pieces = 45;
+  const size = Math.ceil(json.length / pieces);
+  req.onToolInput('', 'mcp__surfers__show_artifact');
+  for (let i = 0; i < json.length && !req.signal.aborted; i += size) {
+    req.onToolInput(json.slice(i, i + size));
+    await wait(ms / pieces);
+  }
 }
 
 const FAKE_NOTE = `First I will look over the notes you keep for this project, so the answer fits what is already there. This is the fake engine, so the notes are made up. The text is long enough to show as a bubble while it is written, and it goes on for a while, so a test can scroll up before the tool call comes. When the tool call comes, this text folds into the working line as a progress note, and the chat must not move when it does.`;

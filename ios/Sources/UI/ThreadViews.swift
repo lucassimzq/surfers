@@ -363,7 +363,8 @@ struct WorkingBot: View {
         if let t = store.task(taskId) {
             let b = store.project(t.projectId)
             VStack(alignment: .leading, spacing: 8) {
-                LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line))")
+                let doing = t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line)
+                LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(doing)", job: Job(words: doing))
                 if let b, b.hasSandbox, let computer = b.computer, Groups.usingComputer(t) {
                     ComputerCard(bot: b, name: computerNames[computer])
                         .padding(.leading, ThreadView.indent)

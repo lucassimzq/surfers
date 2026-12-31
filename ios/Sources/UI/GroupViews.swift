@@ -583,11 +583,13 @@ struct LiveLine: View {
     let bot: Project?
     let group: ChatGroup
     let label: String
+    /// What it is doing, without the name the label starts with.
+    var job = Job.think
 
     var body: some View {
         HStack(spacing: 8) {
             if let bot { AvatarView(id: bot.avatarId, accessory: bot.avatarAccessoryId, size: 28) } else { GroupFace(group: group, size: 28) }
-            WorkPill(words: label)
+            WorkPill(words: label, cat: bot?.avatarId ?? Avatars.appFace, job: job)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)

@@ -7,6 +7,7 @@
 // after a few seconds in case the message never shows (it became a progress note, the turn went on thinking).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { LiveText } from '../shared/types';
+import { clearPages, takePage } from './making';
 import { onForgetProfile, profileOf, scoped, type ProfileId } from './active-remote';
 
 export interface LiveEntry {
@@ -49,6 +50,7 @@ function set(key: string, e: LiveEntry | undefined) {
 
 /** One event from the server of a profile (this computer's own unless said). */
 export function takeLive(ev: LiveText, profile: ProfileId = null) {
+  if (ev.page !== undefined) return takePage(ev, profile);
   const key = scoped(ev.key, profile);
   const was = entries.get(key);
   if (ev.clear || ev.end) {
@@ -74,6 +76,7 @@ export function dropLive(key: string, replacedBy: string) {
 /** A profile's entries go (its event stream dropped: the server sends what is still being written when it opens again). */
 export function clearLive(profile: ProfileId = null) {
   for (const k of [...entries.keys()]) if (profileOf(k) === profile) set(k, undefined);
+  clearPages(profile);
 }
 onForgetProfile(clearLive);
 

@@ -167,6 +167,7 @@ struct ProjectView: View {
         )
             // Your @tags of the other bots show orange, as in a group.
             // From the names alone: the bots themselves change on every step any of them takes.
+            .environment(\.workCat, project.avatarId)
             .environment(\.mentionNames, store.index.crew.filter { $0.id != project.id }.map(\.name))
             .overlay {
                 if ends?.empty == true && store.loaded {

@@ -881,6 +881,7 @@ export async function startApp(opts: AppOptions = {}) {
   // In dev the window comes from Vite.
   const devWindow = process.env.SURFERS_UI_URL ? [new URL(process.env.SURFERS_UI_URL).origin] : [];
   const frames = new FrameServer(sandboxes, () => [`http://127.0.0.1:${listenPort}`, `http://localhost:${listenPort}`, ...devWindow]);
+  orch.streamPage = () => frames.stream();
   const daemon = new DaemonController(buildId, persistentDaemon, {
     activeCount: () => orch.activeWork().count,
     onState: (state) => {

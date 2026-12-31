@@ -84,8 +84,54 @@ struct ArtifactThumb: View {
     @State private var got: ThumbCache.Entry?
     /// The page's picture (ThumbCache.snapshot) in this light or dark, once there is one.
     @State private var snap: UIImage?
+    /// One made just now comes in behind frost, which lifts once its picture is there (the Mac's .art-thumb.frost).
+    @State private var frosted: Bool
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    init(message: Message, file: Attachment, kind: FileKind) {
+        self.message = message
+        self.file = file
+        self.kind = kind
+        _frosted = State(initialValue: Frost.shared.waits(message.id, at: message.at))
+    }
+
+    /// Whether there is something to see behind the frost.
+    private var there: Bool {
+        switch got {
+        case .page: return snap != nil
+        case nil: return false
+        default: return true
+        }
+    }
 
     var body: some View {
+        let frost = frosted && !solid
+        picture
+            .blur(radius: frost ? Frost.blur : 0)
+            // Past the card on every side, so the blur's own soft edge never shows.
+            .scaleEffect(frost && !calm ? 1.2 : 1)
+            .background(Theme.bg)
+            .clipped()
+            .accessibilityHidden(true)
+            .modifier(OnScreen(shown: $shown))
+            .task(id: shown ? file.id + (scheme == .dark ? "|dark" : "|light") : "") {
+                guard shown else { return }
+                // Light and dark each have their own picture: a page drawn in one looked wrong in the other.
+                snap = kind == .html ? await ThumbCache.shared.snapshot(for: file.id, dark: scheme == .dark) : nil
+                if got == nil { got = await ThumbCache.shared.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
+            }
+            .task(id: there) {
+                guard frosted else { return }
+                // One whose picture never comes clears all the same.
+                if !there { try? await Task.sleep(for: .seconds(6)) }
+                guard !Task.isCancelled else { return }
+                Frost.shared.lifted(message.id)
+                withAnimation(calm ? Motion.calm : Motion.frost) { frosted = false }
+            }
+    }
+
+    private var picture: some View {
         ZStack(alignment: .topLeading) {
             Theme.bg
             switch got {
@@ -137,15 +183,23 @@ struct ArtifactThumb: View {
                 FoamBlock(paused: !shown)
             }
         }
-        .accessibilityHidden(true)
-        .modifier(OnScreen(shown: $shown))
-        .task(id: shown ? file.id + (scheme == .dark ? "|dark" : "|light") : "") {
-            guard shown else { return }
-            // Light and dark each have their own picture: a page drawn in one looked wrong in the other.
-            snap = kind == .html ? await ThumbCache.shared.snapshot(for: file.id, dark: scheme == .dark) : nil
-            if got == nil { got = await ThumbCache.shared.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
-        }
     }
+}
+
+/// Which cards come in behind frost: something made just now, once. Anything older, or seen before, is simply there.
+@MainActor
+final class Frost {
+    static let shared = Frost()
+    static let blur: CGFloat = 12
+    /// How new "just now" is, in seconds. The Mac's clock and the phone's can differ a little either way.
+    static let new: Double = 15
+    private var done: Set<String> = []
+
+    func waits(_ id: String, at: Double, now: Date = Date()) -> Bool {
+        !done.contains(id) && abs(now.timeIntervalSince1970 - at / 1000) < Self.new
+    }
+
+    func lifted(_ id: String) { done.insert(id) }
 }
 
 /// Sets shown once the view scrolls into sight (iOS 18), or when it appears (iOS 17).

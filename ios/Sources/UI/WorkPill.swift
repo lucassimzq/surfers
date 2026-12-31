@@ -145,24 +145,27 @@ struct LiftPicture: View {
 // MARK: What an agent is doing becomes its reply
 
 /// What an agent is doing, in a bubble of its own: as tall as a one-line reply, where the reply will be, with
-/// Working's ring. New words take the place of the old ones and the bubble goes to their width.
+/// its mark (WorkMark). New words take the place of the old ones and the bubble goes to their width.
 @MainActor
 struct WorkPill: View {
     @Environment(\.accessibilityReduceMotion) private var calm
     let words: String
     /// Tells one line from the next. A line that only counts seconds stays the same one.
     var line: String? = nil
-    /// Nothing is coming from the agent: the ring stands still.
-    var stalled = false
+    /// Whose fur its mark wears.
+    var cat = Avatars.appFace
+    /// What the mark shows, when the words don't say it themselves.
+    var job: Job? = nil
     @State private var there = false
 
+    static let mark: CGFloat = 20
     /// A one-line reply's height (ReplyText.bubbleView).
     static var height: CGFloat { 16 + UIFont.preferredFont(forTextStyle: .callout).lineHeight }
 
     var body: some View {
         let height = Self.height
-        HStack(spacing: 8) {
-            MarkView(mark: stalled ? .waiting : .working, size: 18)
+        HStack(spacing: 7) {
+            WorkMark(job: job ?? Job(words: words), cat: cat, size: Self.mark)
             ZStack(alignment: .leading) {
                 Text(words)
                     .font(.subheadline)
@@ -174,8 +177,8 @@ struct WorkPill: View {
                     .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.08)), removal: .opacity.animation(.easeOut(duration: 0.09))))
             }
         }
-        // The ring sits as far from the side as from the top, so it is in the middle of the round end.
-        .padding(.leading, (height - 18) / 2)
+        // The mark sits as far from the side as from the top, so it is in the middle of the round end.
+        .padding(.leading, (height - Self.mark) / 2)
         .padding(.trailing, 13)
         .frame(height: height)
         .background(Theme.crew)
