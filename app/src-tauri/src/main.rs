@@ -173,6 +173,7 @@ fn main() {
                             }
                             *handle.state::<daemon::DaemonState>().0.lock().unwrap() = Some(conn.clone());
                             daemon::start_shell_bridge(handle.clone(), window.clone(), conn, launch);
+                            update::opened(&handle, true);
                             let _ = window.navigate(url);
                         }
                         Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
@@ -185,6 +186,7 @@ fn main() {
                             sidecar_port.store(port, Ordering::Relaxed);
                         }
                         *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
+                        update::opened(&handle, false);
                         let _ = window.navigate(url);
                     }
                     Err(message) => show_error(&window, loading_url.as_ref(), None, &message),

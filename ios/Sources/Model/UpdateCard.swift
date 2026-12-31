@@ -3,7 +3,7 @@ import Foundation
 /// What there is to update on the Mac: its AI tools (Claude Code, Grok Build) and Surfers itself. The Mac writes every
 /// word (app/src/shared/updates.ts) and does the updating; the phone draws the card and presses its buttons.
 struct UpdateCard: Decodable, Hashable {
-    /// "offer", "waiting", "updating", "failed", "finishing" or "done". A newer Mac's word draws as a plain card.
+    /// "offer", "ask", "waiting", "updating", "failed", "finishing" or "done". A newer Mac's word draws as a plain card.
     let kind: String
     let title: String
     @Lenient var note: String?
@@ -18,6 +18,8 @@ struct UpdateCard: Decodable, Hashable {
     @Lenient var progress: Double?
     /// The main button's word, whether Later is offered, and the word on Close, OK or Cancel.
     @Lenient var act: String?
+    /// A second choice beside it, when a restart would stop work: "Restart anyway".
+    @Lenient var alt: String?
     @Lenient var later: Bool?
     @Lenient var close: String?
     /// For "need": the AI whose chats wait on it.
@@ -34,7 +36,7 @@ struct UpdateCard: Decodable, Hashable {
 
     /// The title, saying where an offer goes in: the phone itself isn't what gets updated.
     func headline(on desktop: String) -> String {
-        kind == "offer" ? "\(title) on your \(desktop)" : title
+        kind == "offer" || kind == "ask" ? "\(title) on your \(desktop)" : title
     }
 
     /// Work is going on and there is no bar to show for it.

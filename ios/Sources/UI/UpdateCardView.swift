@@ -23,11 +23,14 @@ struct UpdateCardView: View {
             if card.kind == "updating", let p = card.progress {
                 ProgressView(value: min(100, max(0, p)), total: 100).tint(Theme.ink).accessibilityLabel(card.title)
             }
-            if card.act != nil || card.later == true || card.close != nil {
+            if card.act != nil || card.alt != nil || card.later == true || card.close != nil {
                 HStack(spacing: 8) {
                     if card.later == true { Button("Later", action: later).buttonStyle(InkButton(quiet: true, wide: true)) }
                     if let close = card.close {
                         Button(close) { go { try await $0.send("POST", "/api/updates/close") } }.buttonStyle(InkButton(quiet: true, wide: true))
+                    }
+                    if let alt = card.alt {
+                        Button(alt) { go { try await $0.send("POST", "/api/updates/install", body: ["anyway": true]) } }.buttonStyle(InkButton(quiet: true, wide: true))
                     }
                     if let act = card.act { UpdateButton(label: act).buttonStyle(InkButton(wide: true)) }
                 }

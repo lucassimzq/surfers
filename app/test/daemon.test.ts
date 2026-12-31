@@ -221,4 +221,40 @@ describe('daemon HTTP API and planned-restart auto-resume', () => {
       await app.close();
     }
   });
+
+  it('asks again for the OK a planned restart cut off, instead of leaving a Continue card', async () => {
+    const dir = makeTmp('surfers-ask-');
+    const seed = new Store(dir);
+    seed.data.projects.push({ id: 'p_1', name: 'Demo', createdAt: Date.now(), folders: [], pending: [] } as never);
+    const taskDir = path.join(dir, 'tasks', 't_1');
+    fs.mkdirSync(taskDir, { recursive: true });
+    seed.data.tasks.push({
+      id: 't_1', projectId: 'p_1', title: 'Tidy up', brief: 'Tidy up', status: 'needs', busy: true, line: 'Wants to run a command.',
+      createdAt: Date.now(), updatedAt: Date.now(), worktrees: [], dir: taskDir,
+      question: { id: 'q_1', kind: 'permission', text: 'rm -rf build', options: ['Allow', 'Deny'] },
+    } as never);
+    seed.saveNow();
+    writeRestartIntent(dir, { at: Date.now(), reason: 'update', tasks: ['t_1'], leads: [] });
+    const prompts: string[] = [];
+    const engine = new FakeEngine();
+    const run = engine.run.bind(engine);
+    engine.run = (req) => (prompts.push(req.prompt), run(req));
+    const app = await startApp({ dataDir: dir, port: 0, engine, secrets: new FileSecrets(dir), noMcpCheck: true, signInRequired: false, buildId: 'build-2', persistent: true });
+    try {
+      expect(app.store.data.tasks[0].question?.text || '').not.toContain('The app was closed');
+      await app.orch.idle();
+      expect(prompts.join()).toContain('run it again if you still need it');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('gives a Windows installer longer than a swap before it forgets what to pick up', () => {
+    const dir = makeTmp('surfers-intent-age-');
+    const late = Date.now() - 10 * 60_000;
+    writeRestartIntent(dir, { at: late, reason: 'swap', tasks: ['t_1'], leads: [] });
+    expect(consumeRestartIntent(dir)).toBeNull();
+    writeRestartIntent(dir, { at: late, reason: 'update', tasks: ['t_1'], leads: [] });
+    expect(consumeRestartIntent(dir)?.tasks).toEqual(['t_1']);
+  });
 });

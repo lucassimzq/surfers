@@ -2246,7 +2246,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .up-list .up-ok { height: 18px; }
 .up-now { margin: 3px 1px 0 0; color: var(--work); }
 .up-card .cc-bar, .up-pop .cc-bar { margin-top: 10px; }
-.up-act { display: flex; justify-content: flex-end; gap: var(--ctl-gap); margin-top: 10px; }
+.up-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ctl-gap); margin-top: 10px; }
 /* The sidebar closed: a small button right after the sidebar's own, and the card under it. */
 .up-mini { position: fixed; z-index: 16; left: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap)); top: calc(var(--top-h) / 2 - var(--ctl-s) / 2); display: inline-flex; height: var(--ctl-s); border-radius: 999px; overflow: hidden; background: var(--ink); color: var(--on-ink); }
 .up-mini button { border: 0; background: transparent; color: inherit; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; font-size: 13px; font-weight: 500; white-space: nowrap; }

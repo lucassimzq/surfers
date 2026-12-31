@@ -53,6 +53,12 @@ function keepSoon(key: string): void {
   clearTimeout(keepTimers.get(key));
   keepTimers.set(key, setTimeout(() => (keepTimers.delete(key), keepDraft(key, getDraft(key).text)), 400));
 }
+/** Writes what is still waiting to be kept, before the window goes. */
+export function keepDraftsNow(): void {
+  for (const [key, timer] of keepTimers) clearTimeout(timer), keepDraft(key, getDraft(key).text);
+  keepTimers.clear();
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', keepDraftsNow);
 const subs = new Set<() => void>();
 const EMPTY: Draft = { text: '', files: [] };
 onForgetProfile((id) => forgetIn(drafts, id));

@@ -7,10 +7,14 @@
 // lines, like notifications do:
 //   sidecar stdout -> shell:  Update: {"op":"check"} | {"op":"download"} | {"op":"install"}
 //   shell -> sidecar stdin:   Update: {"state":"none"|"available"|"downloading"|"ready"|"installing"|"error", ...}
-// "install" restarts the app into the new version now (downloading first if needed). On a Mac a download that's
-// ready is also installed when the app quits, so Later and Auto both end up on the new version next launch.
+// "install" restarts the app into the new version now (downloading first if needed). On a Mac the new version goes in
+// while the app still runs, so one that can't go in never closes anything. A download that's ready is also installed
+// when the app quits, so Later and Auto both end up on the new version next launch.
 // Windows only installs on "install": its installer opens the app again when it's done, which would bring back
 // an app you had just quit.
+//
+// Every try is noted in a small file first (TRY). An app that opens and finds itself still on the old version says so
+// ("opened"), whether the installer refused, was cancelled, or the computer went off halfway.
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
@@ -34,6 +38,48 @@ struct Inner {
     install_after: bool,
     /// Installed already: don't do it again on quit.
     installed: bool,
+    /// Restart now is on its way: a second press does nothing.
+    installing: bool,
+}
+
+/// The version being put in, in the cache folder until the app opens again: {"version", "error"?}.
+const TRY: &str = "update-try.json";
+
+fn try_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join(TRY))
+}
+
+fn note_try(app: &AppHandle, version: &str, error: Option<&str>) {
+    if let Some(f) = try_file(app) {
+        let _ = std::fs::write(f, serde_json::json!({ "version": version, "error": error }).to_string());
+    }
+}
+
+/// What the last try came to, now that `current` runs: None when it went in (or nothing was tried).
+fn failed_try(note: &str, current: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(note).ok()?;
+    let version = v["version"].as_str()?;
+    if version == current {
+        return None;
+    }
+    let error = v["error"].as_str().unwrap_or("The installer didn’t finish.");
+    Some((version.to_string(), error.to_string()))
+}
+
+/// The window is open and the server answers. Says so when the last update didn't go in. attached: the server was
+/// already running (macOS), so it may still think a restart is going on, or offer a version this app already is.
+pub fn opened(app: &AppHandle, attached: bool) {
+    let current = app.package_info().version.to_string();
+    let note = try_file(app).and_then(|f| {
+        let text = std::fs::read_to_string(&f).ok();
+        let _ = std::fs::remove_file(&f);
+        text
+    });
+    if let Some((version, error)) = note.and_then(|n| failed_try(&n, &current)) {
+        tell(app, serde_json::json!({ "state": "error", "opened": true, "version": version, "current": current, "error": error }));
+    } else if attached {
+        tell(app, serde_json::json!({ "state": "none", "opened": true, "current": current }));
+    }
 }
 
 fn st(app: &AppHandle) -> std::sync::MutexGuard<'_, Inner> {
@@ -62,7 +108,13 @@ pub fn command(app: &AppHandle, json: &str) {
             tauri::async_runtime::spawn(async move { download(&app).await });
         }
         "install" => {
-            let ready = st(&app).file.is_some();
+            let (ready, going) = {
+                let s = st(&app);
+                (s.file.is_some(), s.installing)
+            };
+            if going {
+                return;
+            }
             if ready {
                 std::thread::spawn(move || install_now(&app));
             } else {
@@ -199,34 +251,67 @@ fn install(app: &AppHandle) -> Result<bool, String> {
             _ => return Ok(false),
         }
     };
-    let bytes = std::fs::read(&file).map_err(|e| format!("The download is gone: {e}"))?;
-    // install() checks the signature again before touching the app.
-    update.install(&bytes).map_err(|e| format!("Couldn't install Surfers {}: {e}", update.version))?;
+    note_try(app, &update.version, None);
+    let done = std::fs::read(&file)
+        .map_err(|e| format!("The download is gone: {e}."))
+        // install() checks the signature again before touching the app.
+        .and_then(|bytes| update.install(&bytes).map_err(|e| format!("It couldn’t be put in: {e}.")));
+    // A download that didn't go in isn't tried twice: Try again fetches it afresh.
     let _ = std::fs::remove_file(&file);
-    st(app).installed = true;
-    Ok(true)
+    let mut s = st(app);
+    match done {
+        Ok(()) => {
+            s.installed = true;
+            Ok(true)
+        }
+        Err(e) => {
+            s.file = None;
+            drop(s);
+            note_try(app, &update.version, Some(&e));
+            Err(e)
+        }
+    }
 }
 
-/// Update pressed with the download ready: restart. From this thread Tauri restarts through the app's normal
-/// exit, which stops the sidecar (its agents first) and installs the download (on_exit), then opens the new version.
-/// If the install fails, the old version opens again.
+/// Restart now: puts the download in and opens the new version. On a Mac the background server and its agents keep
+/// running through it (daemon.rs), and when the install fails the app simply stays open and says why.
 fn install_now(app: &AppHandle) {
-    let version = st(app).update.as_ref().map(|u| u.version.clone());
+    let version = {
+        let mut s = st(app);
+        if std::mem::replace(&mut s.installing, true) {
+            return;
+        }
+        s.install_after = false;
+        s.update.as_ref().map(|u| u.version.clone())
+    };
+    // Windows' installer ends this app without its normal goodbye, so the window's place is kept here.
+    let _ = tauri_plugin_window_state::AppHandleExt::save_window_state(app, crate::kept());
     tell(app, serde_json::json!({ "state": "installing", "version": version }));
     // Give the window a moment to show "Restarting…" before the server goes.
     std::thread::sleep(std::time::Duration::from_millis(600));
     // Windows: the installer replaces Node and the server's files, so the server (and its agents) stop first.
-    // Running the installer ends this app; the installer opens the new one. If it can't start, the app stays up.
+    // Running the installer ends this app; the installer opens the new one. If it can't start, this version opens again
+    // and says so (opened).
     #[cfg(windows)]
     {
         crate::stop_sidecar(app);
         if let Err(e) = install(app) {
-            fail(app, e);
-            app.restart();
+            eprintln!("{e}");
         }
+        app.restart();
     }
     #[cfg(not(windows))]
-    app.restart();
+    match install(app) {
+        // From this thread Tauri restarts through the app's normal exit, which keeps the window's place.
+        Ok(_) => app.restart(),
+        Err(e) => {
+            if let Some(f) = try_file(app) {
+                let _ = std::fs::remove_file(f);
+            }
+            st(app).installing = false;
+            fail(app, e);
+        }
+    }
 }
 
 /// When the app quits: a download that's ready is installed now, so the next launch is the new version.
@@ -249,5 +334,20 @@ pub fn clean_old(app: &AppHandle) {
         if name.starts_with("Surfers-") && name.ends_with(ENDING) {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failed_try;
+
+    #[test]
+    fn an_app_still_on_the_old_version_knows_its_update_did_not_go_in() {
+        // It went in, or nothing was tried.
+        assert_eq!(failed_try(r#"{"version":"0.8.0","error":null}"#, "0.8.0"), None);
+        assert_eq!(failed_try("", "0.7.0"), None);
+        // It didn't, with and without a reason.
+        assert_eq!(failed_try(r#"{"version":"0.8.0","error":"No room."}"#, "0.7.0"), Some(("0.8.0".into(), "No room.".into())));
+        assert_eq!(failed_try(r#"{"version":"0.8.0","error":null}"#, "0.7.0").unwrap().1, "The installer didn’t finish.");
     }
 }

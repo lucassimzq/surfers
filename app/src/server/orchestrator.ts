@@ -689,11 +689,15 @@ export class Orchestrator {
   isDraining?: () => boolean;
 
   /** Active agent work that should finish before a drain-swap restarts the daemon. */
-  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number } {
+  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number; asks: string[] } {
     const tasks = this.data.tasks.filter((t) => t.busy && t.status === 'working').map((t) => t.id);
     const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
     const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
-    return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+    // A group's message being handed out: cut off, nobody would answer it.
+    const routing = [...this.aborts.keys()].filter((k) => k.startsWith('coord:')).length;
+    // Waiting for your OK to run a command. Not work to wait for, but the turn behind it ends with a restart.
+    const asks = this.data.tasks.filter((t) => t.question?.kind === 'permission' && this.waiters.has(t.id)).map((t) => t.id);
+    return { count: tasks.length + leads.length + jobs + routing, tasks, leads, jobs, asks };
   }
 
   /** Turns running on one AI's program now, of any kind (a chat, a task, a thread, a crew question). */
@@ -716,7 +720,7 @@ export class Orchestrator {
   /**
    * After a planned restart (forced daemon swap or in-app update), automatically resumes tasks and leads
    * that were actively working when the restart happened, instead of leaving them on the Continue card.
-   * Tasks waiting on a permission prompt or user question stay Needs you.
+   * A task that waited for your OK to run a command asks again; a question in words is still there to answer.
    */
   autoResumePlanned(): number {
     const intent = consumeRestartIntent(this.store.dir);
@@ -726,7 +730,8 @@ export class Orchestrator {
     let resumed = 0;
     for (const t of this.data.tasks) {
       if (!taskIds.has(t.id)) continue;
-      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task was working')) continue;
+      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task ')) continue;
+      const asked = t.question.text.includes('waited for your OK');
       t.question = undefined;
       t.status = 'working';
       t.line = 'Continuing after update…';
@@ -734,7 +739,7 @@ export class Orchestrator {
       for (const q of this.data.queued || []) {
         if (q.kind === 'next' && q.paused && q.projectId === t.projectId && q.taskId === t.id) q.paused = false;
       }
-      this.queueTurn(t, () => this.taskTurn(t, 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
+      this.queueTurn(t, () => this.taskTurn(t, asked ? 'Surfers restarted to apply an update while a command of yours waited for the owner’s OK, so it did not run. Continue where you left off: run it again if you still need it, and the owner is asked again.' : 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
       resumed += 1;
     }
     for (const p of this.data.projects) {

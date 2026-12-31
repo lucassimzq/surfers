@@ -509,14 +509,28 @@ export async function startApp(opts: AppOptions = {}) {
   // On the fake engine, SURFERS_FAKE_APP_UPDATE=1 (or =fail) stands in for the shell, for the demo and e2e scripts.
   const fakeAppUpdate = fakeMode ? process.env.SURFERS_FAKE_APP_UPDATE : undefined;
   let fakeReport: (r: ShellReport) => void = () => undefined;
+  // In the background the server lives through a restart of the window. On Windows it ends with it.
+  const restartStops = fakeAppUpdate ? process.env.SURFERS_FAKE_RESTART === 'stops' : !persistentDaemon;
+  /** What a planned restart cuts off, so the next start picks it up (Orchestrator.autoResumePlanned). */
+  const noteRestart = (reason: 'swap' | 'update') => {
+    const w = orch.activeWork();
+    const tasks = [...w.tasks, ...w.asks];
+    if (tasks.length || w.leads.length) writeRestartIntent(dataDir, { at: Date.now(), reason, tasks, leads: w.leads });
+  };
   const appUpdates = new AppUpdateWatch(
     store,
     fakeAppUpdate
-      ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
+      ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail', failInstall: fakeAppUpdate === 'fail-install' })
       : (pipeShell || persistentDaemon) && !isDev() // Surfers Dev is built from the code: no release may replace it.
         ? (op) => emitShell('Update: ' + JSON.stringify(op))
         : null,
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
+    undefined,
+    {
+      stops: restartStops,
+      jobs: () => orch.activeWork().count,
+      cut: () => noteRestart('update'),
+    },
   );
   fakeReport = (r) => appUpdates.report(r);
   // Newer versions of the AI tools, and the update card for them and for Surfers (updates.ts). Not on the fake engine
@@ -554,6 +568,7 @@ export async function startApp(opts: AppOptions = {}) {
           changed: (id) => forgetProgram(id === 'antigravity' ? 'agy' : id),
         }),
     app: appUpdates,
+    stops: restartStops,
     jobs: (id) => (id ? orch.turnsOf(id) : orch.activeWork().count),
     // A Claude Code updated outside the app (or by itself) gets its model list asked again too.
     onChecked: (id, current) => id === 'claude' && current && void agents.refreshClaude(false, current),
@@ -894,12 +909,8 @@ export async function startApp(opts: AppOptions = {}) {
         await opts.onSwap(target, { force });
         return;
       }
-      if (force) {
-        const w = orch.activeWork();
-        if (w.tasks.length || w.leads.length) {
-          writeRestartIntent(dataDir, { at: Date.now(), reason: 'swap', tasks: w.tasks, leads: w.leads });
-        }
-      }
+      // Forced: what it cuts off. Not forced: a command waiting for your OK, which is asked again.
+      noteRestart('swap');
       emitShell('Swap: ' + JSON.stringify({ port: listenPort, buildId: target.buildId }));
       for (const c of clients) if (!c.writableEnded) c.write('data: swapping\n\n');
       await new Promise((r) => setTimeout(r, 150));
@@ -932,12 +943,14 @@ export async function startApp(opts: AppOptions = {}) {
       process.exit(0);
     },
   });
-  orch.isDraining = () => daemon.isDraining();
+  orch.isDraining = () => daemon.isDraining() || appUpdates.waiting;
   if (buildId || persistentDaemon) store.data.daemon = daemon.getState();
 
   relayLink.summarySupplier = summaryOfState;
   store.onChange(() => {
     daemon.checkDrain();
+    appUpdates.worked();
+    if (store.data.updateCard?.icon === 'surfers') updates.refresh();
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
@@ -1123,7 +1136,11 @@ export async function startApp(opts: AppOptions = {}) {
     // Your installed Claude Code: found or not, and signed in or not. Never its token.
     ['GET', /^\/api\/accounts\/claude-code$/, async () => (engine.kind === 'fake' ? fakeClaudeCode() : { ...(await claudeCodeStatus()), appCopy: !!claudeForSdk.ownPath() })],
     // The Mac app's own update: Update (Ask) or Restart now (Download first), Later, Check now, and the "Updated" note seen.
-    ['POST', /^\/api\/app-update\/install$/, async () => appUpdates.install()],
+    ['POST', /^\/api\/app-update\/install$/, async (_m, b) => {
+      if (!fakeAppUpdate && !pipeShell && !shellClients.size) throw new HttpError(409, `Open Surfers on your ${isWin ? 'PC' : 'Mac'} to update it.`);
+      return appUpdates.install(b?.anyway === true);
+    }],
+    ['POST', /^\/api\/app-update\/cancel$/, async () => (appUpdates.cancel(), appUpdates.state)],
     ['POST', /^\/api\/app-update\/later$/, async (_m, b) => (appUpdates.later(typeof b?.version === 'string' ? b.version : undefined), appUpdates.state)],
     ['POST', /^\/api\/app-update\/check$/, async () => (appUpdates.check(true), appUpdates.state)],
     ['POST', /^\/api\/app-update\/seen$/, async () => (appUpdates.seen(), appUpdates.state)],
@@ -1132,7 +1149,7 @@ export async function startApp(opts: AppOptions = {}) {
       const c = store.data.updateCard;
       // Restarting Surfers takes its window: with only the background server running there's nothing to restart.
       if (!b?.id && c?.icon === 'surfers' && !fakeAppUpdate && !pipeShell && !shellClients.size) throw new HttpError(409, `Open Surfers on your ${isWin ? 'PC' : 'Mac'} to update it.`);
-      const r = updates.install(isUpdateTool(b?.id) ? b.id : undefined);
+      const r = updates.install(isUpdateTool(b?.id) ? b.id : undefined, b?.anyway === true);
       if (!r.ok) throw new HttpError(409, r.error || 'There’s nothing to update any more.');
       return r;
     }],

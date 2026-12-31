@@ -326,8 +326,9 @@ describe('Surfers on the same card', () => {
   const app = { shell: true, current: '0.3.1', state: 'ready' as const, version: '0.4.0', notes: 'Hi.\n\n## New\n- **Close the sidebar.** The button…\n- **Counts on your jobs.** Every…' };
   it('offers a restart, and says what happens to the jobs', () => {
     const i = { app, settings: {}, now: T0, jobs: () => 2 };
-    expect(updateCard(i)).toMatchObject({ title: 'Surfers 0.4.0 is ready', note: 'Close the sidebar. Counts on your jobs.', act: 'Restart', sub: 'The window is back in a few seconds. 2 jobs keep working.' });
-    expect(updateCard({ ...i, win: true })?.sub).toBe('Restarting stops 2 jobs.');
+    expect(updateCard(i)).toMatchObject({ title: 'Surfers 0.4.0 is ready', note: 'Close the sidebar. Counts on your jobs.', act: 'Restart now', sub: 'Installs when you quit. 2 jobs keep working if you restart.' });
+    // Windows installs nothing on quit, and asks about the jobs once you press.
+    expect(updateCard({ ...i, win: true, stops: true })?.sub).toBeUndefined();
   });
   it('is one of several with the AI tools', () => {
     const updates = { tools: { claude: { current: '1', latest: '2', available: true, canUpdate: true } } };

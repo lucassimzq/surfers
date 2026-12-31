@@ -193,6 +193,14 @@ export function done() {
   off();
 }
 
+/** Stops listening and waits, not for long, until the last words stand in the box: Surfers is about to restart. */
+export async function finishTalk(ms = 1500): Promise<void> {
+  done();
+  const until = Date.now() + ms;
+  // Words that only wait for their second look are in the box already.
+  while ([...takes.values()].some((t) => t.looking === undefined) && Date.now() < until) await new Promise((r) => setTimeout(r, 30));
+}
+
 /** Takes out what you said and closes the microphone. Undo brings the words back. */
 export function cancel() {
   if (!session) return;
