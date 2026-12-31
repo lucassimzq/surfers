@@ -34,7 +34,10 @@ struct TaskView: View {
     var body: some View {
         // Not the task as it is now: its line changes on every step, and the screen around the chat doesn't show it.
         if let task = store.index.task(id).steady {
+            // Here and not on the list below: GitHub's older Xcode gives up on a longer chain there.
             content(task)
+                .environment(\.workCat, store.project(task.projectId)?.avatarId ?? Avatars.appFace)
+                .environment(\.workAsks, task.question != nil)
         } else {
             Gone(what: "This task was removed")
         }
@@ -98,8 +101,6 @@ struct TaskView: View {
         )
             // A new list for another task (switched from the title pill), so it opens at its latest message too.
             .id("t:" + id)
-            .environment(\.workCat, store.project(task.projectId)?.avatarId ?? Avatars.appFace)
-            .environment(\.workAsks, task.question != nil)
             .navigationDestination(item: $viewing) { open in
                 FileViewerScreen(taskId: open.taskId, files: files, index: open.index)
             }
