@@ -66,6 +66,8 @@ const SAY_DRAWING =
 /** A page being written: all of it so far (with the frame's own top), and the windows it is sent on to. */
 interface Writing {
   html: string;
+  /** The page alone, as it is written, for a phone that draws a picture of it. */
+  raw: string;
   done: boolean;
   to: Set<http.ServerResponse>;
 }
@@ -125,7 +127,7 @@ export class FrameServer {
   /** Starts a page that isn't finished: `write` sends more of it to whoever is looking, `end` closes it. */
   stream(): PageOut {
     const id = crypto.randomBytes(24).toString('base64url');
-    const w: Writing = { html: '', done: false, to: new Set() };
+    const w: Writing = { html: '', raw: '', done: false, to: new Set() };
     this.writing.set(id, w);
     for (const [old, x] of this.writing) {
       if (this.writing.size <= WRITING_MAX) break;
@@ -139,6 +141,7 @@ export class FrameServer {
         // It gets no data to read (nobody answers its bridge), so it has the open web like any other page.
         const more = w.html ? html : framedPage(html, false).replace('<script>', () => '<script>' + SAY_DRAWING);
         w.html += more;
+        w.raw += html;
         for (const res of w.to) res.write(more);
       },
       end: () => {
@@ -148,6 +151,12 @@ export class FrameServer {
         setTimeout(() => this.writing.delete(id), WRITTEN_FOR).unref();
       },
     };
+  }
+
+  /** A page being written, as far as it is. Undefined: gone. */
+  soFar(id: string): { html: string; done: boolean } | undefined {
+    const w = this.writing.get(id);
+    return w && { html: w.raw, done: w.done };
   }
 
   private ancestors(): string {

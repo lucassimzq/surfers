@@ -793,11 +793,12 @@ export async function startApp(opts: AppOptions = {}) {
   }
   accountsChanged = () => tell('accounts');
   orch.onDataChanged = (projectId) => tell(`data:${projectId}`);
-  // A reply being written (M06): to the Mac's own windows and connected desktop viewers, never to iPhone.
+  // A reply being written (M06): to the Mac's own windows, connected desktop viewers, and a phone that has its chat open.
+  relayLink.liveNow = () => orch.live.now();
   orch.onLive = (ev) => {
     const line = `data: live ${JSON.stringify(ev)}\n\n`;
     for (const c of clients) if (!c.writableEnded) c.write(line);
-    relayLink.pushLive(ev as unknown as { key?: string; done?: boolean } & Record<string, unknown>);
+    relayLink.pushLive(ev);
   };
   const summaryOfState = (): RemoteAccountSummary => {
     let working = 0;
@@ -1604,6 +1605,11 @@ export async function startApp(opts: AppOptions = {}) {
       deleteCrew: Array.isArray(b.deleteCrew) ? b.deleteCrew.map(String) : undefined,
       keepHidden: b.keepHidden === true,
     })],
+    ['GET', /^\/api\/pages\/writing\/([\w-]{20,64})$/, async (m) => {
+      const page = frames.soFar(m[1]);
+      if (!page) throw new HttpError(404, 'This page is gone.');
+      return page;
+    }],
     ['POST', /^\/api\/groups\/([\w-]+)\/messages$/, async (m, b) => orch.postInGroup(m[1], String(b.text || ''), b.attachments, b.models, typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined)],
     ['POST', /^\/api\/groups\/([\w-]+)\/seen$/, async (m) => orch.seenGroup(m[1])],
     ['POST', /^\/api\/threads\/([\w-]+)\/messages$/, async (m, b) => orch.postInThread(m[1], String(b.text || ''), b.attachments, b.models, typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined)],

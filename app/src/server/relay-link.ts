@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import { type BackHere, BrowserStep, POLL_MS } from './browser-step.js';
+import { PhoneLive } from './phone-live.js';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
 import { type KeyPair, type KnownKeys, type PrNudge, Parts, Replays, firstKeys, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
@@ -29,7 +30,7 @@ import { keepPulse, PULSE } from './relay-pulse.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
-import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView, RemoteAccountSummary } from '../shared/types.js';
+import type { GitHubAppInstallation, GitHubAppStatus, LiveText, RelayCounts, RelayDeviceView, RelayMethod, RelayView, RemoteAccountSummary } from '../shared/types.js';
 import { MAC } from './platform.js';
 
 export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurfers.com';
@@ -42,6 +43,8 @@ export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurf
  */
 export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/state$/],
+  // A page a crew member is writing, as far as it is (PhoneLive names it). Watching a chat, /api/live/watch, is answered in answer().
+  ['GET', /^\/api\/pages\/writing\/[\w-]{20,64}$/],
   ['GET', /^\/api\/state\/delta$/],
   ['GET', /^\/api\/state\/window$/],
   ['GET', /^\/api\/usage\/days$/],
@@ -297,6 +300,10 @@ export class RelayLink {
   /** Last badge summary pushed to connected viewer devices, re-sent when a new viewer joins. */
   private lastSummary: RemoteAccountSummary | null = null;
   private lastLiveSent = new Map<string, number>();
+  /** What every chat's crew is writing right now. Set by the server. */
+  liveNow: () => LiveText[] = () => [];
+  /** The replies being written, for a phone that has their chat open. */
+  private phoneLive = new PhoneLive((to, ev) => void this.sealTo(to, { t: 'live', ev }), () => this.liveNow());
 
   /** Called when something Settings, Devices shows has changed. */
   onChange = () => {};
@@ -1001,6 +1008,7 @@ export class RelayLink {
       this.connected = false;
       this.online.clear();
       this.streams.keepOnly(this.online);
+      this.phoneLive.keepOnly(this.online);
       this.onChange();
       if (code === 4001) return void this.forget();
       if (code === 4002) {
@@ -1063,6 +1071,7 @@ export class RelayLink {
       const before = this.online;
       this.online = new Set(m.online || []);
       this.streams.keepOnly(this.online);
+      this.phoneLive.keepOnly(this.online);
       const joined = [...this.online].filter((id) => id !== this.saved.deviceId && !before.has(id));
       if (joined.length) this.onDeviceOnline();
       if (m.t === 'hello') {
@@ -1217,6 +1226,17 @@ export class RelayLink {
       if (!this.screens || !from) return json(404, { error: 'Not found' });
       return fileFor(this.screens, from, file[1], (file[2] || '/') + url.search);
     }
+    // The chat this device has open (null: none): the words being written there come to it as they are written.
+    if (method === 'POST' && p === '/api/live/watch') {
+      if (!from) return json(404, { error: 'Not found' });
+      let key: unknown = null;
+      try {
+        key = JSON.parse(body?.toString() || '{}').key;
+      } catch {
+        return json(400, { error: 'Bad request' });
+      }
+      return json(200, { now: this.phoneLive.watch(from, key) });
+    }
     if (!PHONE_ROUTES.some(([m, re]) => m === method && re.test(p))) return json(404, { error: 'Not found' });
     const pass: Record<string, string> = {};
     for (const [k, v] of Object.entries(headers)) if (PASS_HEADERS.includes(k.toLowerCase()) && typeof v === 'string') pass[k.toLowerCase()] = v;
@@ -1312,9 +1332,10 @@ export class RelayLink {
     }
   }
 
-  /** Forwards throttled live reply text deltas to connected desktop viewers only (never to iPhone). */
-  pushLive(ev: { key?: string; done?: boolean; end?: boolean; clear?: boolean; replacedBy?: string; page?: { title: string; url?: string } | null } & Record<string, unknown>) {
+  /** Forwards live reply text to the desktop viewers that are connected, throttled, and to a phone that has the chat open (PhoneLive). */
+  pushLive(ev: LiveText) {
     if (!this.connected || !this.keys) return;
+    this.phoneLive.take(ev);
     // A page being made is drawn on this computer only: the others get its name.
     if (ev.page) ev = { ...ev, page: { title: ev.page.title } };
     const me = this.saved.deviceId;
@@ -1322,7 +1343,7 @@ export class RelayLink {
     if (!viewers.length) return;
     const k = String(ev.key || '');
     const now = Date.now();
-    const final = Boolean(ev.done || ev.end || ev.clear || ev.replacedBy || ev.page !== undefined);
+    const final = Boolean(ev.end || ev.clear || ev.replacedBy || ev.page !== undefined);
     if (!final && k && now - (this.lastLiveSent.get(k) || 0) < 150) return;
     if (final && k) this.lastLiveSent.delete(k);
     else if (k) this.lastLiveSent.set(k, now);
