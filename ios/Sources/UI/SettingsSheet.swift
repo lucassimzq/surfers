@@ -21,6 +21,7 @@ struct SettingsSheet: View {
     @State private var autofixWant: Bool?
     /// "out" or "delete" while that is on its way, for the spinner on its row.
     @State private var leavingBy: String?
+    @AppStorage(SideStyle.key) private var sideStyle = SideStyle.classic
 
     var body: some View {
         let relay = store.relay
@@ -143,6 +144,20 @@ struct SettingsSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint(hint)
+                        Divider().padding(.leading, 14)
+                        // Kept on this phone, as the Mac keeps its own.
+                        HStack(spacing: 8) {
+                            Text("Sidebar").foregroundStyle(Theme.ink)
+                            Spacer(minLength: 8)
+                            Picker("Sidebar", selection: $sideStyle) {
+                                ForEach(SideStyle.allCases) { Text($0.word).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 200)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
                     }
 
                     // Plan limits from the Mac, one row per AI. The pill itself stays plain (Lucas, 2026-11-24).

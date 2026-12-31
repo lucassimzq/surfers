@@ -33,13 +33,13 @@ try {
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await page.getByRole('heading', { name: 'KL', level: 1 }).waitFor();
 
-  // Check sidebar dimensions: one 272px column, every row with a 24px face.
+  // Check sidebar dimensions: Classic's 304px column, every row with a 40px face.
   const sideBox = await page.locator('.side').boundingBox();
-  assert.ok(Math.abs(sideBox.width - 272) < 2, `sidebar width: ${sideBox.width}`);
+  assert.ok(Math.abs(sideBox.width - 304) < 2, `sidebar width: ${sideBox.width}`);
   const listBox = await page.locator('.side-col').boundingBox();
-  assert.ok(Math.abs(listBox.width - 272) < 2, `sidebar list width: ${listBox.width}`);
+  assert.ok(Math.abs(listBox.width - 304) < 2, `sidebar list width: ${listBox.width}`);
   const avBox = await page.locator('.prow .avatar').first().boundingBox();
-  assert.ok(Math.abs(avBox.width - 24) < 0.5, `a row's face: ${avBox.width}`);
+  assert.ok(Math.abs(avBox.width - 40) < 0.5, `a row's face: ${avBox.width}`);
 
   const box = page.getByRole('textbox', { name: 'Message KL' });
   await box.fill('make an artifact'); await box.press('Enter');
