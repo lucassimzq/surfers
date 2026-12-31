@@ -111,7 +111,7 @@ struct AccessCard: View {
 
     private func button(_ title: String, key: String, quiet: Bool = false, wide: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            if sending == key { ProgressView().tint(quiet ? Theme.ink : Theme.onInk) } else { Text(title) }
+            WaitLabel(title, on: sending == key)
         }
         .buttonStyle(InkButton(quiet: quiet, wide: wide))
     }

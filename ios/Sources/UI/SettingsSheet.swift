@@ -346,7 +346,7 @@ struct SettingsSheet: View {
             }
             Spacer(minLength: 8)
             if linking == row.provider {
-                ProgressView()
+                WaitMark().foregroundStyle(Theme.ink3)
             } else if row.action == .link {
                 Button(problem == nil ? "Link" : "Try another") { Task { await link(row.provider) } }
                     .buttonStyle(InkButton())
@@ -433,7 +433,7 @@ struct SettingsSheet: View {
     /// Sign out or Delete account: its words, or a spinner and what it is doing while it is on its way.
     private func leaveLabel(_ title: String, going: Bool, _ doing: String) -> some View {
         HStack(spacing: 8) {
-            if going { ProgressView() }
+            if going { WaitMark().foregroundStyle(Theme.ink3) }
             Text(going ? doing : title)
         }
     }

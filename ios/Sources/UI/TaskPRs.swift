@@ -28,7 +28,7 @@ struct PrDot: View {
     var body: some View {
         if pr.checking == true {
             // The Mac is asking the host about it right now.
-            ProgressView().controlSize(.mini).frame(width: 9, height: 9).accessibilityHidden(true)
+            WaitMark(size: 9).foregroundStyle(Theme.ink3)
         } else {
             Circle()
                 .fill(Theme.pr(pr.tone))

@@ -198,7 +198,11 @@ struct HomeView: View {
                 } else if HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited) {
                     HomeLoadFailed(why: store.loadFailed ?? "").transition(.opacity)
                 } else {
-                    FoamRows()
+                    // The chat you were in last is what comes, so its shapes stand here already.
+                    WaitShapes(.chat)
+                        .containerRelativeFrame(.vertical) { h, _ in max(0, h - 84) } // its last bubble ends where the message box begins
+                        .padding(.horizontal, 16)
+                        .late()
                         .transition(.opacity)
                         // A few seconds of rows first: a first try that failed is often followed by one that works.
                         .task {
@@ -694,14 +698,7 @@ struct QuestionBody: View {
         let option = q.options[i]
         let quiet = ((q.kind == "permission" || q.step == true) && i > 0) || q.kind == "computer"
         return Button { send(option) } label: {
-            if sending == option {
-                HStack(spacing: 8) {
-                    ProgressView().tint(quiet ? Theme.ink : Theme.onInk)
-                    Text(option).lineLimit(1)
-                }
-            } else {
-                Text(option)
-            }
+            WaitLabel(option, on: sending == option)
         }
         .buttonStyle(InkButton(quiet: quiet, wide: true, wrap: wrap, fill: onYellow ? Theme.answer : Theme.hover))
         // The others fade while one is on its way; the tapped one stays bright with its spinner.
@@ -778,9 +775,7 @@ struct QuestionBody: View {
                             continuing = nil
                         }
                     } label: {
-                        if continuing == alt { ProgressView().tint(Theme.ink) } else {
-                            Label { Text("Continue on \(Words.agent(alt)) instead") } icon: { AgentMark(id: alt, size: 15) }
-                        }
+                        Label { WaitLabel("Continue on \(Words.agent(alt)) instead", on: continuing == alt) } icon: { AgentMark(id: alt, size: 15) }
                     }
                     .buttonStyle(InkButton(quiet: true, wide: true, fill: onYellow ? Theme.answer : Theme.hover))
                     .disabled(continuing != nil || store.sendingAnswer(q.id) != nil)
@@ -985,7 +980,7 @@ struct MacRetry: View {
                     if store.reach != .live { result = "Still no answer from \(store.macName)." }
                 }
             } label: {
-                if trying { ProgressView().tint(Theme.onInk) } else { Text("Try again") }
+                WaitLabel("Try again", on: trying)
             }
             .buttonStyle(InkButton(wide: wide))
             .disabled(trying)
@@ -1015,7 +1010,7 @@ struct HomeLoadFailed: View {
                     trying = false
                 }
             } label: {
-                if trying { ProgressView().tint(Theme.onInk) } else { Text("Try again") }
+                WaitLabel("Try again", on: trying)
             }
             .buttonStyle(InkButton())
             .disabled(trying)
@@ -1033,7 +1028,7 @@ struct Leaving: View {
         ZStack {
             Theme.bg.opacity(0.6).ignoresSafeArea()
             HStack(spacing: 10) {
-                ProgressView()
+                WaitMark().foregroundStyle(Theme.ink3)
                 Text("Signing out…").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
             }
             .padding(.horizontal, 18)

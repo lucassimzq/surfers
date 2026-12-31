@@ -78,7 +78,7 @@ struct RoutineSwitch: View {
 
     var body: some View {
         if store.routineBusy.contains(routine.id) {
-            ProgressView().frame(width: 51, height: 31)
+            WaitMark().foregroundStyle(Theme.ink3).frame(width: 51, height: 31)
         } else {
             Toggle(isOn: Binding(get: { routine.enabled }, set: { on in Task { await store.setRoutine(routine, enabled: on) } })) {
                 Text(routine.enabled ? "Pause \(routine.name)" : "Resume \(routine.name)")
@@ -135,7 +135,7 @@ struct RoutineDetail: View {
                         HStack {
                             Text("Run now")
                             Spacer(minLength: 8)
-                            if store.routineBusy.contains(r.id) { ProgressView() }
+                            if store.routineBusy.contains(r.id) { WaitMark().foregroundStyle(Theme.ink3) }
                         }
                         .frame(minHeight: 44)
                     }

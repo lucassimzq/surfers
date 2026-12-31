@@ -31,11 +31,11 @@ struct SentFile: View {
                     .frame(maxWidth: Self.side, maxHeight: Self.side)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                     .overlay { RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).strokeBorder(Theme.line) }
-                    .overlay { if fetching { ProgressView().tint(.white) } }
+                    .overlay { if fetching { WaitMark().foregroundStyle(.white) } }
             } else {
                 HStack(spacing: 6) {
                     if fetching {
-                        ProgressView().controlSize(.mini)
+                        WaitMark(size: 12).foregroundStyle(Theme.ink3)
                     } else {
                         Image(systemName: isVideo ? "video" : isImage ? "photo" : "paperclip")
                     }

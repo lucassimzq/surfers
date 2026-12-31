@@ -140,7 +140,7 @@ struct TaskView: View {
                     // Typing: the pills hide and the queue folds to its count, so a small phone still shows the chat.
                     if let repoLine {
                         HStack(spacing: 8) {
-                            if repoBusy != nil { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark").foregroundStyle(Theme.add) }
+                            WaitMark(done: repoBusy == nil, size: 16).foregroundStyle(repoBusy == nil ? Theme.add : Theme.ink3)
                             Text(repoLine).font(.footnote.weight(.medium)).foregroundStyle(Theme.ink2)
                         }
                         .padding(.horizontal, 14)
@@ -380,13 +380,13 @@ struct TaskView: View {
         return VStack(spacing: 8) {
             if p.showsPr {
                 Button { repoAct("pr", task) { await store.openPullRequest($0) } } label: {
-                    if repoBusy == "pr" { ProgressView().tint(Theme.onInk) } else { Text(p.pending.count > 1 ? "Open pull requests" : "Open pull request") }
+                    WaitLabel(p.pending.count > 1 ? "Open pull requests" : "Open pull request", on: repoBusy == "pr")
                 }
                 .buttonStyle(InkButton(wide: true))
             }
             if !p.mergeable.isEmpty {
                 Button { askingMerge = true } label: {
-                    if repoBusy == "merge" { ProgressView() } else { Text("Merge here") }
+                    WaitLabel("Merge here", on: repoBusy == "merge")
                 }
                 .buttonStyle(InkButton(quiet: true, wide: true))
             }

@@ -133,7 +133,7 @@ struct ProjectCopySection: View {
             if !inFolder {
                 Section("Worktree setup") {
                     if view == nil {
-                        if failed { LoadFailed { await load() } } else { ProgressView() }
+                        if failed { LoadFailed { await load() } } else { WaitShapes(.lines(2)).late() }
                     }
                     ForEach(view?.folders ?? [], id: \.path) { f in
                         VStack(alignment: .leading, spacing: 6) {
@@ -281,7 +281,7 @@ struct ProjectCommitSection: View {
             } else if failed {
                 LoadFailed { await loadCommitAs() }
             } else {
-                ProgressView()
+                WaitShapes(.lines(2)).late()
             }
         } header: {
             Text("Commits as")
@@ -343,7 +343,7 @@ struct LoadFailed: View {
             Text("Couldn't load this from your \(Desktop.word).").font(.footnote).foregroundStyle(Theme.ink3)
             Spacer(minLength: 8)
             if trying {
-                ProgressView()
+                WaitMark().foregroundStyle(Theme.ink3)
             } else {
                 Button("Try again") {
                     trying = true

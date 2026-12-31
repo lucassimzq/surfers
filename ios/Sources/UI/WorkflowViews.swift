@@ -115,8 +115,8 @@ private struct StepLine: View {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.signal)
             } else if task.busy || task.status == "working" {
                 // On a symbol's baseline, so it sits level with the title like the check marks. A bare
-                // ProgressView has no baseline and hung below the row.
-                Image(systemName: "circle").hidden().overlay { ProgressView().controlSize(.mini) }
+                // The ring has no baseline and hung below the row.
+                Image(systemName: "circle").hidden().overlay { WaitMark(size: 12) }
             } else {
                 Image(systemName: "circle.circle").foregroundStyle(Theme.ink)
             }

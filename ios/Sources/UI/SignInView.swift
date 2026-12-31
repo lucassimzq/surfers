@@ -86,7 +86,7 @@ struct SignInView: View {
                 }
                 if store.joining {
                     HStack(spacing: 8) {
-                        ProgressView()
+                        WaitMark(size: 16)
                         Text("Joining your \(Desktop.word)'s account…")
                     }
                     .font(.subheadline)
@@ -173,7 +173,7 @@ struct SignInView: View {
             .frame(height: 48)
             .clipShape(Capsule())
             .disabled(working != nil)
-            .overlay { if working == "apple" { ProgressView().tint(scheme == .dark ? .black : .white) } }
+            .overlay { if working == "apple" { WaitMark().foregroundStyle(scheme == .dark ? .black : .white) } }
         }
     }
 
@@ -241,7 +241,7 @@ private struct EmailStep: View {
                 Text(failed).font(.footnote).foregroundStyle(Theme.del)
             }
             Button(action: send) {
-                if working { ProgressView().tint(Theme.onInk) } else { Text("Send code") }
+                WaitLabel("Send code", on: working)
             }
             .buttonStyle(BigInkButton())
             .disabled(!looksRight || working)
@@ -310,7 +310,7 @@ private struct CodeStep: View {
                 if digits.count == 6 { verify(digits) }
             }
             if working {
-                HStack(spacing: 8) { ProgressView(); Text("Signing in…") }
+                HStack(spacing: 8) { WaitMark(size: 16); Text("Signing in…") }
                     .font(.footnote).foregroundStyle(Theme.ink2)
             } else if let failed {
                 Text(failed).font(.footnote).foregroundStyle(Theme.del)
@@ -523,7 +523,7 @@ struct WaitingView: View {
                     .foregroundStyle(Theme.ink3)
                     .multilineTextAlignment(.center)
                 Button { start() } label: {
-                    if starting { ProgressView().tint(Theme.onInk) } else { Text("Start the 24 hours") }
+                    WaitLabel("Start the 24 hours", on: starting)
                 }
                 .buttonStyle(BigInkButton())
                 .disabled(starting)
@@ -578,7 +578,7 @@ struct WaitingView: View {
 
     private func waiting(_ s: String) -> some View {
         HStack(spacing: 8) {
-            ProgressView()
+            WaitMark(size: 16)
             Text(s)
         }
         .font(.subheadline)
@@ -677,7 +677,7 @@ struct SetUpMacView: View {
             .foregroundStyle(Theme.ink2)
             .multilineTextAlignment(.center)
             HStack(spacing: 8) {
-                ProgressView()
+                WaitMark(size: 16)
                 Text("Waiting for your \(Desktop.word)…")
             }
             .font(.subheadline)
@@ -735,7 +735,7 @@ struct NotifyPrimerView: View {
             .accessibilityLabel("Example notifications: Done, and Needs you.")
             Spacer()
             Button(action: turnOn) {
-                if working { ProgressView().tint(Theme.onInk) } else { Text("Turn on notifications") }
+                WaitLabel("Turn on notifications", on: working)
             }
             .buttonStyle(BigInkButton())
             .disabled(working)
@@ -880,11 +880,11 @@ struct ApproveSheet: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Button { answer(false) } label: {
-                    if working == false { ProgressView() } else { Text(device.approved ? "Remove it" : "Don't allow") }
+                    WaitLabel(device.approved ? "Remove it" : "Don't allow", on: working == false)
                 }
                 .buttonStyle(BigInkButton(quiet: true))
                 Button { answer(true) } label: {
-                    if working == true { ProgressView().tint(Theme.onInk) } else { Text(device.approved ? "It's mine" : device.waitUntil != nil ? "Allow now" : "Allow") }
+                    WaitLabel(device.approved ? "It's mine" : device.waitUntil != nil ? "Allow now" : "Allow", on: working == true)
                 }
                 .buttonStyle(BigInkButton())
             }
@@ -964,7 +964,7 @@ private struct WayInButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                if working { ProgressView().tint(ink ? Theme.onInk : Theme.ink).frame(width: 20, height: 20) } else { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 20, height: 20) }
+                if working { WaitMark(size: 20) } else { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 20, height: 20) }
                 Text(title).font(.system(size: 16, weight: .medium))
             }
             .foregroundStyle(ink ? Theme.onInk : Theme.ink)
@@ -996,7 +996,7 @@ struct GoogleButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if working {
-                    ProgressView().frame(width: 20, height: 20)
+                    WaitMark(size: 20).foregroundStyle(Theme.ink3)
                 } else {
                     Image("google-g").resizable().frame(width: 20, height: 20)
                 }

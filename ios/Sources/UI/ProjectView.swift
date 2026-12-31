@@ -271,8 +271,9 @@ struct BoardCard: View {
                 Text("Here").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
             } else {
                 if resolving {
-                    ProgressView()
-                        .controlSize(.small)
+                    WaitMark(size: 16)
+                        .foregroundStyle(Theme.ink3)
+                        .accessibilityHidden(false)
                         .frame(minWidth: Theme.hit, minHeight: Theme.hit)
                         .padding(.vertical, -9)
                         .accessibilityLabel("Resolving")
@@ -458,7 +459,7 @@ struct MemoryChanges: View {
                         .foregroundStyle(Theme.ink2)
                         .padding(.horizontal, 4)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
+                    WaitShapes(.rows(5)).padding(.top, 8).late()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -563,7 +564,7 @@ struct NoteEditSheet: View {
                             saving = false
                         }
                     } label: {
-                        if saving { ProgressView() } else { Text("Save") }
+                        if saving { WaitMark() } else { Text("Save") }
                     }
                     .disabled(saving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

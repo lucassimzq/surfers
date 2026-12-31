@@ -4,7 +4,6 @@ import SwiftUI
 //
 // surfRefresh: pull to refresh with the app's face paddling on its board over a rolling wave, instead of the grey
 // system spinner. Release past the line to refresh; the face keeps paddling until the Mac answers.
-// FoamRows: placeholder rows while a list loads, with a soft blue swell washing over them row after row.
 // Both stand still with Reduce Motion.
 
 extension Theme {
@@ -134,80 +133,5 @@ struct SurfWave: Shape {
         p.addLine(to: CGPoint(x: r.width, y: r.maxY))
         p.closeSubpath()
         return p
-    }
-}
-
-/// Placeholder rows (face, name, a line under it) while the first state loads.
-struct FoamRows: View {
-    var rows = 4
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        TimelineView(.animation(paused: still)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(0..<rows, id: \.self) { n in
-                    // Each row's swell runs 0.12 s after the one above, like a wave up the sand.
-                    let wash = still ? -1 : ((t - Double(n) * 0.12).truncatingRemainder(dividingBy: 1.8)) / 1.8
-                    HStack(spacing: 12) {
-                        Circle().frame(width: 52, height: 52)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Capsule().frame(width: [140, 110, 160, 120][n % 4], height: 14)
-                            Capsule().frame(maxWidth: [230, 190, 250, 210][n % 4]).frame(height: 11)
-                        }
-                    }
-                    .foregroundStyle(Theme.hover)
-                    .overlay { FoamSwell(at: wash).mask { maskRow(n) } }
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Loading")
-    }
-
-    private func maskRow(_ n: Int) -> some View {
-        HStack(spacing: 12) {
-            Circle().frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 8) {
-                Capsule().frame(width: [140, 110, 160, 120][n % 4], height: 14)
-                Capsule().frame(maxWidth: [230, 190, 250, 210][n % 4]).frame(height: 11)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A block that is still loading (an artifact card's preview): the placeholder grey with the same swell washing
-/// across it as FoamRows. Still, with Reduce Motion on.
-struct FoamBlock: View {
-    /// Out of sight: drawn still, so cards further up a chat don't keep animating.
-    var paused = false
-    @Environment(\.accessibilityReduceMotion) private var calm
-
-    var body: some View {
-        let still = calm || paused
-        TimelineView(.animation(paused: still)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            Theme.hover.opacity(0.6)
-                .overlay { FoamSwell(at: still ? -1 : t.truncatingRemainder(dividingBy: 1.8) / 1.8) }
-                .clipped()
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Loading preview")
-    }
-}
-
-/// A soft blue glow that crosses its frame as `at` goes from 0 to 1.
-private struct FoamSwell: View {
-    var at: Double
-    var body: some View {
-        GeometryReader { g in
-            let w = g.size.width * 0.6
-            RadialGradient(colors: [Theme.sea.opacity(0.4), .clear], center: .center, startRadius: 0, endRadius: w / 2)
-                .frame(width: w, height: g.size.height * 1.6)
-                .offset(x: -w + (g.size.width + w) * at, y: -g.size.height * 0.3)
-        }
-        .opacity(at < 0 ? 0 : 1)
     }
 }

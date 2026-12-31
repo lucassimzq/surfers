@@ -51,7 +51,7 @@ struct UpdateCardView: View {
         } else if card.tone == "ok" {
             CentredSymbol("checkmark", size: 14, weight: .semibold).foregroundStyle(Theme.add).accessibilityHidden(true)
         } else if card.spins {
-            ProgressView().controlSize(.small)
+            WaitMark(size: 16)
         } else if let icon = card.icon {
             mark(icon)
         }
@@ -72,7 +72,7 @@ struct UpdateCardView: View {
             if x.state == "done" {
                 CentredSymbol("checkmark", size: 13, weight: .semibold).foregroundStyle(Theme.add).accessibilityLabel("Updated")
             } else if x.state == "now" {
-                ProgressView().controlSize(.small).accessibilityLabel("Updating")
+                WaitMark(size: 16).accessibilityHidden(false).accessibilityLabel("Updating")
             }
         }
     }

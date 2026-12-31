@@ -217,7 +217,7 @@ struct SignInCard: View {
             case .expired:
                 if let word = SignIn.button(agent, info) {
                     Button { go { await store.signInAgain(agent) } } label: {
-                        if busy { ProgressView().tint(Theme.onInk) } else { Text(word) }
+                        WaitLabel(word, on: busy)
                     }
                     .buttonStyle(InkButton(wide: true))
                 }
@@ -231,7 +231,7 @@ struct SignInCard: View {
                 Button("I've signed in · \(retryWord)") { go(retry) }.buttonStyle(InkButton(quiet: true, wide: true))
             case .back:
                 Button { go(retry) } label: {
-                    if busy { ProgressView().tint(Theme.onInk) } else { Text(retryWord) }
+                    WaitLabel(retryWord, on: busy)
                 }
                 .buttonStyle(InkButton(wide: true))
             }

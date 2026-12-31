@@ -82,32 +82,33 @@ struct MessageList: View {
     @ViewBuilder
     private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
-        if let look, ready || primed || look.rows.count <= 2 {
-            chatBody(look)
-        } else {
-            ScrollView {
-                Color.clear.frame(height: 1)
-            }
-            .overlay {
-                ProgressView()
-                    .controlSize(.regular)
-                    .tint(Theme.ink3)
-            }
-            // Again once the look is in, to read the first page's replies off the main thread before it draws.
-            .task(id: [look == nil, shown]) {
-                guard let rows = look?.rows else { return }
-                // Under another screen: after that one has slid in. Drawn with it, the two froze the slide for about
-                // half a second. Coming back sooner starts this again at once.
-                if !shown {
-                    try? await Task.sleep(for: .seconds(ChatWindow.covered))
-                    if Task.isCancelled { return }
-                }
-                let focusId = store.focusMessage
-                let startId = await ChatWindow.prime(rows, focus: focusId)
+        let open = look.map { ready || primed || $0.rows.count <= 2 } ?? false
+        Group {
+            if let look, open { chatBody(look) } else { coming(look) }
+        }
+        // The shapes of a chat while it is read, and the chat comes through them.
+        .overlay { WaitCover(waiting: !open, kind: .chat).padding(16) }
+    }
+
+    /// Nothing yet: it reads the first page's replies off the main thread, then the chat draws at once.
+    private func coming(_ look: ChatLook?) -> some View {
+        ScrollView {
+            Color.clear.frame(height: 1)
+        }
+        // Again once the look is in, to read the first page's replies off the main thread before it draws.
+        .task(id: [look == nil, shown]) {
+            guard let rows = look?.rows else { return }
+            // Under another screen: after that one has slid in. Drawn with it, the two froze the slide for about
+            // half a second. Coming back sooner starts this again at once.
+            if !shown {
+                try? await Task.sleep(for: .seconds(ChatWindow.covered))
                 if Task.isCancelled { return }
-                if firstShown == nil { firstShown = startId }
-                ready = true
             }
+            let focusId = store.focusMessage
+            let startId = await ChatWindow.prime(rows, focus: focusId)
+            if Task.isCancelled { return }
+            if firstShown == nil { firstShown = startId }
+            ready = true
         }
     }
 
@@ -846,7 +847,7 @@ struct ContinueLine: View {
             Text(text).font(.footnote).foregroundStyle(Theme.ink2)
             TapButton(chat: chat ?? "", label: Self.label, height: 32, tap: action) { look in
                 HStack(spacing: 6) {
-                    if going { ProgressView().controlSize(.mini) }
+                    if going { WaitMark(size: 12) }
                     Text(going ? "Continuing…" : "Continue")
                 }
                 .font(.subheadline.weight(.medium))
@@ -1317,7 +1318,7 @@ struct WorkingLine: View {
                         if let onRetry {
                             Button { act("retry") { await onRetry() } } label: {
                                 HStack(spacing: 6) {
-                                    if acting == "retry" { ProgressView().controlSize(.mini) }
+                                    if acting == "retry" { WaitMark(size: 12) }
                                     Text(acting == "retry" ? "Retrying…" : "Retry")
                                 }
                                 .font(.caption.weight(.semibold))
@@ -1330,7 +1331,7 @@ struct WorkingLine: View {
                         if let alt, let onSwitch {
                             Button { act(alt) { await onSwitch(alt) } } label: {
                                 HStack(spacing: 6) {
-                                    if acting == alt { ProgressView().controlSize(.mini) }
+                                    if acting == alt { WaitMark(size: 12) }
                                     Text(acting == alt ? "Switching to \(Words.agent(alt))…" : "Switch to \(Words.agent(alt))")
                                 }
                                 .font(.caption.weight(.medium))
@@ -1470,7 +1471,7 @@ private struct SnippetCard: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             } else if open && loading {
-                ProgressView().controlSize(.small).padding(.horizontal, 12).padding(.bottom, 10)
+                WaitMark(size: 16).foregroundStyle(Theme.ink3).padding(.horizontal, 12).padding(.bottom, 10)
             } else if open && failed {
                 Text("Couldn't load snippet.").font(.caption).foregroundStyle(Theme.ink3).padding(.horizontal, 12).padding(.bottom, 10)
             }
@@ -1648,7 +1649,7 @@ struct QueueTray: View {
                                 run("resume") { await store.resumeQueue(projectId: projectId, taskId: taskId) }
                             } label: {
                                 HStack(spacing: 5) {
-                                    if working.contains("resume") { ProgressView().controlSize(.mini) }
+                                    if working.contains("resume") { WaitMark(size: 12) }
                                     Text(working.contains("resume") ? "Resuming…" : "Resume queue")
                                 }
                             }
@@ -1689,7 +1690,7 @@ struct QueueTray: View {
                                 run(q.id) { await store.sendQueuedNow(q.id) }
                             } label: {
                                 HStack(spacing: 5) {
-                                    if going { ProgressView().controlSize(.mini) }
+                                    if going { WaitMark(size: 12) }
                                     Text(q.kind == "scheduled" || q.kind == "after_task" ? "Run now" : "Send now")
                                 }
                                 .font(.caption.weight(.medium))
@@ -2308,7 +2309,7 @@ struct RoundIcon: View {
             PlusMark().stroke(style: line).frame(width: 12, height: 12)
         case "progress":
             // A call on its way (Stopping…): the system's spinner, which sits on its frame's centre.
-            ProgressView().controlSize(.small).tint(tint)
+            WaitMark(size: 16).foregroundStyle(tint)
         default:
             CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic, pause
         }

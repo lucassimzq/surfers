@@ -75,7 +75,7 @@ struct NewBotSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Add") { create() }.accessibilityLabel("Add to crew").disabled(trimmed.isEmpty) }
+                    if busy { WaitMark() } else { Button("Add") { create() }.accessibilityLabel("Add to crew").disabled(trimmed.isEmpty) }
                 }
             }
             .onAppear { onName = true }
@@ -708,7 +708,7 @@ struct FolderPicker: View {
                         Text("No folders inside").font(.callout).foregroundStyle(Theme.ink3)
                     }
                 } else if failed == nil {
-                    ProgressView().frame(maxWidth: .infinity)
+                    WaitShapes(.lines(6)).padding(.vertical, 10).late()
                 }
             }
             .listStyle(.plain)
