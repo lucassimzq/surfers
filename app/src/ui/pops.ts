@@ -5,6 +5,8 @@
  *
  * A popover is anything with role="menu" or data-pop. useOutside (ui.tsx) and MenuHost (menu.tsx) call holdKeyboard.
  */
+import { growFrom } from './grow';
+
 export const POP = '[role="menu"], [data-pop]';
 /** A popover's rows. The small buttons in one (Sign in, Refresh) are not. */
 const ROW = '[role^="menuitem"], [role="option"], [data-pop-row]';
@@ -37,6 +39,7 @@ export function openPop(): HTMLElement | null {
  * back when it closes: to where it was, unless it has gone somewhere else by then (another field, a dialog).
  */
 export function holdKeyboard(pop: HTMLElement): () => void {
+  growFrom(pop);
   const before = document.activeElement;
   if (!pop.contains(before)) {
     if (!pop.hasAttribute('tabindex')) pop.tabIndex = -1;

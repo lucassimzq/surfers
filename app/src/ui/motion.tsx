@@ -31,6 +31,8 @@ export function spring(seconds: number): { duration: number; easing: string } {
 export const MOVE_S = 0.35;
 export const MOVE = spring(MOVE_S);
 export const MOVE_MS = restMs(MOVE_S);
+/** A screen's worth: a card that opens into its page. */
+export const OPEN = spring(0.45);
 /**
  * element.animate() for something that ends at rest in its own plain style. The Mac's WebKit now and then draws the
  * first frame of a movement once more right as it ends (about one in seven, seen frame by frame), so the last frame is
@@ -133,14 +135,17 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
     // layout sizes whatever animation is running.
     const sx = b.offsetWidth ? br.width / b.offsetWidth || 1 : 1;
     const sy = b.offsetHeight ? br.height / b.offsetHeight || 1 : 1;
-    const x = (r.left - br.left) / sx - b.clientLeft + b.scrollLeft;
-    const y = (r.top - br.top) / sy - b.clientTop + b.scrollTop;
+    const look = getComputedStyle(it);
+    // A menu's rows come in from a few px off (grow.ts, with `translate`): the highlight goes to where the row will rest.
+    const [offX = 0, offY = 0] = look.translate === 'none' ? [] : look.translate.split(' ').map(parseFloat);
+    const x = (r.left - br.left) / sx - offX - b.clientLeft + b.scrollLeft;
+    const y = (r.top - br.top) / sy - offY - b.clientTop + b.scrollTop;
     if (jump) el.style.transition = 'none';
     el.style.transform = `translate(${x}px, ${y}px)`;
     el.style.width = r.width / sx + 'px';
     el.style.height = r.height / sy + 'px';
     // The highlight takes its row's corners, so the two can't drift apart (square rows keep the list's own).
-    const round = getComputedStyle(it).borderRadius;
+    const round = look.borderRadius;
     el.style.borderRadius = parseFloat(round) ? round : '';
     el.style.opacity = '1';
     if (jump) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type WheelEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type WheelEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { Project, Task } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
@@ -7,7 +7,7 @@ import { useEscape } from './escape';
 import { Badge, Icon, NeedMark } from './ui';
 import { ProjectAvatar } from './avatar';
 import { chatShape } from '../shared/crew-chat';
-import { D, reduced } from './motion';
+import { D, SOFT, play, reduced } from './motion';
 import { onMenu, type MenuItem } from './menu';
 import { BackButton } from './views';
 import { ProjectSettings, type DetailsPage } from './details';
@@ -198,6 +198,15 @@ export function SidePanel(props: {
   }, [open, slid, details]);
   const tabs = panelTabs(project);
   const live = open && !away;
+  // From one word to the other, what is under them comes from the side of the word you pressed.
+  const tabWas = useRef({ tab, live });
+  useLayoutEffect(() => {
+    const was = tabWas.current;
+    tabWas.current = { tab, live };
+    const body = panelRef.current?.querySelector('.panel-body');
+    if (!body || !live || !was.live || was.tab === tab || reduced()) return;
+    play(body, [{ opacity: 0, transform: `translateX(${tab === 'details' ? 24 : -24}px)` }, { opacity: 1, transform: 'none' }], { duration: 240, easing: SOFT });
+  }, [tab, live]);
   return (
     <>
       {live && over && <div className="panel-out" onClick={props.onLeave} aria-hidden="true" />}

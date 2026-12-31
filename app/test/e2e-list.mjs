@@ -50,6 +50,7 @@ export const E2E = {
   'panel-perf': { covers: ['ui/frame.tsx', 'ui/scoped-ctx.ts'], alone: true },
   'pdf-artifact': { covers: ['ui/pdf-view.tsx', 'shared/pdf-zoom.ts'] },
   pins: { covers: ['ui/latest-list.tsx', 'ui/palette.tsx', 'shared/order.ts', 'shared/unread.ts'] },
+  grow: { covers: ['ui/grow.ts', 'ui/artifact-window.tsx', 'ui/pops.ts', 'ui/frame.tsx'] },
   places: { covers: ['ui/travel.ts', 'ui/work.tsx', 'ui/side-list.tsx'] },
   'plain-chat': { covers: ['ui/crew-chat.tsx', 'shared/crew-chat.ts', 'shared/bot-threads.ts'] },
   'plus-menu': { covers: ['ui/usage.tsx', 'ui/side-dock.tsx', 'ui/menu.tsx'], needs: 'chrome' },

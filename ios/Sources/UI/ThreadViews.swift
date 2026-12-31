@@ -643,6 +643,7 @@ struct MadeImageCard: View {
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(Theme.line) }
                 .contentShape(shape)
+                .background { CardSpot(id: message.id) }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)

@@ -60,7 +60,7 @@ try {
   await card0.click();
   const full0 = page.locator('.aw.aw-full[aria-label="Server routing mock"]');
   await full0.waitFor();
-  await page.waitForTimeout(300);
+  await calm(page);
   const fullBox0 = await full0.boundingBox();
   const sideRect = await page.locator('.side').boundingBox();
   assert.ok(Math.abs(fullBox0.x - (sideRect.x + sideRect.width)) <= 1, `full screen starts where the sidebar ends: ${fullBox0.x} vs ${sideRect.x + sideRect.width}`);
@@ -87,7 +87,7 @@ try {
   await split.getByRole('button', { name: 'Picture in picture' }).click();
   const pip = page.locator('.aw.aw-pip[aria-label="Server routing mock"]');
   await pip.waitFor();
-  await page.waitForTimeout(300);
+  await calm(page);
   await calm(page); // it slides out of the split first
   const before = await pip.boundingBox();
   const head = pip.locator('.aw-head');
@@ -187,7 +187,7 @@ try {
   const card = page.locator('.artifact-card.art-card').last();
   await card.click();
   await full.waitFor();
-  await page.waitForTimeout(300);
+  await calm(page);
   const fb = await full.boundingBox();
   assert.ok(Math.abs(fb.x - (sideNow.x + sideNow.width)) <= 1 && fb.y === 0 && fb.height === 820, `press opens it over the chat area: ${JSON.stringify(fb)}`);
   const min = full.getByRole('button', { name: 'Dock to right' });
