@@ -164,7 +164,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const making = useMaking(chatKey, msgs);
   // The "N new" line sits above the first reply you hadn't seen when you opened the chat.
   // Once you write back, you have read them, so the line goes.
-  const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && m.at > newSince);
+  const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && !m.progress && m.at > newSince);
   const firstNew = firstNewAt < 0 || msgs.slice(firstNewAt).some((m) => m.role === 'user') ? '' : msgs[firstNewAt].id;
   // The line goes above that reply's steps too, which come just before it.
   let lineAt = firstNewAt;
@@ -1493,7 +1493,7 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
 
 /** The agent's reply, when it is the last thing said in the chat. Only it shows a next step. */
 function lastReplyId(msgs: Message[]): string {
-  const last = [...msgs].reverse().find((m) => steers(m) || m.role === 'assistant');
+  const last = [...msgs].reverse().find((m) => steers(m) || (m.role === 'assistant' && !m.progress));
   return last?.role === 'assistant' ? last.id : '';
 }
 

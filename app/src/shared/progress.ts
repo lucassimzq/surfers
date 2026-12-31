@@ -10,6 +10,9 @@ import { steers } from './app-sent.js';
  * history (markOldProgress). The chats keep progress notes out of the bubble list: the newest one of a running turn
  * is the live line next to the working dots, and a finished turn's notes fold into its "Worked for …" row.
  * The iPhone follows the same contract (docs/phone-api.md).
+ *
+ * A few notes are for you and show where they were said (Message.told, server/telling.ts): what a long turn does
+ * first, and what it says when its plan moves on.
  */
 
 /** Tools that talk to the owner or end the turn. Text written just before them is what the owner reads with them, not a note. */
@@ -50,7 +53,7 @@ export class TurnNotes {
   }
 }
 
-const chatOf =(m: Pick<Message, 'projectId' | 'taskId'>) => m.projectId + '/' + (m.taskId || '');
+const chatOf = (m: Pick<Message, 'projectId' | 'taskId'>) => m.projectId + '/' + (m.taskId || '');
 
 /**
  * Marks progress notes in history saved before the flag existed. While a turn runs, its run message is moved below
@@ -89,7 +92,7 @@ export function lastAnswer<T extends Pick<Message, 'role' | 'progress' | 'react'
 export interface ProgressLayout {
   /** Notes by the id of the run they fold into, in order. */
   notes: Map<string, Message[]>;
-  /** Messages that don't show as bubbles: progress notes, and text of the running turn that may still become one. */
+  /** Messages that don't show as bubbles: progress notes (but for the ones told to you, Message.told), and text of the running turn that may still become one. */
   hidden: Set<string>;
   /** The newest note of the running turn, for the live line next to the working dots. */
   live?: Message;
@@ -110,7 +113,7 @@ export function progressLayout(msgs: Message[], busy: boolean): ProgressLayout {
       if (waiting.length) notes.set(m.id, waiting);
       for (const w of waiting) hidden.add(w.id);
       waiting = [];
-    } else if (m.role === 'assistant' && m.progress) waiting.push(m);
+    } else if (m.role === 'assistant' && m.progress && !m.told) waiting.push(m);
   }
   // Notes with no run after them (shouldn't happen) stay bubbles rather than vanish.
   let live: Message | undefined;
@@ -125,6 +128,8 @@ export function progressLayout(msgs: Message[], busy: boolean): ProgressLayout {
   const run: Run | undefined = runAt >= 0 ? msgs[runAt].run : undefined;
   if (!run) return { notes, hidden };
   for (const n of notes.get(msgs[runAt].id) || []) live = n;
+  // Older than what it told you since: the line goes back to what it does now, instead of saying old news under it.
+  if (live && msgs.some((m) => m.told && m.at >= live!.at)) live = undefined;
   // Text since the turn started that nothing settled yet: no step after it, and you haven't written or answered since.
   let settled = false;
   for (let i = msgs.length - 1; i >= 0 && msgs[i].at >= run.startedAt; i--) {
@@ -135,6 +140,17 @@ export function progressLayout(msgs: Message[], busy: boolean): ProgressLayout {
     if (!live || i > msgs.indexOf(live)) live = m;
   }
   return { notes, hidden, live };
+}
+
+/** A note longer than this doesn't fit the working line. */
+const LINE_MAX = 72;
+
+/** A note as the working line says it: all of it when it fits, else its first sentence, else nothing (the step shows). */
+export function noteLabel(text: string): string {
+  const s = text.trim().replace(/\s+/g, ' ');
+  const first = s.match(/^.*?[.!?…](?=\s)/)?.[0] || '';
+  const fits = [s, first].map((x) => x.replace(/[\s.…:;,]+$/, '')).find((x) => x && x.length <= LINE_MAX);
+  return fits || '';
 }
 
 /** "1 update", "9 updates". */

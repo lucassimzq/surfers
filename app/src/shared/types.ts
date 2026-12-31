@@ -807,6 +807,11 @@ export interface Message {
    */
   progress?: true;
   /**
+   * With progress: words for you while long work goes on (what it does first, a phase that ended), so chats show it
+   * where it was said instead of folding it (server/telling.ts). Still a note: never unread, notified or the answer.
+   */
+  told?: true;
+  /**
    * For role 'run' or 'assistant' in a lead or bot chat: part of a turn that only started tasks hanging under your
    * message, whose cards already say so (quietTurn in shared/bot-threads.ts). Chats leave it out; it never counts as
    * unread or notifies. Kept for the record.

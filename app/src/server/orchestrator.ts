@@ -59,7 +59,10 @@ import { MemoryLibrary } from './memory.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { consumeRestartIntent } from './daemon.js';
-import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
+import { canBeNote, makesNotes } from '../shared/progress.js';
+import { shimmerTitle } from '../shared/task-meta.js';
+import { Telling } from './telling.js';
+import { SAY_RULE, sayNews } from './say-words.js';
 import { prOfTask } from '../shared/pr-status.js';
 import { cutNext, mendsPr, pickIdea, sameStep, shipSteps, stepAction } from '../shared/next-steps.js';
 import { PAUSED_LINE } from '../shared/task-meta.js';
@@ -1404,7 +1407,7 @@ export class Orchestrator {
     const mineNow = delivered.filter((m) => m.role === 'user').at(-1);
     const react = new TurnReaction(this.reactions, { projectId: p.id }, mineNow, this.lastAsked(p, mineNow), text, !!handoff, this.stampOf(p.agent || 'claude', p.model, p.effort));
     const heard = mineNow ? this.reactions.yours({ projectId: p.id }) : '';
-    const notes = new TurnNotes();
+    const notes = this.telling(run, { projectId: p.id }, this.stampOf(p.agent || 'claude', p.model, p.effort));
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
@@ -1440,14 +1443,14 @@ export class Orchestrator {
       ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heardOf.news + heard + base,
+      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heardOf.news + heard + sayNews(agent) + base,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
       cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE,
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE + SAY_RULE,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
@@ -1469,11 +1472,12 @@ export class Orchestrator {
       onText: (said) => {
         const t = react.text(said);
         if (!t) return;
+        const toYou = this.midTurn.reading('lead:' + p.id);
         this.midTurn.answered('lead:' + p.id);
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
         react.said(answer);
-        notes.text(answer);
+        notes.text(answer, toYou);
         // The sidebar line waits for the answer: until a step or the turn's end, this may still be a progress note.
         if (canBeNote(t)) p.lastActivity = Date.now();
         else this.touch(p, t);
@@ -1481,9 +1485,11 @@ export class Orchestrator {
       },
       onStep: (s, tool) => {
         s = accountStep(this.mcp, s, tool);
+        if (/(?:^|__)(start_task|message_task)$/.test(tool || '')) notes.hush();
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
-        p.leadStep = s;
+        // In plain words, for the phone's lines too; the run keeps the step as it was written.
+        p.leadStep = shimmerTitle(s);
         this.keepRunLast(run);
         this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool));
       },
@@ -1693,7 +1699,7 @@ export class Orchestrator {
     if (!started.length) return;
     const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role !== 'user' && !before.messages.has(m.id));
     if (!quietTurn(turn, started)) return;
-    for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
+    for (const m of turn) if (m.role === 'run' || (m.role === 'assistant' && !m.told)) m.quiet = true;
   }
 
   /**
@@ -2370,9 +2376,9 @@ export class Orchestrator {
     const react = new TurnReaction(this.reactions, chat, this.reactTarget(t, prompt, delivered), this.waitedOnYou.delete(t.id), prompt, false, this.stampOf(t.agent || 'claude', t.model, t.effort));
     if (delivered.some((m) => m.role === 'user')) prompt = this.reactions.yours(chat) + prompt;
     if (t.sessionId && t.reactSession !== t.sessionId) prompt = REACT_NEWS + prompt;
-    const notes = new TurnNotes();
     const before = new Set(this.data.messages.filter((m) => m.taskId === t.id).map((m) => m.id));
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
+    const notes = this.telling(run, { projectId: t.projectId, taskId: t.id }, this.stampOf(t.agent || 'claude', t.model, t.effort));
     // The job reports this turn is about show in its activity row.
     for (const m of delivered) if (m.app?.job) m.app.job.runId = this.runMessages.get(run);
     const agent: AgentId = t.agent || 'claude';
@@ -2386,7 +2392,7 @@ export class Orchestrator {
       agent,
       agentKey: await this.agents?.key(agent),
       writeRoots: this.writeRoots(t),
-      prompt: handover + heardOf.news + prompt,
+      prompt: handover + heardOf.news + sayNews(agent) + prompt,
       // If its program can't open the earlier session any more, the new one starts from a short recap and the list.
       ...(!switched && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
       attachments: files,
@@ -2396,7 +2402,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + SAY_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -2441,10 +2447,11 @@ export class Orchestrator {
       onText: (said) => {
         const s = react.text(said);
         if (!s) return;
+        const toYou = this.midTurn.reading('task:' + t.id);
         this.midTurn.answered('task:' + t.id);
         last = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'assistant', text: s, by });
         react.said(last);
-        notes.text(last);
+        notes.text(last, toYou);
         if (chooseQuestion(s) !== null) {
           card = last;
           cardStale = false;
@@ -2461,9 +2468,9 @@ export class Orchestrator {
         if (ownToolName(tool || '').startsWith('computer_')) t.computerAt = Date.now();
         // The run keeps every step; the task keeps only its latest, for its card while it works.
         t.steps = [s];
-        t.line = s + '.';
+        t.line = shimmerTitle(s) + '.';
         t.updatedAt = Date.now();
-        this.touch(p, t.title + ': ' + s, t);
+        this.touch(p, t.title + ': ' + shimmerTitle(s), t);
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool));
       },
@@ -6195,10 +6202,30 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return tracker;
   }
 
+  /** Which of the turn's words show in the chat while it works (telling.ts). */
+  private telling(run: RunTracker, where: { projectId: string; taskId?: string }, by: Message['by']): Telling {
+    const told = new Telling({
+      add: (text) => {
+        const m = this.addMessage({ ...where, role: 'assistant', text, progress: true, ...(by ? { by } : {}) });
+        this.keepRunLast(run);
+        return m;
+      },
+      shown: (m) => this.store.changed({ messages: [m.id], projects: [where.projectId], ...(where.taskId ? { tasks: [where.taskId] } : {}) }),
+    }, this.tellAfterMs);
+    this.tellings.set(run, told);
+    run.onPlan = (say, moved) => told.plan(say, moved);
+    return told;
+  }
+  /** Tests shorten it. */
+  tellAfterMs?: number;
+  private tellings = new Map<RunTracker, Telling>();
+
   /** Ends a run; drops it when the turn had nothing to show, like a quick answer. */
   private endRun(tracker: RunTracker, cut?: Run['cut']) {
     const id = this.runMessages.get(tracker);
     this.runMessages.delete(tracker);
+    this.tellings.get(tracker)?.end();
+    this.tellings.delete(tracker);
     const keep = tracker.end(cut);
     if (!keep && id && !this.data.messages.some((m) => m.app?.job?.runId === id)) {
       // Scan from the end: live runs are almost always near the tail of messages.

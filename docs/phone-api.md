@@ -240,6 +240,18 @@ Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Messag
 - **When the turn is done:** the run's fold row reads "Worked for 27m · 9 updates" ("1 update"), the count in `ink3`. Opened, it shows the notes in order with their times (12px `ink3`), mixed with the phases (each note before the first phase whose `startedAt` is after its `at`), on a 2px left rule in the bubble colour. Closed by default; remember open or closed per run.
 - **Elsewhere.** Notifications, unread counts, the sidebar line (`project.lastLine`), a task's `summary`, the Next card and choice cards all go by the answer: a note never notifies, counts as unread, closes a choice card or carries the Next card. Copying a reply copies the answer only, since notes are their own messages.
 
+### Words for you
+
+Since 2026-12-31 (docs/decisions.md, "Say what's happening"). One new field: **`Message.told?: true`**, only ever beside `progress: true`. It marks the few notes that are for you: a long turn's first words, what the agent says as its plan moves on, and its answer to something you wrote while it worked. The Mac sets it (`app/src/server/telling.ts`), the first one about eight seconds into the turn.
+
+- **Draw it as a normal bubble where it was said**, while the turn runs and after it. It does not fold and is not counted in "9 updates".
+- **It is still a note everywhere else**: never unread, never a notification, never the last reply, and it carries no Next card.
+- **The live line** drops notes older than it and goes back to what the agent is doing now. A note too long for the line gives its first sentence.
+- **How long:** from a minute on, the live row says how long the turn has run ("3m"). It is the time so far, never an estimate.
+- `task.line` and `project.leadStep` now come in plain words ("Looking through the code"). The run's `steps` stay as the agent named them.
+
+An older phone ignores the field and folds the note, as before.
+
 ## Quiet turns
 
 Since 2026-12-03. One new field: **`Message.quiet?: true`**, on `role: "run"` and `role: "assistant"` messages in a lead or bot chat. The Mac sets it when a lead turn ends having only started tasks that hang under your message (`quietTurn` in `app/src/shared/bot-threads.ts`): the task card under your message already says what happened, so the turn's "Worked for …" row and its "I started a task …" line stay out of the chat. A turn keeps everything when it also asks something, warns, offers a choice or next steps, or shows an artifact or form. Chats saved before the flag are marked once when the Mac loads them (`markOldQuiet`).

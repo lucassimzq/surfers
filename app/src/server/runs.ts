@@ -27,6 +27,8 @@ export function kindOf(tool: string | undefined, summary: string): string {
  */
 export class RunTracker {
   private pendingThinking = '';
+  /** The agent set its plan, maybe with words for you (telling.ts). moved: it went on from one phase to another. */
+  onPlan?: (say: string, moved: boolean) => void;
   constructor(public run: Run, private changed: () => void = () => {}) {}
 
   private live(): RunPhase | undefined {
@@ -130,8 +132,16 @@ export class RunTracker {
       shape: {
         phases: z.array(z.string()).min(1).max(MAX_PHASES).describe('Short phase names in sentence case, in order, 2 to 6 is typical'),
         current: z.number().int().min(0).describe('Index of the phase you are working on now, from 0'),
+        say: z.string().optional().describe('One or two plain sentences to the owner, shown in the chat: what you do first and what they will see, or what you just finished or found. Leave it out when you wrote that as text just now, or when there is nothing new.'),
       },
-      run: async (a) => this.setPlan(a.phases, a.current),
+      run: async (a) => {
+        const was = this.live();
+        const before = was && !was.auto ? was.title : '';
+        const out = this.setPlan(a.phases, a.current);
+        const now = this.live();
+        this.onPlan?.(String(a.say || ''), !!before && !!now && !now.auto && now.title !== before);
+        return out;
+      },
     };
   }
 }

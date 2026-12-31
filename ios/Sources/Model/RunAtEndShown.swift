@@ -26,10 +26,16 @@ extension RunAtEnd {
     }
 
     /// A line as the run's live row says it: trailing dots and punctuation off (the spinner says it goes on). Nil when
-    /// it is empty or too long for the row. Same as the Mac's liveRunTitle (app/src/ui/runs.tsx).
+    /// it is empty; its first sentence, or nil, when it is too long for the row. Same as the Mac's liveRunTitle (app/src/ui/runs.tsx).
     static func label(_ text: String) -> String? {
-        var t = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        while let c = t.last, c.isWhitespace || ".…:;,".contains(c) { t.removeLast() }
-        return t.isEmpty || t.count > labelMax ? nil : String(t)
+        let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var tries = [whole]
+        if let end = whole.range(of: "[.!?…](?=\\s)", options: .regularExpression) { tries.append(String(whole[..<end.upperBound])) }
+        for words in tries {
+            var t = Substring(words)
+            while let c = t.last, c.isWhitespace || ".…:;,".contains(c) { t.removeLast() }
+            if !t.isEmpty, t.count <= labelMax { return String(t) }
+        }
+        return nil
     }
 }
