@@ -1,10 +1,10 @@
-// Which next steps a task offers: the one true step for its pull request, and which of the agent's ideas count.
+// Which next steps a task offers: the true steps for its pull requests, and which of the agent's ideas count.
 import { describe, expect, it } from 'vitest';
-import { cutNext, nextIcon, pickIdea, shipStep, type ShipState } from '../src/shared/next-steps';
+import { cutNext, mendsPr, nextIcon, pickIdea, shipSteps, uniqueSteps, type ShipState } from '../src/shared/next-steps';
 import type { PullRequest } from '../src/shared/types';
 
 const pr = (over: Partial<PullRequest> = {}) => ({ id: 'pr', number: 7, host: 'github', state: 'open', checks: 'pass', mergeable: 'clean', ...over }) as PullRequest;
-const step = (over: Partial<ShipState>) => shipStep({ prs: [], repos: [], noPr: false, autofixing: () => false, ...over })?.label ?? null;
+const step = (over: Partial<ShipState>) => shipSteps({ prs: [], repos: [], noPr: false, autofixing: () => false, ...over }).map((s) => s.label).join(' + ') || null;
 
 describe('the step for the pull request', () => {
   it('follows its real state', () => {
@@ -31,6 +31,7 @@ describe('the step for the pull request', () => {
     expect(step({ prs: [pr({ autoMerge: { mode: 'app', method: 'squash', armedAt: 1, paused: 'New commits.' } })] })).toBe('Merge PR #7');
     expect(step({ prs: [pr(), pr({ number: 9 })] })).toBe('Merge PRs #7 and #9');
     expect(step({ prs: [pr(), pr({ number: 9, checks: 'fail' })] })).toBe('Fix the failed checks on PR #9');
+    expect(step({ prs: [pr({ mergeable: 'conflicts' }), pr({ number: 9, checks: 'fail' })] })).toBe('Fix the failed checks on PR #9 + Fix the conflicts on PR #7');
   });
 });
 
@@ -47,6 +48,16 @@ describe('ideas', () => {
     expect(cutNext('Done.\n\n> [!NEXT]\n> - **Add** a test\n> - Tidy\n\nBye.')).toEqual({ text: 'Done.\n\nBye.', steps: [{ label: 'Add a test' }, { label: 'Tidy' }] });
     const code = 'Write:\n```\n> [!NEXT]\n> - x\n```';
     expect(cutNext(code)).toEqual({ text: code, steps: [] });
+  });
+
+  it('know a fix the app offers itself from other work with those words', () => {
+    for (const l of ['Fix the conflicts on PR #190', 'Fix the failed checks on PRs #7 and #9', 'Resolve merge conflicts.', 'Sort out the conflicts with main', 'Fix CI', 'Fix failing GitHub checks']) expect(mendsPr(l), l).toBe(true);
+    for (const l of ['Fix the conflicts between the two date formats', 'Fix the date-dependent archive test', 'Fix the circle icon', 'Merge PR #7', 'Look into PR #7']) expect(mendsPr(l), l).toBe(false);
+  });
+
+  it('come once each, and two different ones both stay', () => {
+    const steps = [{ label: 'Fix the conflicts on PR #7' }, { label: 'fix the  conflicts on PR #7' }, { label: 'Fix the conflicts on PR #8' }];
+    expect(uniqueSteps(steps)).toEqual([steps[0], steps[2]]);
   });
 
   it('a fix gets the wrench, not the pull request icon', () => {

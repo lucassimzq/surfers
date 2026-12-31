@@ -155,19 +155,19 @@ try {
   for (const e of legacy) problems.push(`[legacy tip] ${e}: still has ::after`);
   console.log(`legacy ::after tips: ${legacy.length}`);
 
-  // The message box shows the text cursor all over, and the hand only on its buttons.
+  // The message box shows the text cursor all over, and the arrow on its buttons, as the rest of the app does.
   const cur = await page.evaluate(() => {
     const c = document.querySelector('.composer');
     const at = (el) => getComputedStyle(el).cursor;
     return {
       box: at(c),
       host: at(c.querySelector('.rich-host')),
-      attach: c.querySelector('.attach') ? at(c.querySelector('.attach')) : 'pointer',
-      model: c.querySelector('.plus-btn') ? at(c.querySelector('.plus-btn')) : 'pointer',
+      attach: c.querySelector('.attach') ? at(c.querySelector('.attach')) : 'default',
+      model: c.querySelector('.plus-btn') ? at(c.querySelector('.plus-btn')) : 'default',
     };
   });
   if (cur.box !== 'text' || cur.host !== 'text') problems.push(`[composer] cursor is ${cur.box}/${cur.host}, not text`);
-  if (cur.attach !== 'pointer' || cur.model !== 'pointer') problems.push(`[composer] buttons show ${cur.attach}/${cur.model}, not a pointer`);
+  if (cur.attach !== 'default' || cur.model !== 'default') problems.push(`[composer] buttons show ${cur.attach}/${cur.model}, not the arrow`);
   console.log(`composer cursor: ${cur.box}, buttons ${cur.attach}`);
   await page.mouse.move(5, 300);
 

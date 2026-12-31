@@ -14,6 +14,7 @@ import { AgentMark, connectAgent, useAgents } from './agents';
 import { Icon, JobMark, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { toast } from './menu';
+import { useTalk } from './talk';
 import { YOU_NAME } from './threads';
 import { MAC, cmdKey, keys } from './platform';
 
@@ -54,6 +55,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const { view } = useAgents();
+  const talks = useTalk().can;
   const list = useRef<HTMLDivElement>(null);
   useEscape(true, onClose);
   const items = useMemo<Item[]>(() => {
@@ -107,6 +109,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     set('set-theme', 'Theme', 'dark light mode appearance', 'general');
     set('set-notify', 'Notifications', 'notify mute needs you ready replies', 'general');
     set('set-awake', `Keep this ${MAC} awake`, 'sleep plugged in reachable', 'general');
+    if (talks) set('set-talk', 'Talk instead of type: language, names, send it', 'dictation microphone voice speech whisper', 'general');
     set('set-version', 'Surfers version and updates', 'about check for updates', 'about');
     set('set-ai-updates', 'Check AI tools for updates', 'version claude code codex grok gemini antigravity cli', 'models');
     set('set-autofix', 'Fix failing checks automatically', 'ci autofix pull request', 'git');
@@ -134,11 +137,12 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
       key('tabs', n > 1 ? 'Beside the chat: Work, then Details' : 'Beside the chat: Details', n > 1 ? `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}` : keys('⌥⌘1'), 'details work tasks panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
     }
     key('attach', 'Attach files', keys('⌘U'), 'upload file image paperclip', () => press('u', 'KeyU'));
+    if (talks) key('talk', 'Talk instead of type', keys('⌘D'), 'microphone dictation speak voice listen', () => press('d', 'KeyD'));
     key('again', 'Open Find, then step to the next or previous match', `${keys('⌘G')} · ${keys('⇧⌘G')}`, 'search step result', () => press('f', 'KeyF'));
     key('undo', 'Undo the last removal', keys('⌘Z'), 'take back restore', () => press('z', 'KeyZ'));
     key('delete', 'Delete the sidebar row you have selected (shown here as a reminder)', keys('⌘⌫'), 'remove confirm', () => undefined);
     return out;
-  }, [project, view]);
+  }, [project, view, talks]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const found = useMemo(() => findThings(ctx, words, onOpen, onOpenGroup), [ctx.snap, q]);
   const matches = (i: Item) => words.every((w) => (i.hay ?? i.label + ' ' + (i.words || '') + ' ' + i.group).toLowerCase().includes(w));

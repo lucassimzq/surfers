@@ -88,10 +88,10 @@ struct ChatLook: Equatable, Sendable {
         let folded = ProgressNotes.layout(reports.shown, busy: busy)
         let rows = ChatTurns.arrange(folded.shown)
         var look = ChatLook(rows: rows, notes: folded.notes, jobs: reports.jobs, live: busy ? folded.live : nil)
-        let lastSaid = rows.last { $0.steers || $0.role == "assistant" }
+        let lastSaid = rows.last { $0.steers || ($0.role == "assistant" && !$0.isTold) }
         look.latest = lastSaid?.role == "assistant" ? lastSaid?.id : nil
         look.openCard = ChoiceCards.open(in: rows)
-        look.lastReply = rows.last { $0.role == "assistant" }?.id
+        look.lastReply = rows.last { $0.role == "assistant" && !$0.isTold }?.id
         // From the end: the last reply is near it, and from the start this read every row of a long chat.
         if let reply = look.lastReply, var i = rows.lastIndex(where: { $0.id == reply }) {
             while i + 1 < rows.count, rows[i + 1].role == "artifact" { i += 1 }
@@ -194,7 +194,7 @@ struct ChatLook: Equatable, Sendable {
             let rows = look.rows
             look.lastReply = nil
             look.underReply = nil
-            if var at = rows[..<cut].lastIndex(where: { $0.role == "assistant" }) {
+            if var at = rows[..<cut].lastIndex(where: { $0.role == "assistant" && !$0.isTold }) {
                 look.lastReply = rows[at].id
                 while at + 1 < rows.count, rows[at + 1].role == "artifact" { at += 1 }
                 look.underReply = rows[at].id

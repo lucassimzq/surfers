@@ -186,7 +186,9 @@ try {
   }
   assert.equal((await inRow('Harbour', '.nb').innerText()).trim(), '2', 'Harbour counts what is new in its tasks');
   near((await box('[data-project="Harbour"] .nb')).cx, 246, 'counts are on the marks\' line');
-  assert.equal(await inRow('Harbour', '.nb').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'a plain number, nothing behind it');
+  const count = await box('[data-project="Harbour"] .nb');
+  assert.deepEqual([count.w, count.h], [18, 18], 'one digit sits on an 18px circle, as big as a status mark');
+  assert.equal(await inRow('Harbour', '.nb > .num').evaluate((el) => getComputedStyle(el).fontVariantNumeric), 'normal', 'no fixed-width digits');
   assert.equal((await look('Harbour')).weight, '500', 'and its name stands out');
   await noSideways('Projects');
   await shoot('projects');

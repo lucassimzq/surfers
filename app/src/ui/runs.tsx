@@ -1,12 +1,15 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Message, Run, RunPhase } from '../shared/types';
-import { updatesLabel } from '../shared/progress';
+import { noteLabel, updatesLabel } from '../shared/progress';
 import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
 export { runShowsAtEnd } from '../shared/run-at-end';
 import { JobReports, JobsBit } from './app-sent';
 import { jobsTitle } from '../shared/app-sent';
 import { Icon, Text } from './ui';
+import { WorkPill } from './working';
+import { APP_AVATAR, type AvatarId } from '../shared/avatars';
+import { jobOf } from '../shared/job-look';
 
 /** "38s", "1m 52s". */
 export function duration(ms: number): string {
@@ -66,8 +69,8 @@ function Dot({ state }: { state: RunPhase['state'] }) {
 
 /** Picks the single cleanest human-readable shimmer phrase for a live run. */
 export function liveRunTitle(run: Run, liveNote?: string): string {
-  const note = (liveNote || '').trim().replace(/[\s.…:;,]+$/, '');
-  if (note && note.length <= 72) return note;
+  const note = noteLabel(liveNote || '');
+  if (note) return note;
   const active = run.phases.find((p) => p.state === 'live');
   if (active) {
     if (!active.auto && active.title.trim()) return active.title.trim();
@@ -76,6 +79,12 @@ export function liveRunTitle(run: Run, liveNote?: string): string {
     return LIVE_TITLE[active.title] || shimmerTitle(active.title);
   }
   return 'Thinking';
+}
+
+/** " · 3m" on a live line that says what it does, not what it wrote: long work then never looks stuck. From a minute on. */
+export function liveFor(run: Pick<Run, 'startedAt'>, now: number): string {
+  const m = Math.floor((now - run.startedAt) / 60_000);
+  return m < 1 ? '' : ` · ${m < 60 ? m + 'm' : `${Math.floor(m / 60)}h ${m % 60}m`}`;
 }
 
 /** The finished turns you opened, by their message: the reply under one opens it, and it draws above that reply. */
@@ -128,7 +137,7 @@ export function Under({ at, run }: { at: number; run?: Message }) {
  * this draws nothing until you open it there. A turn with no reply, one that was cut short, or one a background job
  * reported in keeps one quiet line.
  */
-export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], under, liveNote, waiting }: { /** Its message, which its reply opens it by. */ id?: string; run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; /** A reply under it says how long it took. */ under?: boolean; liveNote?: string; /** It stands still, waiting for you. */ waiting?: boolean }) {
+export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], under, liveNote, waiting, replying, cat }: { /** Whose turn it is, for its mark. */ cat?: AvatarId; /** Its reply is being written: the reply took the line's place. */ replying?: boolean; /** Its message, which its reply opens it by. */ id?: string; run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; /** A reply under it says how long it took. */ under?: boolean; liveNote?: string; /** It stands still, waiting for you. */ waiting?: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const [liveOpen, setLiveOpen] = useState(false);
   const doneOpen = useRunOpen(id);
@@ -136,10 +145,19 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
   useEffect(() => {
     if (!run.live) setLiveOpen(false);
   }, [run.live]);
+  const [now, setNow] = useState(() => Date.now());
+  const counts = !!run.live && !waiting && !noteLabel(liveNote || '');
+  useEffect(() => {
+    if (!counts) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, [counts]);
   const folded = !(run.live ? liveOpen : doneOpen);
   const jobs = reports.flatMap((m) => (m.app?.job ? [m.app.job] : []));
   if (!run.phases.length && !notes.length && (run.live || !jobs.length)) return null;
   if (!run.live && folded && under && !jobs.length && !run.cut) return null;
+  if (run.live && folded && replying) return null;
   const toggle = (i: number) =>
     setOpen((o) => {
       const n = new Set(o);
@@ -147,9 +165,9 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
       return n;
     });
   const total = (run.endedAt || Date.now()) - run.startedAt;
-  const title = run.live ? liveRunTitle(run, liveNote) : '';
+  const title = run.live ? liveRunTitle(run, liveNote) + (counts ? liveFor(run, now) : '') : '';
   return (
-    <div className={'run' + (fresh ? ' fresh' : '')}>
+    <div className={'run' + (fresh && !run.live ? ' fresh' : '')}>
       {run.live ? (
         <button
           type="button"
@@ -158,8 +176,7 @@ export function RunBlock({ id = '', run, fresh, notes = [], jobs: reports = [], 
           aria-label={`${title}. ${folded ? 'Show' : 'Hide'} technical details`}
           onClick={() => setLiveOpen((f) => !f)}
         >
-          <span className={'shimmer-text' + (waiting ? ' waiting' : '')} key={title}>{title}</span>
-          <Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />
+          <WorkPill words={title} cat={cat || APP_AVATAR} job={waiting ? 'ask' : jobOf(title, run.phases.find((p) => p.state === 'live')?.steps.at(-1))} chevron={<Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />} />
         </button>
       ) : (
         <button

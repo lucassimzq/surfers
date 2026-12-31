@@ -25,9 +25,17 @@ mod update;
 #[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
+mod drag_out;
+#[cfg(target_os = "macos")]
+mod feel;
+#[cfg(target_os = "macos")]
 mod lights;
 #[cfg(target_os = "macos")]
+mod menu_bar;
+#[cfg(target_os = "macos")]
 mod notify;
+#[cfg(target_os = "macos")]
+mod talk;
 /// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
 #[cfg(windows)]
 mod win;
@@ -70,7 +78,9 @@ fn main() {
         .manage(Sidecar(Mutex::new(None)))
         .manage(update::Updates::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(daemon::DaemonState(Mutex::new(None)));
+    let builder = builder.manage(daemon::DaemonState(Mutex::new(None))).menu(menu_bar::build).on_menu_event(menu_bar::chosen);
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(talk::Talk::default()).invoke_handler(tauri::generate_handler![talk::talk]);
     let app = builder
         .setup(|app| {
             update::clean_old(app.handle());
@@ -97,6 +107,16 @@ fn main() {
                 }
                 _ => builder,
             };
+            // What you chose in System Settings and a page can't see for itself, for each page the window loads.
+            #[cfg(target_os = "macos")]
+            let builder = builder.on_page_load(|window, page| {
+                if page.event() == tauri::webview::PageLoadEvent::Started {
+                    talk::leave(window.app_handle());
+                }
+                if page.event() == tauri::webview::PageLoadEvent::Finished {
+                    feel::tell_settings(&window);
+                }
+            });
             let sidecar_port = Arc::new(AtomicU16::new(0));
             let win_port = sidecar_port.clone();
             let window = builder
@@ -112,6 +132,8 @@ fn main() {
                     NewWindowResponse::Deny
                 })
                 .build()?;
+            #[cfg(target_os = "macos")]
+            feel::setup(&window);
             // Where you left it last time (the first launch keeps the size above). Off screen now (a display gone)
             // is put back on screen by the plugin.
             let _ = window.restore_state(kept());
@@ -122,6 +144,9 @@ fn main() {
                 if front {
                     let h = on_action.clone();
                     let _ = on_action.run_on_main_thread(move || {
+                        #[cfg(target_os = "macos")]
+                        feel::show(&h);
+                        #[cfg(not(target_os = "macos"))]
                         if let Some(w) = h.get_webview_window("main") {
                             let _ = w.unminimize();
                             let _ = w.show();
@@ -148,6 +173,7 @@ fn main() {
                             }
                             *handle.state::<daemon::DaemonState>().0.lock().unwrap() = Some(conn.clone());
                             daemon::start_shell_bridge(handle.clone(), window.clone(), conn, launch);
+                            update::opened(&handle, true);
                             let _ = window.navigate(url);
                         }
                         Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
@@ -160,6 +186,7 @@ fn main() {
                             sidecar_port.store(port, Ordering::Relaxed);
                         }
                         *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
+                        update::opened(&handle, false);
                         let _ = window.navigate(url);
                     }
                     Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
@@ -171,9 +198,26 @@ fn main() {
         .expect("could not build the app");
 
     app.run(|handle, event| {
-        // Coming back to the window: macOS's notification permission may have changed in System Settings.
+        // Coming back to the window: macOS's notification permission may have changed in System Settings, and so may the
+        // few settings the page follows.
         if let RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(true), .. } = event {
             notify::report_status();
+            #[cfg(target_os = "macos")]
+            if let Some(w) = handle.get_webview_window("main") {
+                feel::tell_settings(&w);
+            }
+        }
+        // Closing the window doesn't quit on a Mac: it hides, and the Dock icon brings it back.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::WindowEvent { event: tauri::WindowEvent::CloseRequested { ref api, .. }, .. } = event {
+            api.prevent_close();
+            if let Some(w) = handle.get_webview_window("main") {
+                feel::close(&w);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { has_visible_windows: false, .. } = event {
+            feel::show(handle);
         }
         if let RunEvent::Exit = event {
             stop_sidecar(handle);
@@ -442,6 +486,12 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
                         log_line(&log, &format!("could not launch: {e}"));
                     }
                 }
+                continue;
+            }
+            // "Drag: {json}": you are dragging a file out of a chat (drag_out.rs).
+            #[cfg(target_os = "macos")]
+            if let Some(json) = line.strip_prefix("Drag: ") {
+                drag_out::start(&monitor_handle, json);
                 continue;
             }
             // "Update: {json}" asks the shell to check for, download or install a newer Surfers (update.rs).

@@ -1,19 +1,24 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { appMessages } from './per-list';
 import type { Attachment, DataStoreSnapshot, Message } from '../shared/types';
 import { readsLiveData } from '../shared/page-frame';
 import { usePageSrc } from './page-src';
 import { api, fileUrl } from './api';
+import { dragsOut } from './drag-out';
 import { forgetIn, onForgetProfile, scoped } from './active-remote';
 import { KIND_WORD, fileKind } from '../shared/file-kinds';
 import { chatArtifacts } from '../shared/chat-artifacts';
 import { appLetter, appTint, botApps, groupAppList, isApp } from '../shared/apps';
 import { openArtifact, useOpenArtifactId } from './artifact-window';
-import { Glide, usePresence } from './motion';
+import type { Making } from './making';
+import { Glide, reduced, usePresence } from './motion';
 import { Num } from './num';
 import { Icon, Text, when } from './ui';
 
 const KIND_ICON: Record<string, string> = { html: 'page', image: 'image', pdf: 'file-text' };
+
+/** How long the frost takes to lift; the same as .art-thumb.lifts in styles.css. */
+const LIFT_MS = 700;
 
 /** "just now", "5 min ago", then the time or day. */
 function ago(at: number): string {
@@ -27,15 +32,32 @@ function ago(at: number): string {
  * A page, document or picture an agent showed you, as a preview card in the chat: a picture of its top, then its
  * kind, title and version. The whole card opens the viewer. An older version (`updated`) is one quiet line instead.
  */
-export function ArtifactCard({ m, version = 1, updated, fresh }: {
+export function ArtifactCard({ m, version = 1, updated, fresh, waits, onReady }: {
   m: Message;
   /** Which version of this title it is in the chat. */
   version?: number;
   /** A newer version shows further down: this one is a one-line row. */
   updated?: boolean;
   fresh?: boolean;
+  /** You saw it being made (making.ts): it stays out of sight until its own picture is there, then takes that card's place. */
+  waits?: boolean;
+  onReady?: () => void;
 }) {
   const a = m.attachments?.[0];
+  // One that comes while you look arrives behind frost, which lifts once its picture is there. Never again after that.
+  const [frost, setFrost] = useState(!updated && (!!fresh || !!waits));
+  const [there, setThere] = useState(false);
+  const waited = useRef(false);
+  if (waits) waited.current = true;
+  const shown = useCallback(() => setThere(true), []);
+  useEffect(() => {
+    // One that can't be drawn doesn't keep the other card standing.
+    const t = waits ? setTimeout(shown, 4000) : undefined;
+    return () => clearTimeout(t);
+  }, [waits, shown]);
+  useEffect(() => {
+    if (there && waits) onReady?.();
+  }, [there, waits, onReady]);
   const showing = useOpenArtifactId() === m.id;
   const show = () => openArtifact(m);
   // A new one never opens by itself (owner, 2026-12-19): it popped over half the window while you typed. The card
@@ -64,15 +86,16 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
   return (
     <>
       <div
-        className={'artifact-card art-card' + (app ? ' app-card' : '') + (fresh ? ' fresh' : '') + (showing ? ' showing' : '')}
+        className={'artifact-card art-card' + (app ? ' app-card' : '') + (waits ? ' waits' : fresh && !waited.current ? ' fresh' : '') + (showing ? ' showing' : '')}
         data-artifact={m.id}
         role="button"
+        {...(app ? {} : dragsOut(m.projectId, m.attachments?.[0]))}
         tabIndex={0}
         aria-label={`${m.text}, ${word}${version > 1 ? ' version ' + version : ''}. Open`}
         onClick={() => show()}
         onKeyDown={keys}
       >
-        <Thumb m={m} kind={kind} icon={icon} />
+        <Thumb m={m} kind={kind} icon={icon} frost={!frost ? undefined : there && !waits ? 'lifts' : 'on'} onShown={shown} onClear={() => setFrost(false)} />
         <span className="art-foot">
           {app ? <AppIcon title={m.text} icon={m.artifact?.icon} size={30} /> : <span className="art-ic"><Icon name={icon} size={16} /></span>}
           <span className="art-main">
@@ -87,10 +110,48 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
   );
 }
 
+/** The card of a page being made. Same size and place as the finished one (ArtifactCard). */
+export function MakingCard({ page }: { page: Making }) {
+  const box = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [drawn, setDrawn] = useState(false);
+  // Before the paint: the chat keeps its end in view (useStickToBottom).
+  useLayoutEffect(() => void box.current?.closest('.scroll')?.dispatchEvent(new Event('surfers-grew')), []);
+  useEffect(() => box.current?.querySelector('.art-thumb')?.setAttribute('inert', ''), []);
+  // An empty page is only a white box, so it shows once there is something on it.
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (frame.current && e.source === frame.current.contentWindow && e.data?.aoPage === 'drawing') setDrawn(true);
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, []);
+  const title = page.title || 'A new page';
+  return (
+    <div ref={box} className="artifact-card art-card making fresh" data-making role="status" aria-label={`Making ${title}`}>
+      <div className="art-thumb art-html frost" aria-hidden="true">
+        <span className="art-ph"><Icon name="page" size={22} /></span>
+        <div className="art-view">
+          {page.url && <iframe ref={frame} className={drawn ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" src={page.url} />}
+        </div>
+      </div>
+      <span className="art-foot">
+        <span className="art-ic"><Icon name="page" size={16} /></span>
+        <span className="art-main">
+          <b>{title}</b>
+          <span>Being made</span>
+        </span>
+      </span>
+    </div>
+  );
+}
+
 /** At most this many pages run as live thumbnails at once per pool; the rest wait with the calm placeholder. */
 const POOLS = {
   card: { max: 2, used: 0, queue: [] as (() => void)[] },
   pop: { max: 3, used: 0, queue: [] as (() => void)[] },
+  // One just made is what you are waiting for: it doesn't queue behind older cards.
+  now: { max: 4, used: 0, queue: [] as (() => void)[] },
 };
 
 /** A live-thumbnail slot while `want` is true. Waits its turn when they're all taken, and frees it when no longer wanted. */
@@ -188,15 +249,29 @@ function usePdfThumb(m: Message, a: Attachment, want: boolean, width: number): s
  * locked-down frame (no more access than the viewer gives), only while near the screen and a few at a time;
  * pictures cover the box; documents show their first lines. Anything that fails shows the kind's icon.
  */
-function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: string; compact?: boolean }) {
+function Thumb({ m, kind, icon, compact, frost, onShown, onClear }: {
+  m: Message;
+  kind: string;
+  icon: string;
+  compact?: boolean;
+  /** Behind frost, or the frost on its way out. */
+  frost?: 'on' | 'lifts';
+  /** Its picture is there (or never will be). */
+  onShown?: () => void;
+  /** The frost is gone. */
+  onClear?: () => void;
+}) {
   const a = m.attachments![0];
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  const near = useNear(box);
+  // One that waits to take its place isn't laid out where it will be, so where it is says nothing.
+  const near = useNear(box) || !!frost;
+  const [pool] = useState<keyof typeof POOLS>(compact ? 'pop' : frost ? 'now' : 'card');
   const [broken, setBroken] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [pic, setPic] = useState(false);
   const page = kind === 'html';
-  const slot = useSlot(page && near && !broken, compact ? 'pop' : 'card');
+  const slot = useSlot(page && near && !broken, pool);
   const { text, failed } = useText(m, a, (page || kind === 'markdown') && near);
   const { src, error: noPage } = usePageSrc(page && slot ? text : null);
   const live = useMemo(() => page && !!text && readsLiveData(text), [page, text]);
@@ -224,18 +299,32 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
   }, [slot, page, live, m.projectId]);
   const pdf = usePdfThumb(m, a, kind === 'pdf' && near, compact ? 72 : 400);
   const calm = broken || failed || !!noPage || pdf === false || (kind !== 'html' && kind !== 'markdown' && kind !== 'image' && kind !== 'pdf');
+  const there = calm || (page ? loaded : kind === 'markdown' ? text !== undefined : pic);
+  useEffect(() => {
+    if (!there || !onShown) return;
+    // A page's own script often draws right after it has loaded.
+    const t = setTimeout(onShown, page && !calm ? 120 : 0);
+    return () => clearTimeout(t);
+  }, [there, onShown]);
+  const clear = useRef(onClear);
+  clear.current = onClear;
+  useEffect(() => {
+    if (frost !== 'lifts') return;
+    const t = setTimeout(() => clear.current?.(), reduced() ? 120 : LIFT_MS + 60);
+    return () => clearTimeout(t);
+  }, [frost]);
   return (
-    <div ref={box} className={'art-thumb art-' + kind + (compact ? ' compact' : '') + (calm ? ' calm' : '')} aria-hidden="true">
+    <div ref={box} className={'art-thumb art-' + kind + (compact ? ' compact' : '') + (calm ? ' calm' : '') + (frost && !calm ? ' frost' + (frost === 'lifts' ? ' lifts' : '') : '')} aria-hidden="true">
       <span className="art-ph"><Icon name={icon} size={compact ? 18 : calm ? 30 : 22} /></span>
-      {calm ? null : kind === 'image' ? (
-        near && <img src={fileUrl(m.projectId, a)} alt="" draggable={false} onError={() => setBroken(true)} />
+      {calm ? null : <div className="art-view">{kind === 'image' ? (
+        near && <img src={fileUrl(m.projectId, a)} alt="" draggable={false} onLoad={() => setPic(true)} onError={() => setBroken(true)} />
       ) : kind === 'pdf' ? (
-        pdf && <img src={pdf} alt="" draggable={false} />
+        pdf && <img src={pdf} alt="" draggable={false} onLoad={() => setPic(true)} />
       ) : kind === 'markdown' ? (
         text !== undefined && <div className="art-md md-doc"><Text doc text={text.slice(0, compact ? 900 : 1600)} /></div>
       ) : (
         slot && src && <iframe ref={frame} className={loaded ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" src={src} onLoad={() => setLoaded(true)} />
-      )}
+      )}</div>}
     </div>
   );
 }
@@ -266,13 +355,13 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
   const latest = list[list.length - 1];
   return (
     <>
-      <button className="pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
         <Icon name="file-text" size={14} />
         <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'artifact' : 'artifacts'}</span>
       </button>
       {shown && (
-        <div ref={popRef} className={'pop art-pop' + (closing ? ' closing' : '')} role="group" aria-label="Artifacts in this chat">
+        <div ref={popRef} data-pop className={'pop art-pop' + (closing ? ' closing' : '')} role="group" aria-label="Artifacts in this chat">
           <div className="prlist-head"><span>Artifacts in this chat</span></div>
           <Glide items=".poprow" className="art-pop-list">
             {list.map(({ m, version, at }, idx) => {
@@ -280,7 +369,7 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
               const icon = KIND_ICON[kind] || 'file';
               const isLatest = list.length > 1 && idx === list.length - 1;
               return (
-                <button key={m.id} className={'poprow art-poprow' + (showingId === m.id ? ' showing' : '')} onClick={() => (onClose(), openArtifact(m))}>
+                <button data-pop-row key={m.id} className={'poprow art-poprow' + (showingId === m.id ? ' showing' : '')} onClick={() => (onClose(), openArtifact(m))}>
                   <Thumb m={m} kind={kind} icon={icon} compact />
                   <span className="t">
                     <span className="art-pop-title">
@@ -333,7 +422,7 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
   if (!all.length) return null;
   const nameOf = (id: string) => members.find((b) => b.id === id)?.name || '';
   const row = (m: Message, icon: string, line: string, who: string) => (
-    <button key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chatOf(m)))}>
+    <button data-pop-row key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chatOf(m)))}>
       <AppIcon title={m.text} icon={icon} size={34} />
       <span className="t">
         <b>{m.text}</b>
@@ -344,13 +433,13 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
   );
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
+      <button className="pill app-pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
         <b><Num v={all.length} /></b>
         <span className="pill-word">{all.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (
-        <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps in this group">
+        <Glide items=".poprow" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps in this group">
           {own.length > 0 && <div className="prlist-head"><span>This group</span><span>All crew can edit</span></div>}
           {own.map(({ m, icon }) => row(m, icon, `Updated ${ago(m.at)}`, ''))}
           {crew.length > 0 && <div className="prlist-head"><span>From the crew</span><span>Shared while in this group</span></div>}
@@ -375,16 +464,16 @@ export function AppsPill({ messages, projectId, chat, open, onToggle, onClose }:
   if (!list.length) return null;
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
+      <button className="pill app-pill" aria-haspopup="dialog" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
         <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (
-        <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps from this crew member">
+        <Glide items=".poprow" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps from this crew member">
           <div className="prlist-head"><span>Apps from this crew member</span></div>
           {list.map(({ m, icon }) => (
-            <button key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chat))}>
+            <button data-pop-row key={m.id} className="poprow" onClick={() => (onClose(), openArtifact(m, chat))}>
               <AppIcon title={m.text} icon={icon} size={34} />
               <span className="t">
                 <b>{m.text}</b>

@@ -9,7 +9,11 @@
  *
  *   Auto            available -> download -> ready; installed when the app quits; "Updated" once after.
  *   Ask             available -> card: Update -> download -> restart.
- *   Download first  available -> download -> ready -> card: Restart, or Later (installs on quit).
+ *   Download first  available -> download -> ready -> card: Restart now, or Later (installs on quit).
+ *
+ * Settings has Restart now in all three once it's downloaded. On a Mac the server and its agents live through the
+ * restart (daemon.ts). Where they don't (Windows), Restart now with work going on asks first (hold), and what is cut
+ * off anyway picks up by itself after (cut, a restart intent).
  */
 import { isWin } from './platform.js';
 import { appUpdateMode, compareVersions, type AppUpdateMode, type AppUpdateState } from '../shared/types.js';
@@ -24,7 +28,24 @@ export type ShellReport = {
   notes?: string;
   progress?: number;
   error?: string;
+  /** The app has just opened. With an error: its last update didn't go in. */
+  opened?: boolean;
 };
+
+/** What a restart does to the work going on. */
+export interface RestartFacts {
+  /** The server stops with the window, and its agents with it. */
+  stops: boolean;
+  jobs: () => number;
+  /** Called right before a restart that stops them: notes what to pick up again. */
+  cut?: () => void;
+}
+/** The work has to be over this long before a restart that waited for it: one turn can follow another at once. */
+const OVER_FOR = 1500;
+/** A restart nobody heard back from. Putting an app in can wait for a password, so not soon. */
+const RESTART_LOST = 5 * 60 * 1000;
+
+const NO_HOLD = { hold: undefined, jobs: undefined };
 
 export class AppUpdateWatch {
   private timer: NodeJS.Timeout | null = null;
@@ -32,6 +53,10 @@ export class AppUpdateWatch {
   private lastTick = 0;
   /** Checks in a row that got no answer. */
   private fails = 0;
+  /** Update pressed before it was downloaded: restart when it is. */
+  private wanted = false;
+  private restartedAt = 0;
+  private over: NodeJS.Timeout | null = null;
   /** The update card follows it (updates.ts). */
   onSet?: () => void;
 
@@ -44,6 +69,7 @@ export class AppUpdateWatch {
     private send: ((op: ShellOp) => void) | null,
     current: string | undefined,
     private now: () => number = Date.now,
+    private facts: RestartFacts = { stops: false, jobs: () => 0 },
   ) {
     const prev = this.state;
     if (!send || !current) {
@@ -82,6 +108,7 @@ export class AppUpdateWatch {
   stop() {
     if (this.first) clearTimeout(this.first);
     if (this.timer) clearInterval(this.timer);
+    if (this.over) clearTimeout(this.over);
   }
 
   /** One look at the clock. Public for tests. */
@@ -91,6 +118,7 @@ export class AppUpdateWatch {
     this.lastTick = now;
     // No answer (a Mac that just woke has no internet yet): soon again, a few times.
     const s = this.state;
+    if (s.state === 'installing' && now - this.restartedAt > RESTART_LOST) return this.set({ state: 'error', error: 'The restart didn’t finish.' });
     const wait = s.state === 'error' && !s.version ? RETRY_AFTER[this.fails - 1] : undefined;
     if (due || (wait !== undefined && now - (s.checkedAt || 0) >= wait)) this.check();
   }
@@ -108,10 +136,20 @@ export class AppUpdateWatch {
   report(r: ShellReport) {
     if (!this.send) return;
     const s = this.state;
+    // An answer to an earlier check doesn't take the restart back.
+    if (s.state === 'installing' && !r.opened && r.state !== 'error' && r.state !== 'installing') return;
     this.fails = r.state === 'error' ? this.fails + 1 : 0;
-    if (r.state === 'none') return this.set({ state: 'none', version: undefined, notes: undefined, progress: undefined, error: undefined, asked: false, current: r.current || s.current });
-    if (r.state === 'error') return this.set({ state: 'error', error: r.error, progress: undefined });
-    const patch: Partial<AppUpdateState> = { state: r.state, error: undefined };
+    if (r.state === 'none') {
+      this.wanted = false;
+      this.set({ state: 'none', version: undefined, notes: undefined, progress: undefined, error: undefined, asked: false, current: r.current || s.current, ...NO_HOLD });
+      if (r.opened) this.soon();
+      return;
+    }
+    if (r.state === 'error') {
+      this.wanted = false;
+      return this.set({ state: 'error', error: r.error, progress: undefined, ...NO_HOLD, ...(r.opened ? { asked: true, version: r.version, current: r.current || s.current } : {}) });
+    }
+    const patch: Partial<AppUpdateState> = { state: r.state, error: undefined, ...(r.state === 'ready' ? {} : NO_HOLD) };
     if (r.version) patch.version = r.version;
     if (r.current) patch.current = r.current;
     if (r.notes !== undefined) patch.notes = r.notes || undefined;
@@ -119,14 +157,71 @@ export class AppUpdateWatch {
     this.set(patch);
     // Auto and Download first fetch it straight away; Ask waits for Update.
     if (r.state === 'available' && this.mode !== 'ask') this.send({ op: 'download' });
+    if (r.state === 'ready' && this.wanted) this.restart();
   }
 
-  /** Update (Ask) or Restart now (Download first): downloads if it isn't yet, then restarts into it. */
-  install() {
+  /**
+   * Update (Ask), Restart now or Try again: downloads if it isn't yet, then restarts into it. Pressed again on the
+   * question (hold) it means "when they finish"; anyway: Restart anyway. A press too many does nothing.
+   */
+  install(anyway = false) {
     if (!this.send) return { ok: false };
-    this.set({ asked: true, ...(this.state.state === 'error' ? { state: 'available' as const, error: undefined } : {}) });
-    this.send({ op: 'install' });
+    const s = this.state;
+    if (s.state === 'installing') return { ok: true };
+    if (s.hold && !anyway) {
+      if (s.hold === 'ask') this.set({ hold: 'wait' });
+      this.worked();
+      return { ok: true };
+    }
+    this.set({ asked: true, ...(s.state === 'error' ? { state: 'available' as const, error: undefined } : {}) });
+    if (s.state === 'ready') this.restart(anyway);
+    else {
+      this.wanted = true;
+      this.send({ op: 'download' });
+    }
     return { ok: true };
+  }
+
+  /** Cancel, on the question or while it waits. */
+  cancel() {
+    if (this.state.hold) this.set(NO_HOLD);
+  }
+
+  private restart(anyway = false) {
+    this.wanted = false;
+    const n = this.facts.stops ? this.facts.jobs() : 0;
+    if (n && !anyway) return this.set({ hold: 'ask', jobs: n });
+    if (this.facts.stops) this.facts.cut?.();
+    this.restartedAt = this.now();
+    this.set({ state: 'installing', ...NO_HOLD });
+    this.send?.({ op: 'install' });
+  }
+
+  /** Something changed in the app: is the work a restart waits for done? */
+  worked() {
+    const s = this.state;
+    if (!s.hold) return;
+    const n = this.facts.jobs();
+    if (n) return n === s.jobs ? undefined : this.set({ jobs: n });
+    if (s.hold === 'ask') return this.set(NO_HOLD);
+    if (this.over) return;
+    this.over = setTimeout(() => {
+      this.over = null;
+      if (this.state.hold === 'wait' && !this.facts.jobs()) this.restart();
+    }, OVER_FOR);
+    this.over.unref?.();
+  }
+
+  /** A restart waits for the work to end: nothing new starts by itself meanwhile. */
+  get waiting() {
+    return this.state.hold === 'wait';
+  }
+
+  /** The app opened onto a server that was already running: a look at what's out, once it has settled. */
+  private soon() {
+    if (this.first) clearTimeout(this.first);
+    this.first = setTimeout(() => this.check(), 5000);
+    this.first.unref?.();
   }
 
   /** Update all: fetches it now, so only the restart is left to click. */
@@ -137,6 +232,7 @@ export class AppUpdateWatch {
   /** Later on the card: no card for this version. put: sets it as given (Undo). */
   later(version?: string, put = false) {
     const v = put ? version : version || this.state.version;
+    this.wanted = false;
     if (v || put) this.set({ dismissed: v, asked: false });
   }
 
@@ -158,10 +254,11 @@ export class AppUpdateWatch {
 }
 
 /**
- * A stand-in shell for the fake engine (SURFERS_FAKE_APP_UPDATE=1, or =fail for a failing download), so the demo and
- * e2e scripts can show the dot, the card and Settings without a real release. Restart reports installing and stops.
+ * A stand-in shell for the fake engine (SURFERS_FAKE_APP_UPDATE=1, =fail for a failing download, =fail-install for a
+ * first install that fails), so the demo and e2e scripts can show the card and Settings without a real release.
+ * Restart reports installing and stops.
  */
-export function fakeShell(report: (r: ShellReport) => void, opts: { version?: string; fail?: boolean; stepMs?: number } = {}) {
+export function fakeShell(report: (r: ShellReport) => void, opts: { version?: string; fail?: boolean; failInstall?: boolean; stepMs?: number } = {}) {
   const version = opts.version || '9.9.0';
   const step = opts.stepMs ?? 150;
   let ready = false;
@@ -184,7 +281,10 @@ export function fakeShell(report: (r: ShellReport) => void, opts: { version?: st
     setTimeout(() => {
       if (op.op === 'check') report(ready ? { state: 'ready', version } : { state: 'available', version, notes: 'Faster replies and fixes.' });
       else if (op.op === 'download') ready ? report({ state: 'ready', version }) : download();
-      else if (op.op === 'install') ready ? report({ state: 'installing', version }) : download(() => report({ state: 'installing', version }));
+      else if (op.op === 'install' && opts.failInstall) {
+        opts.failInstall = ready = false;
+        setTimeout(() => report({ state: 'error', error: 'It couldn’t be put in: there is no room on the disk.' }), step * 5);
+      } else if (op.op === 'install') ready ? report({ state: 'installing', version }) : download(() => report({ state: 'installing', version }));
     }, step);
   };
 }

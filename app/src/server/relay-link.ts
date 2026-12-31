@@ -1313,14 +1313,16 @@ export class RelayLink {
   }
 
   /** Forwards throttled live reply text deltas to connected desktop viewers only (never to iPhone). */
-  pushLive(ev: { key?: string; done?: boolean; end?: boolean; clear?: boolean; replacedBy?: string } & Record<string, unknown>) {
+  pushLive(ev: { key?: string; done?: boolean; end?: boolean; clear?: boolean; replacedBy?: string; page?: { title: string; url?: string } | null } & Record<string, unknown>) {
     if (!this.connected || !this.keys) return;
+    // A page being made is drawn on this computer only: the others get its name.
+    if (ev.page) ev = { ...ev, page: { title: ev.page.title } };
     const me = this.saved.deviceId;
     const viewers = [...this.online].filter((id) => id !== me && this.devices.some((x) => x.id === id && allowed(x) && x.kind === 'viewer'));
     if (!viewers.length) return;
     const k = String(ev.key || '');
     const now = Date.now();
-    const final = Boolean(ev.done || ev.end || ev.clear || ev.replacedBy);
+    const final = Boolean(ev.done || ev.end || ev.clear || ev.replacedBy || ev.page !== undefined);
     if (!final && k && now - (this.lastLiveSent.get(k) || 0) < 150) return;
     if (final && k) this.lastLiveSent.delete(k);
     else if (k) this.lastLiveSent.set(k, now);

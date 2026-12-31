@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { POP } from './pops';
 
 /**
  * Small motion helpers. Timings match the tokens at the top of styles.css:
@@ -6,6 +7,44 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
  */
 export const D = { d1: 120, d2: 180, d3: 260, d4: 420 };
 export const EASE = { out: 'cubic-bezier(.2, .8, .2, 1)', io: 'cubic-bezier(.65, 0, .35, 1)', spring: 'cubic-bezier(.22, 1.2, .36, 1)', in: 'cubic-bezier(.4, 0, 1, 1)' };
+
+/**
+ * The one spring (DESIGN.md, Motion): fast at first, soft at the end, never past it. `left` is how much of the way is
+ * still to go `ms` after it started, for a spring that takes `seconds`; the iPhone's Motion.swift has the same two.
+ */
+export function left(ms: number, seconds: number): number {
+  const t = (Math.max(0, ms) / 1000) * ((2 * Math.PI) / seconds);
+  return (1 + t) * Math.exp(-t);
+}
+/** When it is as good as there: less than a thousandth is left. */
+const restMs = (seconds: number) => Math.round(seconds * 1480);
+
+/** The same spring for element.animate(). Where the browser has no linear() (macOS before 14.2), the nearest curve. */
+export function spring(seconds: number): { duration: number; easing: string } {
+  const ms = restMs(seconds);
+  const points = Array.from({ length: 33 }, (_, i) => (i === 32 ? 1 : 1 - left((ms * i) / 32, seconds)).toFixed(4));
+  const easing = `linear(${points.join(', ')})`;
+  const can = typeof CSS !== 'undefined' && !!CSS.supports?.('transition-timing-function', 'linear(0, 1)');
+  return can ? { duration: ms, easing } : { duration: Math.round(seconds * 1000), easing: EASE.out };
+}
+/** One thing becoming another, a highlight, a row finding its place. */
+export const MOVE_S = 0.35;
+export const MOVE = spring(MOVE_S);
+export const MOVE_MS = restMs(MOVE_S);
+/** A screen's worth: a card that opens into its page. */
+export const OPEN = spring(0.45);
+/**
+ * element.animate() for something that ends at rest in its own plain style. The Mac's WebKit now and then draws the
+ * first frame of a movement once more right as it ends (about one in seven, seen frame by frame), so the last frame is
+ * held until the movement is over and only then let go.
+ */
+export function play(el: Element, frames: Keyframe[] | PropertyIndexedKeyframes, how: KeyframeAnimationOptions): Animation {
+  const run = el.animate(frames, { ...how, fill: 'both' });
+  run.addEventListener('finish', () => run.cancel());
+  return run;
+}
+/** Something fading in where it belongs. */
+export const SOFT = EASE.out;
 
 export function reduced(): boolean {
   try {
@@ -96,14 +135,17 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
     // layout sizes whatever animation is running.
     const sx = b.offsetWidth ? br.width / b.offsetWidth || 1 : 1;
     const sy = b.offsetHeight ? br.height / b.offsetHeight || 1 : 1;
-    const x = (r.left - br.left) / sx - b.clientLeft + b.scrollLeft;
-    const y = (r.top - br.top) / sy - b.clientTop + b.scrollTop;
+    const look = getComputedStyle(it);
+    // A menu's rows come in from a few px off (grow.ts, with `translate`): the highlight goes to where the row will rest.
+    const [offX = 0, offY = 0] = look.translate === 'none' ? [] : look.translate.split(' ').map(parseFloat);
+    const x = (r.left - br.left) / sx - offX - b.clientLeft + b.scrollLeft;
+    const y = (r.top - br.top) / sy - offY - b.clientTop + b.scrollTop;
     if (jump) el.style.transition = 'none';
     el.style.transform = `translate(${x}px, ${y}px)`;
     el.style.width = r.width / sx + 'px';
     el.style.height = r.height / sy + 'px';
     // The highlight takes its row's corners, so the two can't drift apart (square rows keep the list's own).
-    const round = getComputedStyle(it).borderRadius;
+    const round = look.borderRadius;
     el.style.borderRadius = parseFloat(round) ? round : '';
     el.style.opacity = '1';
     if (jump) {
@@ -147,7 +189,8 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
       onPointerOver={(e) => {
         onPointerOver?.(e);
         const it = target(e.target);
-        if (it && it !== on.current) place(it);
+        // Moving by the keys: a row that slid under a pointer at rest isn't where you are (pops.ts).
+        if (it && it !== on.current && !document.documentElement.hasAttribute('data-keys')) place(it);
       }}
       onPointerLeave={(e) => {
         onPointerLeave?.(e);
@@ -156,7 +199,8 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
       onFocus={(e) => {
         onFocus?.(e);
         const it = target(e.target);
-        if (it && (e.target as Element).matches(':focus-visible')) place(it);
+        // In a menu the filled row is where you are, whether the pointer or the keys brought you there.
+        if (it && ((e.target as Element).matches(':focus-visible') || it.closest(POP))) place(it);
       }}
       onBlur={(e) => {
         onBlur?.(e);

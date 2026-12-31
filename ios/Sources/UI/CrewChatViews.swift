@@ -270,7 +270,7 @@ struct NewsReply: View {
         let task = about.flatMap { store.task($0.id) }
         let ask = message.news?.kind == "ask"
         let title = task?.title ?? about?.title ?? ""
-        let steps = !ask && latest && task?.takesSteps == true ? task?.nextSteps ?? [] : []
+        let steps = !ask && latest && task?.takesSteps == true ? NextStep.unique(task?.nextSteps ?? []) : []
         if plain {
             VStack(alignment: .leading, spacing: 4) {
                 if ask && live { Eyebrow(icon: nil, dot: true, text: "Needs you") }
@@ -474,7 +474,7 @@ struct PlainSaid: View {
     }
 }
 
-/// A routine run, said by the bot: while it runs, typing dots and what it does; when it waits on you, the question;
+/// A routine run, said by the bot: while it runs, Working's ring and what it does; when it waits on you, the question;
 /// when it found something, what it found. Quiet runs never get here (they fold into RunDigest).
 @MainActor
 struct RunMessage: View {
@@ -491,7 +491,7 @@ struct RunMessage: View {
         } else if task.status == "working" {
             NavigationLink(value: Route.task(task.id)) {
                 HStack(spacing: 10) {
-                    TypingDots()
+                    MarkView(mark: .working, size: 18)
                     (Text(task.title).fontWeight(.semibold).foregroundStyle(Theme.ink) + Text(" · " + (task.appStep.map { $0 + "…" } ?? task.workflow?.line ?? ReplyWords.line(task.line))))
                         .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
@@ -528,7 +528,7 @@ struct RunMessage: View {
     private var plainBody: some View {
         if task.status == "working" {
             HStack(spacing: 10) {
-                TypingDots()
+                MarkView(mark: .working, size: 18)
                 (Text(task.title).fontWeight(.semibold).foregroundStyle(Theme.ink) + Text(" · " + (task.appStep.map { $0 + "…" } ?? task.workflow?.line ?? ReplyWords.line(task.line))))
                     .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
             }

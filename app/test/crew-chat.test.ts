@@ -7,7 +7,8 @@ import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { botThreads } from '../src/shared/bot-threads';
-import { chatShape, crewChat, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras, workLine } from '../src/shared/crew-chat';
+import { chatShape, crewChat, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, tasksNamed, withExtras, workLine } from '../src/shared/crew-chat';
+import { splitNames } from '../src/ui/task-names';
 import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread, taskNew } from '../src/shared/unread';
 import { thingsOf } from '../src/server/notify';
 import type { Message, Project, Task } from '../src/shared/types';
@@ -70,6 +71,26 @@ describe('a crew chat that talks like a friend', () => {
     const tasks = [task('t1', { status: 'needs', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u1' })];
     expect([...layout(msgs, tasks).newsFolded]).toEqual(['n1', 'n2', 'n3']);
     expect(crewChat(msgs, tasks, botThreads(msgs, tasks), 'plain').newsFolded.size).toBe(0);
+  });
+
+  it("hangs what a message started under the crew's last reply to it, or under your message when it said nothing", () => {
+    const msgs = [msg('u1', 'user'), msg('c1', 'card', '', { cardTaskId: 't1' }), msg('n', 'assistant', 'Looking', { progress: true }), msg('c2', 'card', '', { cardTaskId: 't2' }), msg('a1', 'assistant', 'I started two.'), msg('u2', 'user'), msg('c3', 'card', '', { cardTaskId: 't3' })];
+    const tasks = [task('t1', { fromMessageId: 'u1' }), task('t2', { fromMessageId: 'u1' }), task('t3', { fromMessageId: 'u2' })];
+    const out = layout(msgs, tasks);
+    expect(out.rows.get('a1')?.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(out.hosts.get('a1')).toBe('u1');
+    expect(out.loose.get('u2')?.map((t) => t.id)).toEqual(['t3']);
+    expect(out.loose.has('u1')).toBe(false);
+  });
+
+  it('finds a task named in full in a reply, and nothing less', () => {
+    const tasks = [{ id: 'a', title: 'Easier trip list' }, { id: 'b', title: 'Routes' }, { id: 'c', title: 'Easier trip list' }, { id: 'd', title: 'Work in a thread', threadId: 'th' }];
+    const named = (text: string) => tasksNamed(text, tasks as Task[]);
+    expect(named('"Easier trip list" is ready.')).toEqual([{ id: 'c', title: 'Easier trip list' }]);
+    expect(named('The easier list is ready. Routes and Work in a thread too.')).toEqual([]);
+    const parts = (text: string) => splitNames(text, [{ id: 'a', title: 'Trip list' }, { id: 'b', title: 'Trip list (new)' }]);
+    expect(parts('Trip list (new), then Trip list.')).toEqual([{ text: 'Trip list (new)', id: 'b' }, { text: ', then ' }, { text: 'Trip list', id: 'a' }, { text: '.' }]);
+    expect(parts('Trip lists')).toEqual([{ text: 'Trip lists' }]);
   });
 
   it('ends a project chat with one line: what needs you, and what became ready since you wrote', () => {
@@ -182,9 +203,9 @@ describe('one crew, two chat shapes', () => {
     const base = { id: 'p', name: 'Movie', job: 'Help with movies', face: 'a', folders: [], pending: [] } as never as Project;
     const plain = leadSystem(base, '');
     expect(plain).toContain('This chat is plain');
-    expect(plain).not.toContain('its card under their message says it');
+    expect(plain).not.toContain('its name shows in the chat right there');
     const work = leadSystem({ ...base, folders: [REPO] } as never, '');
-    expect(work).toContain('its card under their message says it');
+    expect(work).toContain('its name shows in the chat right there');
     expect(work).not.toContain('This chat is plain');
     expect(plainTaskRules(base)).toContain("posted in that chat under Movie's name");
   });
@@ -252,7 +273,7 @@ describe('crew news on the server', () => {
     expect(projectUnread({ ...st.projects.find((x: any) => x.id === p.id), seenAt: 0 }, st)).toBeGreaterThanOrEqual(1);
   });
 
-  it('clears a plain chat\'s finished task when you open the chat, with its Ready ping (no sticky "1")', async () => {
+  it('clears a plain chat\'s finished task when you open the chat, and never pings what you read there (no sticky "1")', async () => {
     const p = await api('POST', '/api/projects', { name: 'Car Guy' });
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'build it' });
     await app.orch.idle();
@@ -267,14 +288,14 @@ describe('crew news on the server', () => {
     const proj = st.projects.find((x: any) => x.id === p.id);
     expect(projectUnread(proj, st)).toBe(0);
     expect(chatSeesTasks(proj, st.tasks)).toHaveLength(1);
-    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(true);
-    // Opening the chat sees its task: nothing counts it and its Ready ping goes.
+    // Its reply was read in the chat, so there is nothing to notify, whatever the task's own mark says.
+    expect(thingsOf(st, new Map()).filter((x) => x.projectId === p.id)).toEqual([]);
+    // Opening the chat sees its task: nothing counts it.
     await api('POST', `/api/projects/${p.id}/seen`);
     st = await api('GET', '/api/state');
     t = st.tasks.find((x: any) => x.id === t.id);
     expect(t.seenAt).toBeGreaterThanOrEqual(t.readyAt);
     expect(chatSeesTasks(st.projects.find((x: any) => x.id === p.id), st.tasks)).toEqual([]);
-    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(false);
   });
 
   it('falls back to the summary in a plain chat when the turn ends without a word', async () => {

@@ -86,7 +86,7 @@ export interface UpdateCardItem {
 
 /** The card as every screen draws it. No card: nothing to say. */
 export interface UpdateCard {
-  kind: 'offer' | 'waiting' | 'updating' | 'failed' | 'finishing' | 'done';
+  kind: 'offer' | 'ask' | 'waiting' | 'updating' | 'failed' | 'finishing' | 'done';
   title: string;
   note?: string;
   sub?: string;
@@ -99,6 +99,8 @@ export interface UpdateCard {
   progress?: number;
   /** The main button, Later, and Close, OK or Cancel. */
   act?: string;
+  /** A second choice beside the main one, for 'ask': Restart anyway. */
+  alt?: string;
   later?: boolean;
   close?: string;
   /** A few words, for the small button when the sidebar is closed. */
@@ -115,6 +117,8 @@ export interface UpdateCardInput {
   daemon?: DaemonState;
   settings?: AppSettings;
   win?: boolean;
+  /** Restarting Surfers stops the work going on: its server goes with the window (Windows). */
+  stops?: boolean;
   now: number;
   /** Work going on now: on one AI, or all of it. */
   jobs: (id?: UpdateToolId) => number;
@@ -134,15 +138,21 @@ export function offeredTools({ updates, settings, now }: Pick<UpdateCardInput, '
   });
 }
 
-/** Whether the card offers Surfers itself: out (Ask) or downloaded (Download first), and not put off with Later. */
+/** Whether the card offers Surfers itself: out (Ask) or downloaded, and not put off with Later. */
 export function appOffered(u: AppUpdateState | undefined, settings: AppSettings | undefined, win = false): boolean {
   const mode = appUpdateMode(settings, win);
-  if (!u?.shell || !u.version || mode === 'auto' || u.dismissed === u.version) return false;
+  if (!u?.shell || !u.version || u.dismissed === u.version) return false;
+  // Auto says nothing by itself, but an update you asked for (Check for updates) is offered like any other.
+  if (mode === 'auto') return !!u.asked && u.state === 'ready';
   // A check going on over an update that's out keeps the card where it is.
   return u.state === 'ready' || (mode === 'ask' && (u.state === 'available' || u.state === 'checking'));
 }
 
-const jobsWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+/** What a downloaded update does when you leave it. Windows' installer opens the app again, so nothing goes in on quit there. */
+export const onQuit = (win = false) => (win ? '' : 'Installs when you quit.');
+export const jobsWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+/** What Restart anyway does to the work going on. */
+export const cutWords = (n: number) => (n === 1 ? 'Restarting now stops it partway. It picks up again after, but a command still running is lost.' : 'Restarting now stops them partway. They pick up again after, but a command still running is lost.');
 const list = (names: string[]) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
 
 export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
@@ -165,6 +175,12 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
     return { kind: 'updating', icon: id, title: `Updating ${toolName(id)}…`, sub: tool(id)?.needed ? 'Waiting work starts again when it’s done.' : n ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working.` : 'Usually under a minute. You can keep working.', short: 'Updating…' };
   }
   if (app?.shell && app.state === 'installing') return { kind: 'updating', icon: 'surfers', title: 'Restarting Surfers…', sub: 'Back in a few seconds.', short: 'Restarting…' };
+  if (app?.shell && app.hold) {
+    const n = app.jobs || 1;
+    const one = n === 1;
+    if (app.hold === 'wait') return { kind: 'waiting', icon: 'surfers', title: 'Surfers restarts soon', sub: `When ${jobsWord(n)} ${one ? 'finishes' : 'finish'}, so nothing is cut off.`, close: 'Cancel', short: 'Waiting…' };
+    return { kind: 'ask', icon: 'surfers', title: `${jobsWord(n)} ${one ? 'is' : 'are'} working`, sub: cutWords(n), act: 'When done', alt: 'Restart anyway', short: 'Restart?' };
+  }
   if (app?.shell && app.asked && app.state === 'downloading') return { kind: 'updating', icon: 'surfers', title: `Downloading Surfers ${app.version || ''}…`.replace(' …', '…'), sub: 'You can keep working.', progress: Math.round((app.progress || 0) * 100), short: 'Updating…' };
 
   if (u?.failed) {
@@ -194,9 +210,10 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
   const ready = app?.state === 'ready';
   if (surfers && !offered.length) {
     const n = i.jobs();
-    // On a Mac the server lives on in the background; on Windows it stops with the window.
-    const sub = ready ? (n ? (i.win ? `Restarting stops ${jobsWord(n)}.` : `The window is back in a few seconds. ${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working.`) : 'The window is back in a few seconds.') : 'Downloads, then restarts the window.';
-    return { kind: 'offer', icon: 'surfers', title: `Surfers ${app!.version} is ${ready ? 'ready' : 'out'}`, note: releaseLine(app!.notes), sub, act: ready ? 'Restart' : 'Update', later: true, short: ready ? 'Restart' : 'Update' };
+    // On a Mac the server lives on in the background; on Windows it stops with the window, so Restart now asks first.
+    const work = n && !i.stops ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working if you restart.` : '';
+    const sub = ready ? [onQuit(i.win), work].filter(Boolean).join(' ') || undefined : 'Downloads, then restarts the window.';
+    return { kind: 'offer', icon: 'surfers', title: `Surfers ${app!.version} is ${ready ? 'ready' : 'out'}`, note: releaseLine(app!.notes), sub, act: ready ? 'Restart now' : 'Update', later: true, short: ready ? 'Restart now' : 'Update' };
   }
   if (offered.length + (surfers ? 1 : 0) > 1) {
     const items = [...offered.map(row), ...(surfers ? [{ id: 'surfers' as const, name: 'Surfers', version: app!.version, notes: releaseLine(app!.notes) }] : [])];

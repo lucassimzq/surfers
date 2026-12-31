@@ -5,6 +5,8 @@
 //   - with the sidebar closed a small button sits after the sidebar's own, 8px from it and on the top line, and the
 //     header beside it moves over;
 //   - by itself: the card only says so once; Settings, AI has the switch and each tool's version;
+//   - Surfers: Restart now on the card and in Settings, with what you typed kept; the question first where a restart
+//     stops work (SURFERS_FAKE_RESTART=stops, as on Windows); and an install that fails;
 //   - Codex: tested before it's used, Go back in its menu, Try again after that, and the reason when it doesn't pass.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 import assert from 'node:assert/strict';
@@ -69,6 +71,10 @@ async function scene(n, name, env, { auto = false } = {}, run) {
 }
 const click = (page, name) => page.locator('.up-card').getByRole('button', { name, exact: true }).click();
 
+const openGeneral = async (page) => {
+  await page.locator('.side-foot [data-open-settings]').click();
+  await page.getByRole('button', { name: 'General', exact: true }).click();
+};
 const openAi = async (page) => {
   await page.locator('.side-foot [data-open-settings]').click();
   await page.getByRole('button', { name: 'AI', exact: true }).click();
@@ -117,10 +123,67 @@ const scenes = [
     // Looked for while the pictures are taken: on a busy computer they outlast the few seconds it shows.
     await Promise.all([page.locator('.up-card', { hasText: 'are updated' }).waitFor(), shoot('many-updating')]);
     await page.locator('.up-card', { hasText: 'Surfers 9.9.0 is ready' }).waitFor({ timeout: 9000 });
+    assert.match(await card.innerText(), /Installs when you quit\./);
+    assert.equal(await page.locator('.up-card .need-mark').count(), 0, 'nothing yellow on a restart');
     await shoot('surfers');
-    await click(page, 'Restart');
+    // The same offer in Settings.
+    await openGeneral(page);
+    const about = page.locator('[data-about]');
+    await about.getByRole('button', { name: 'Restart now' }).waitFor();
+    assert.equal(await about.locator('[data-update-line]').innerText(), '9.9.0 is ready. Installs when you quit.');
+    assert.ok(await about.locator('[data-update-line]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'the line isn’t cut');
+    await shoot('surfers-settings');
+    await page.keyboard.press('Escape');
+    await about.waitFor({ state: 'detached' });
+    // Typed right before the press: kept for when it's back.
+    await page.locator('.side .prow', { hasText: 'Trip planner' }).first().click();
+    await page.locator('.composer textarea, .composer [contenteditable]').first().click();
+    await page.keyboard.type('Half a thought');
+    await click(page, 'Restart now');
     await page.locator('.up-card', { hasText: 'Restarting Surfers' }).waitFor();
     assert.equal(await card.getByRole('button').count(), 0);
+    assert.match(await page.evaluate(() => localStorage.getItem('surfers-drafts') || ''), /Half a thought/);
+  }),
+  // Where a restart stops the work (Windows), Restart now asks first.
+  scene(7, 'stops', { SURFERS_FAKE_APP_UPDATE: '1', SURFERS_FAKE_RESTART: 'stops', SURFERS_FAKE_NOTE_MS: '20000' }, {}, async ({ page, api, trip, box, card, shoot }) => {
+    await page.locator('.up-card', { hasText: 'Surfers 9.9.0 is ready' }).waitFor();
+    await api('POST', `/api/projects/${trip.id}/messages`, { text: 'Tell me with progress notes' });
+    await click(page, 'Restart now');
+    await page.locator('.up-card[data-update-card="ask"]', { hasText: '1 job is working' }).waitFor();
+    assert.equal(await page.locator('.up-card .need-mark').count(), 0, 'a question of the app is not yellow either');
+    await calm(page);
+    const [c, act] = [await box('.up-card'), await box('.up-act')];
+    const btns = await page.locator('.up-act button').evaluateAll((b) => b.map((x) => { const r = x.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top }; }));
+    assert.ok(btns[0].l >= c.l + 11 && btns[1].r <= c.r - 11, 'both answers fit in the card');
+    near(btns[0].t, btns[1].t, 'on one line');
+    near(btns[1].r, act.r, 'and end on its edge');
+    await shoot('stops-ask');
+    await openGeneral(page);
+    await page.locator('[data-about]').getByRole('button', { name: 'Restart anyway' }).waitFor();
+    await shoot('stops-settings');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-about]').waitFor({ state: 'detached' });
+    await click(page, 'When done');
+    await page.locator('.up-card[data-update-card="waiting"]').waitFor();
+    await shoot('stops-wait');
+    await click(page, 'Cancel');
+    await click(page, 'Restart now');
+    await click(page, 'Restart anyway');
+    await page.locator('.up-card', { hasText: 'Restarting Surfers' }).waitFor();
+    assert.equal(await card.getByRole('button').count(), 0);
+  }),
+  scene(8, 'install-fails', { SURFERS_FAKE_APP_UPDATE: 'fail-install' }, {}, async ({ page, card, shoot }) => {
+    await page.locator('.up-card', { hasText: 'Surfers 9.9.0 is ready' }).waitFor();
+    await click(page, 'Restart now');
+    await page.locator('.up-card', { hasText: 'Couldn’t update Surfers' }).waitFor();
+    assert.match(await card.innerText(), /no room on the disk\. You’re still on 0\.1\.0\./);
+    await openGeneral(page);
+    await page.locator('[data-about]').getByRole('button', { name: 'Try again' }).waitFor();
+    await shoot('install-fails');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-about]').waitFor({ state: 'detached' });
+    await click(page, 'Try again');
+    await page.locator('.up-card', { hasText: 'Restarting Surfers' }).waitFor();
   }),
   scene(2, 'fail', { SURFERS_FAKE_UPDATES: 'fail' }, {}, async ({ page, card, shoot }) => {
     await card.waitFor();

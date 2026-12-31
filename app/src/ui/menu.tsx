@@ -7,6 +7,7 @@ import { useEscape } from './escape';
 import { clip } from '../shared/format';
 import { Glide, usePresence } from './motion';
 import { cmd, keys } from './platform';
+import { holdKeyboard } from './pops';
 
 /**
  * Right-click menus, drawn by the app so they look the same in the Mac app and the browser.
@@ -41,9 +42,21 @@ const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 
+/**
+ * The menu has the keyboard while it is open, and gives it back to where it was: the message box, or the row you opened
+ * it on with the Menu key. Before it goes, not after: React puts the keyboard back on what had it when it draws.
+ */
+let giveBack: (() => void) | null = null;
+function release() {
+  const back = giveBack;
+  giveBack = null;
+  back?.();
+}
+
 export function openMenu(x: number, y: number, items: MenuItem[], target: HTMLElement | null = null) {
   if (!items.some((i) => typeof i === 'object' && 'label' in i)) return closeMenu();
   if (target && target === pressedShut) return void (pressedShut = null);
+  release();
   mark(open?.target, false);
   mark(target, true);
   open = { x, y, items, target };
@@ -65,6 +78,7 @@ export function openMenuUnder(el: HTMLElement, items: MenuItem[]) {
 
 export function closeMenu() {
   if (!open) return;
+  release();
   mark(open.target, false);
   open = null;
   emit();
@@ -87,7 +101,8 @@ export function closeMenus() {
 
 // ---------- toasts ----------
 
-export type ToastOpts = { error?: boolean; undo?: () => void; gone?: () => void };
+/** `act`: the button does something other than undo, and says so. */
+export type ToastOpts = { error?: boolean; undo?: () => void; act?: string; gone?: () => void };
 type Toaster = { show: (text: string, o?: ToastOpts) => number; close: (id: number) => void };
 let toaster: Toaster = { show: () => 0, close: () => undefined };
 /** The app's root hands over its toasts here, so any screen can show one. */
@@ -96,6 +111,10 @@ export function setToaster(t: Toaster) {
 }
 export function toast(text: string) {
   toaster.show(text);
+}
+/** Something happened to a chat you are not in: one button takes you there. */
+export function toastGo(text: string, act: string, go: () => void) {
+  toaster.show(text, { undo: go, act });
 }
 /** A failure: red, stays until closed, and its words can be selected and copied. */
 export function toastError(text: string) {
@@ -255,8 +274,15 @@ export function MenuHost() {
     const above = button && button.bottom <= cur.y ? button.top - 6 : cur.y;
     const top = cur.y + r.height + 8 > window.innerHeight ? Math.max(8, above - r.height) : cur.y;
     setPos({ left, top });
-    box.current.focus({ preventScroll: true });
   }, [cur]);
+
+  // Once it is placed (hidden, it can't take the keyboard).
+  const placed = !!cur && !!pos;
+  useLayoutEffect(() => {
+    if (!placed || !box.current) return;
+    release();
+    giveBack = holdKeyboard(box.current);
+  }, [cur, placed]);
 
   useEffect(() => {
     if (!cur) return;
@@ -274,30 +300,21 @@ export function MenuHost() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        // Escape hands the keyboard back to the row the menu was opened on, not to nothing.
-        const from = open?.target;
         closeMenu();
-        if (from?.isConnected) from.focus({ preventScroll: true });
-        return;
       }
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      e.preventDefault();
-      const items = [...(box.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])];
-      if (!items.length) return;
-      const at = items.indexOf(document.activeElement as HTMLButtonElement);
-      const next = e.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1;
-      items[next].focus();
     };
     window.addEventListener('mousedown', away, true);
     window.addEventListener('scroll', away, true);
     window.addEventListener('resize', closeMenu);
     window.addEventListener('blur', closeMenu);
+    window.addEventListener('surfers-menu-close', closeMenu);
     window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('mousedown', away, true);
       window.removeEventListener('scroll', away, true);
       window.removeEventListener('resize', closeMenu);
       window.removeEventListener('blur', closeMenu);
+      window.removeEventListener('surfers-menu-close', closeMenu);
       window.removeEventListener('keydown', key, true);
     };
   }, [cur]);

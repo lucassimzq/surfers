@@ -36,10 +36,27 @@ struct Tap {
 /// The offers waiting out their two seconds, one per chat. No UIKit and no clock of its own, so it can be tested.
 struct TapHold: Equatable {
     static let seconds: TimeInterval = 2
-    struct Held: Equatable { let label: String; let at: Date }
+    /// by: the button that was pressed. Only it fills and has Undo, even when another on screen offers the same.
+    struct Held: Equatable { let label: String; let at: Date; var by: UUID? }
     private(set) var held: [String: Held] = [:]
 
     func at(_ chat: String, _ label: String) -> Date? { held[chat].flatMap { $0.label == label ? $0.at : nil } }
+
+    /// When this very button was pressed, while its offer waits.
+    func at(_ chat: String, _ label: String, by: UUID) -> Date? { held[chat].flatMap { $0.label == label && $0.by == by ? $0.at : nil } }
+
+    /// The offer waits and no button on screen stands for it.
+    func free(_ chat: String, _ label: String) -> Bool { held[chat].map { $0.label == label && $0.by == nil } ?? false }
+
+    /// The button that was just pressed, or one that offers the same once that one has left the screen.
+    mutating func claim(_ chat: String, _ label: String, by: UUID) {
+        if free(chat, label) { held[chat]?.by = by }
+    }
+
+    /// The button leaves the screen. What it was pressed for still goes when its time is up.
+    mutating func release(_ chat: String, by: UUID) {
+        if held[chat]?.by == by { held[chat]?.by = nil }
+    }
 
     /// Holds an offer in place of another one waiting there. False when this very one already waits: that tap is dropped.
     mutating func begin(_ chat: String, _ label: String, now: Date = Date()) -> Bool {
@@ -141,12 +158,14 @@ struct TapButton<Face: View>: View {
     var undoFill = Theme.raised
     let tap: () -> Void
     @ViewBuilder let face: (TapFace) -> Face
+    @State private var id = UUID()
 
     var body: some View {
-        let at = store.tapAt(chat, label)
+        let at = store.tapAt(chat, label, by: id)
+        let free = store.tapFree(chat, label)
         let going = store.picking(in: chat)
         HStack(spacing: 8) {
-            Button(action: tap) { TapFill(at: at, face: face) }
+            Button { tap(); store.claimTap(chat, label, by: id) } label: { TapFill(at: at, face: face) }
                 .buttonStyle(CardPress(radius: radius))
                 .disabled(going != nil)
                 .opacity(going == nil || going == label ? 1 : 0.45)
@@ -156,6 +175,8 @@ struct TapButton<Face: View>: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .animation(.easeOut(duration: 0.12), value: at)
+        .onChange(of: free, initial: true) { _, free in if free { store.claimTap(chat, label, by: id) } }
+        .onDisappear { store.releaseTap(chat, by: id) }
     }
 }
 

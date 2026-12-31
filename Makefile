@@ -23,6 +23,9 @@ BUILD_ARCH := $(if $(filter 1,$(UNIVERSAL)),universal,$(MAC_ARCH))
 NODE_BIN := $(APP)/src-tauri/binaries/node-$(TRIPLE)
 # The bundle script runs from app/src-tauri, so it gets the path made absolute.
 export BUNDLE_NODE := $(abspath $(NODE_BIN))
+# The library that gets names right in Talk instead of type (app/src-tauri/talk).
+WHISPER := $(APP)/src-tauri/binaries/whisper.version
+export BUNDLE_WHISPER := $(abspath $(APP)/src-tauri/binaries)
 APP_BUNDLE := $(APP)/src-tauri/target/release/Surfers.app
 # Surfers Dev, what `make app-dev` builds and opens: apart from the Surfers you use (name, id, data folder, port, Keychain,
 # logs; app/src/server/channel.ts), so both can be open and nothing here can close, replace or change the real one.
@@ -39,7 +42,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e work-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e memory-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e settings-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: talk-e2e my-browser-e2e work-e2e places-e2e grow-e2e frost-e2e work-mark-e2e task-branch-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e artifact-close-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e memory-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e native-feel-e2e settings-e2e accounts-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e spacing-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -65,16 +68,17 @@ define check-bundle
 	@test -x "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
 	@test ! -e "$(1)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
 	@test -z "$$(find "$(1)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
-	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(1)/Contents/MacOS/$$(basename "$(1)" .app)" "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node"; do \
+	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(1)/Contents/MacOS/$$(basename "$(1)" .app)" "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" "$(1)/Contents/Helpers/surfers-talk"; do \
 		a=$$(lipo -archs "$$f"); case "$$a" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "Not universal ($$a): $$f"; exit 1;; esac; done; fi
+	@test -x "$(1)/Contents/Helpers/surfers-talk" && test -e "$(1)/Contents/Frameworks/whisper.framework/whisper" || { echo "The part that listens (surfers-talk) is missing from the app bundle"; exit 1; }
 	@echo "Built: $(1)$(if $(filter 1,$(UNIVERSAL)), (universal: Apple chips and Intel),)"
 endef
 
-app: mac-tools sidecar $(NODE_BIN) ## Build the real Surfers.app only, for a release (to try changes: make app-dev)
+app: mac-tools sidecar $(NODE_BIN) $(WHISPER) ## Build the real Surfers.app only, for a release (to try changes: make app-dev)
 	SURFERS_BUILD_CHANNEL= $(APP)/src-tauri/scripts/build.sh release
 	$(call check-bundle,$(APP_BUNDLE))
 
-dev-app: mac-tools sidecar $(NODE_BIN) ## Build Surfers Dev only (no pull, no open)
+dev-app: mac-tools sidecar $(NODE_BIN) $(WHISPER) ## Build Surfers Dev only (no pull, no open)
 	SURFERS_BUILD_CHANNEL=$(DEV_CHANNEL) $(APP)/src-tauri/scripts/build.sh release
 	$(call check-bundle,$(DEV_BUNDLE))
 
@@ -284,7 +288,10 @@ pdf-artifact-e2e: build ## PDFs a lead and a task make, shown as artifacts: page
 md-artifact-e2e: build ## Markdown artifacts read as documents: heading ladder, coloured code, ruled table, task boxes, picture, in the panel, full screen and the card, light and dark shots in $$SHOTS (needs Playwright; BROWSER=chrome for Chrome)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/md-artifact-e2e.mjs
 
-artifact-window-e2e: build ## The artifact viewer (opens full screen on press, Minimize to split, PiP, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
+artifact-close-e2e: build ## Close and Esc from full screen really close a page, document, picture, PDF and App, what was docked comes back, and docking never reloads (needs Playwright; BROWSER=chrome for Chrome)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/artifact-close-e2e.mjs
+
+artifact-window-e2e: build ## The artifact viewer (opens full screen on press, Dock to right, PiP, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/artifact-window-e2e.mjs
 
 pr-workspace-e2e: build ## The PR workspace beside a task (checks and a failed log, files from the copy with review comments, untrack, full screen) on the fake engine; BROWSER=chrome, screenshots in $$SHOTS (needs Playwright)
@@ -336,8 +343,26 @@ usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next t
 side-e2e: build ## The sidebar's one list on the fake engine: one button in the top row, you, Search and New at the foot, Pinned, Crews, Projects and Apps with folds, one-line rows, a project's yellow mark that opens the task that waits, no tasks in the list, the pill for what needs you further down, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/side-e2e.mjs
 
+frost-e2e: build ## A page your crew makes takes shape behind frost and clears when it's ready, every frame on the fake engine: chat, task, a stopped turn, reduced motion; WebKit, BROWSER=chrome for Chrome, SHOTS=<dir> for pictures (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/frost-e2e.mjs
+
+work-mark-e2e: build ## What an agent is doing, as a shape in its cat's fur, every frame on the fake engine: a lead turn, a task, reduced motion; WebKit, BROWSER=chrome for Chrome, SHOTS=<dir> for pictures (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/work-mark-e2e.mjs
+
+talk-e2e: build ## Talk instead of type, with a stand-in for the Mac shell (no microphone is opened): live words, the second look, pause, cancel, sending, hold, switching chats, first-use lines, alignment (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/talk-e2e.mjs
+
+grow-e2e: build ## What you press becomes what opens, every frame on the fake engine: an artifact out of its card and back, turned round halfway, menus out of their button, reduced motion; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/grow-e2e.mjs
+
+places-e2e: build ## Moving between places on the fake engine, every frame: the open row's ground goes from row to row, a chat comes in from the side you went to, opening a task and coming back only fade the words, a task travels to its new section, reduced motion; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/places-e2e.mjs
+
 work-e2e: build ## The Work column beside a project's chat on the fake engine: its place and sizes, needs you with its answers, ready, working and what is over behind one line, one black button, opening a task and three ways back, the changes in its place, Details, put away and after a restart, a narrow window, a crew member with no repo, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/work-e2e.mjs
+
+task-branch-e2e: build ## The tasks a message started, under the reply in a project's chat on the fake engine: where the line and mark sit, several on one line, nothing moves when a task changes, a press opens it and Esc and Back return to the same place, names in a reply, after a restart; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/task-branch-e2e.mjs
 
 corners-e2e: build ## Every corner button on every screen sits as far from the side as from the top, no square hovers, and the sidebar closes completely, in WebKit; screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/corners-e2e.mjs
@@ -348,11 +373,17 @@ dropdowns-e2e: build ## A press on an open dropdown's own button closes it, for 
 control-scale-e2e: build ## Every button, icon button, chip and tab is S 28 or M 36 and round, side by side 8px apart, icons centred from pixels; tasks are rows in the Work column, never cards in the chat; WebKit, BROWSER=chrome for Chrome; shots in $SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/control-scale-e2e.mjs
 
+accounts-e2e: build ## Several accounts of one app: adding, naming, limiting, renaming and removing one leaves the other alone; crew switches and access cards name the account; WebKit, BROWSER=chrome for Chrome; screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/accounts-e2e.mjs
+
 settings-e2e: build ## Settings: every page's rows and controls line up to the half pixel, light and dark; old links open the right page; Check for updates asks again, for one AI and for all, and a failed check says so; WebKit, BROWSER=chrome for Chrome; screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/settings-e2e.mjs
 
 updates-e2e: build ## The update card on the fake engine: one click, several, a failure and Try again, Later and Undo, an update a job waits on, the sidebar closed, Settings; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/updates-e2e.mjs
+
+native-feel-e2e: build ## The window acts like a Mac app on the fake engine, on every main screen: a press leaves the keyboard in the message box and does nothing if you slide off, rows and menus open on the press, an open menu has the keyboard, lists are one Tab stop, page keys, the menu bar's items and ⌘W, tips, dragging a file out; WebKit, BROWSER=chrome for Chrome; screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/native-feel-e2e.mjs
 
 pins-e2e: build ## Pinned chats in the sidebar on the fake engine: one click on the pin a row shows under the pointer, the Pinned block that stays put while the list scrolls, ⌘1 to ⌘9, ⌥⌘1 and ⌥⌘2 for Work and Details, pins first in ⌘K, rows the same width with and without a scroll bar, the pin centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/pins-e2e.mjs
@@ -365,6 +396,9 @@ handoff-wait-e2e: build ## A task's request waits while its lead's AI is out of 
 
 reactions-e2e: build ## An emoji instead of a reply: on the bubble's corner, clear of words and buttons, the promised reply under it, and your own from the … menu; WebKit, BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/reactions-e2e.mjs
+
+spacing-e2e: build ## Room between messages (8, 12, 28), words on one left edge, the time clear of the buttons over it, and the system's font, in a crew chat and a task; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/spacing-e2e.mjs
 
 message-buttons-e2e: build ## Copy, Quote and … beside every message: 8px off the bubble, level with its last line, nothing moves, long replies, narrow windows, menu and keyboard, in a crew chat, a task and a group thread; WebKit, BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/message-buttons-e2e.mjs
@@ -452,6 +486,9 @@ $(SIDECAR)/node_modules/.installed: $(APP)/package-lock.json
 	cp $(APP)/package.json $(APP)/package-lock.json $(SIDECAR)/
 	cd $(SIDECAR) && npm ci --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
 	@touch $@
+
+$(WHISPER): scripts/fetch-whisper.sh
+	sh scripts/fetch-whisper.sh $(APP)/src-tauri/binaries
 
 $(APP)/src-tauri/binaries/node-aarch64-apple-darwin:
 	sh scripts/fetch-node.sh $(NODE_VERSION) arm64 $@

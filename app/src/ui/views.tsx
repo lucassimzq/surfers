@@ -1,12 +1,15 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, BackgroundJob, Effort, Message, Project, RunHealth, Task } from '../shared/types';
+import { serversNamed } from '../shared/app-accounts';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { accountLine, needsNewKey } from '../shared/ai-account';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { useLift } from './lift';
+import { WorkMark } from './work-mark';
+import { GrownReply, WorkPill, useGrow } from './working';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { UpdateStrip } from './update-card';
@@ -16,7 +19,7 @@ import { AppStepLine, Badge, Composer, type NextControls, Icon, MessageActions, 
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
-import { reduced, usePresence } from './motion';
+import { MOVE_MS, MOVE_S, left, reduced, usePresence } from './motion';
 import { Num } from './num';
 import { RunBlock, Under, runShowsAtEnd, runsUnder } from './runs';
 import { AppLine, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
@@ -25,7 +28,8 @@ import { leadUnread } from '../shared/unread';
 import { MadeImage, SentFiles } from './attach';
 import { TaskReport, reviewsInThread } from './task-report';
 import { FormCard } from './forms';
-import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
+import { AppsPill, ArtifactCard, ArtifactsPill, MakingCard } from './artifact';
+import { useMaking } from './making';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
@@ -38,7 +42,7 @@ import { TapButton, TapLand, TapStatus, type Tap } from './tap';
 import { lastOfYours, mergeTap, prTap, staleStep } from './offers';
 import { nextCardPlace, stepAction, takesSteps, tapKey } from '../shared/next-steps';
 import { LIVE_AGENTS } from '../shared/live';
-import { shimmerTitle, taskMeta } from '../shared/task-meta';
+import { pausedUntil, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { TaskSteps } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
@@ -49,13 +53,14 @@ import { progressLayout } from '../shared/progress';
 import { ComputerCard, PanelComputer, useComputerExpiry } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
-import { chatShape, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
-import { LooseWork, NewsReply, PlainRows, RunDigest, RunMessage, StartedLine, WorkLine } from './crew-chat';
+import { chatShape, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, tasksNamed, withExtras } from '../shared/crew-chat';
+import { LooseWork, NewsReply, PlainRows, RunDigest, RunMessage, TaskBranch, WorkLine } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
+import type { Named } from './task-names';
 import { placeOfChat, rowOf, takePlace, watchPlace } from './chat-place';
 import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
 import { showOutside } from '../shared/outside';
@@ -117,6 +122,19 @@ function LiveActivity({
   return <Activity {...props} label={label} note={(!!fallbackNote || !!note) && !liveOn} growing={!!note && !liveOn} />;
 }
 
+/** The tasks a reply names in full, kept per message, so the same list comes back until a task is added or renamed. */
+const namedBy = new WeakMap<Message, { titles: string; named: Named[] | undefined }>();
+let titlesOf: { of: Task[]; titles: string } = { of: [], titles: '' };
+function namedIn(m: Message, tasks: Task[]): Named[] | undefined {
+  if (titlesOf.of !== tasks) titlesOf = { of: tasks, titles: tasks.map((t) => t.id + t.title).join('\n') };
+  const was = namedBy.get(m);
+  if (was?.titles === titlesOf.titles) return was.named;
+  const found = tasksNamed(m.text, tasks);
+  const named = !found.length ? undefined : JSON.stringify(found) === JSON.stringify(was?.named) ? was!.named : found;
+  namedBy.set(m, { titles: titlesOf.titles, named });
+  return named;
+}
+
 export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; project: Project; newSince?: number }) {
   countDraw('chat:' + project.id);
   // Your messages on their way show at the end at once (pending-send.ts).
@@ -142,9 +160,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const live = useLiveBubble(chatKey, msgs);
+  // The page being made, until its finished card can take its place.
+  const making = useMaking(chatKey, msgs);
   // The "N new" line sits above the first reply you hadn't seen when you opened the chat.
   // Once you write back, you have read them, so the line goes.
-  const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && m.at > newSince);
+  const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && !m.progress && m.at > newSince);
   const firstNew = firstNewAt < 0 || msgs.slice(firstNewAt).some((m) => m.role === 'user') ? '' : msgs[firstNewAt].id;
   // The line goes above that reply's steps too, which come just before it.
   let lineAt = firstNewAt;
@@ -159,7 +179,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // The saved copy of a message you just sent takes the sending one's place without settling in again.
   if (sending.landed) for (const m of msgs) if (m.role === 'user' && !isPendingId(m.id)) seen.current.ids.add(m.id);
   // A reply that was written live takes its bubble's place without settling in again.
-  if (live.replacedBy) seen.current.ids.add(live.replacedBy);
+  if (live.replacedBy && !live.note) seen.current.ids.add(live.replacedBy);
   const fresh = (id: string) => (seen.current!.ids.has(id) ? '' : ' fresh');
   const lastReply = lastReplyId(msgs);
   // Continue shows on a cut-off note only while nothing was said after it.
@@ -175,6 +195,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // A project's chat is only talk; a plain crew's work is quiet lines in its reply (crew-chat.ts).
   const crew = crewChat(msgs, mineTasks, threads, plain ? 'plain' : 'work');
   const sentOf = (userId: string) => (t: Task) => threads.sent.get(sentKey(userId, t.id));
+  // What your last message started. While the crew still answers it stands at the end, right under the reply being
+  // written, which is where it stays once the reply lands.
+  const lastYours = plain ? undefined : [...msgs].reverse().find((m) => m.role === 'user')?.id;
+  const lastWork = (lastYours && threads.under.get(lastYours)) || [];
+  const trailing = lastYours && project.leadBusy ? crew.loose.get(lastYours) : undefined;
+  const namesIn = (m: Message) => (plain ? undefined : namedIn(m, mineTasks));
   // The last reply of each turn says how long it took, under it while you point at it.
   const ranFor = runsUnder(msgs);
   const saysTook = new Set([...ranFor.values()].map((m) => m.id));
@@ -196,18 +222,18 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const offer = (key: string, words?: string) => (label: string): Tap => ({ chat: chatKey, key, label, text: words || label, run: () => api('POST', `/api/projects/${project.id}/messages`, { text: words || label, idempotencyKey: key }) });
   const msgItem = (m: Message) => {
     if (m.role === 'user') {
-      const loose = crew.loose.get(m.id);
+      const loose = trailing && m.id === lastYours ? undefined : crew.loose.get(m.id);
       const you = <UserMessage key={m.id} m={m} agent={agent} className={fresh(m.id) + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames} />;
       return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
-    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
+    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} cat={avatarOf(project)} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} replying={live.on} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'image') return <MadeImage key={m.id} m={m} run={ctx.run} className={fresh(m.id)} />;
-    if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} />;
+    if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} waits={making.waits === m.id} onReady={making.ready} />;
     if (m.role === 'form') return m.form ? <div key={m.id} className={fresh(m.id).trim()}><FormCard ctx={ctx} m={m} /></div> : null;
     if (m.role === 'access') return m.access ? <AccessCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} /> : null;
     if (m.role === 'talk') return m.talk ? <CrewTalkCard key={m.id} ctx={ctx} m={m} className={fresh(m.id)} /> : null;
@@ -223,7 +249,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
       // Always a pair, so the line isn't rebuilt when its tip comes or goes.
-      return [<StartedLine key={m.id} ctx={ctx} tasks={[t]} sent={() => m.cardSent} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
+      return [<TaskBranch key={m.id} ctx={ctx} tasks={[t]} sent={() => m.cardSent} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
     const pick = offer(tapKey.pick(m.id));
     const idea = (label: string) => offer(tapKey.idea(m.id, label))(label);
@@ -243,8 +269,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     // A project's tasks report in the Work column, not here.
     if (crew.newsFolded.has(m.id)) return null;
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} m={m} live={crew.asking.get(m.fromTask.id) === m.id} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
-    const work = plain ? crew.rows.get(m.id) : undefined;
-    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></div>;
+    const work = crew.rows.get(m.id);
+    return <GrownReply key={m.id} fresh={!!fresh(m.id)} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply names={namesIn(m)} onTask={ctx.openTask} choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{work && !plain && <TaskBranch ctx={ctx} tasks={work} sent={sentOf(crew.hosts.get(m.id)!)} joined />}{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && plain && <PlainRows ctx={ctx} tasks={work} asking={crew.asking} />}<Under at={m.at} run={ranFor.get(m.id)} /></GrownReply>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -254,7 +280,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc, plain];
     const asks = (list: Task[] | undefined) => (list || []).map((t) => crew.asking.get(t.id));
-    if (m.role === 'user') return [...base, agent, !!threadAction(m), crewNames.join('\n'), ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
+    if (m.role === 'user') return [...base, agent, !!trailing && m.id === lastYours, !!threadAction(m), crewNames.join('\n'), ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       const day = crew.digest.get(m.id);
@@ -265,14 +291,15 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', saysTook.has(m.id)];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', !!m.run?.live && live.on, saysTook.has(m.id)];
     }
-    if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
+    if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), making.waits === m.id];
     if (m.role === 'assistant') {
-      const work = plain ? crew.rows.get(m.id) : undefined;
+      const work = crew.rows.get(m.id);
+      const branch = plain || !work ? [] : work.flatMap((t) => [t, pausedUntil(t, ctx.snap.usage), threads.sent.get(sentKey(crew.hosts.get(m.id)!, t.id))]);
       const about = m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : undefined;
       const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, crew.newsFolded.has(m.id), ...tasksOf(about ? [about] : [])] : [];
-      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, ranFor.get(m.id), ...tasksOf(work), ...asks(work), ...news];
+      return [...base, m.id === lastReply, m.id === lastReply ? queuedKeys.join('\n') : '', JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, ranFor.get(m.id), namesIn(m), ...branch, ...(plain ? [...tasksOf(work), ...asks(work)] : []), ...news];
     }
     // System lines read the crew member only for Continue; the cards that show it (blocked, access) take it whole.
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
@@ -311,6 +338,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
             }).flat();
           })()}
           {live.on && <LiveReply chatKey={chatKey} />}
+          {making.page && <MakingCard key={'making-' + making.page.n} page={making.page} />}
+          {trailing && <TaskBranch ctx={ctx} tasks={trailing} sent={sentOf(lastYours!)} joined={live.on} />}
           {working && (
             <LiveActivity
               chatKey={chatKey}
@@ -325,7 +354,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
               onSwitch={(a) => void switchTo(ctx, project, a)}
             />
           )}
-          {!plain && !project.leadBusy && <WorkLine ctx={ctx} tasks={mineTasks} since={lastSaidAt} />}
+          {!plain && !project.leadBusy && <WorkLine ctx={ctx} tasks={lastWork.length ? mineTasks.filter((t) => !lastWork.includes(t)) : mineTasks} since={lastSaidAt} />}
           </StillFaces>
         </div>
       </div>
@@ -711,7 +740,8 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      <span className={special ? 'activity-label is-health' : 'shimmer-text'} key={special ? health!.phase : growing ? 'growing' : shown}>{shown}</span>
+      {special && <WorkMark job={health!.phase === 'stalled' ? 'rest' : 'think'} cat={avatarOf(project)} />}
+      {special ? <span className="activity-label is-health" key={health!.phase}>{shown}</span> : <WorkPill words={shown} cat={avatarOf(project)} job={note ? 'think' : undefined} />}
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
           {onRetry && <button type="button" className="qtray-act strong" onClick={onRetry}>Retry</button>}
@@ -864,11 +894,12 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     seen.current = { n, room: room.current };
     const max = el.scrollHeight - el.clientHeight;
     const g = glide.current;
-    const t = g ? (performance.now() - g.t0) / GLIDE_MS : 1;
-    if (t >= 1) glide.current = null;
-    let top = t >= 1 ? max : max - g!.from * (1 - t) ** 3;
+    const ms = g ? performance.now() - g.t0 : MOVE_MS;
+    const rest = ms >= MOVE_MS ? 0 : left(ms, MOVE_S);
+    if (!rest) glide.current = null;
+    let top = rest ? max - g!.from * rest : max;
     // The end came closer by itself (the chat got shorter): the glide goes on from here, not back up.
-    if (g && t < 1 && el.scrollTop > top) (top = Math.min(el.scrollTop, max)), (g.from = (max - top) / (1 - t) ** 3);
+    if (g && rest && el.scrollTop > top) (top = Math.min(el.scrollTop, max)), (g.from = (max - top) / rest);
     if (Math.abs(el.scrollTop - top) > (g ? 0.5 : 1)) el.scrollTop = top;
     stood.current = top;
   };
@@ -1022,6 +1053,14 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     const opts = { passive: true } as const;
     // A live bubble grew (it draws without the chat, so the chat's own after-render check doesn't run): the same check.
     const onGrew = () => (pinned.current ? follow() : (hold(), syncAway(el)));
+    // Something new takes its place at the end (the working pill, the reply that grows out of it): what is above it
+    // makes room on the same spring. Never while you scroll, and never up.
+    const onGlide = () => {
+      if (!pinned.current || held.current || performance.now() - touched.current < 800 || sprung(el)) return;
+      const more = el.scrollHeight - el.clientHeight - stood.current;
+      if (more > 1 && more < el.clientHeight) toEnd(more);
+    };
+    el.addEventListener('surfers-glide', onGlide);
     el.addEventListener('surfers-grew', onGrew);
     el.addEventListener('surfers-unpin', onUnpin);
     el.addEventListener('scroll', onScroll, opts);
@@ -1037,6 +1076,7 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
       later.current = 0;
       el.removeEventListener('surfers-unpin', onUnpin);
       el.removeEventListener('surfers-grew', onGrew);
+      el.removeEventListener('surfers-glide', onGlide);
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchmove', touch);
@@ -1333,10 +1373,11 @@ export function useLiveBubble(key: string, msgs: Message[]): LiveMeta {
   const id = meta.replacedBy;
   let shown = false;
   if (id) for (let i = msgs.length - 1; i >= 0 && !shown; i--) shown = msgs[i].id === id;
-  useEffect(() => {
+  // Before the paint, so its words never show twice: in the message and still in the working line.
+  useLayoutEffect(() => {
     if (shown && id) dropLive(key, id);
   }, [shown, id, key]);
-  return shown ? { on: false, replacedBy: id } : meta;
+  return shown ? { on: false, replacedBy: id, note: meta.note } : meta;
 }
 
 /** The working line under a live bubble: what it is doing, never the words the bubble already shows. */
@@ -1363,6 +1404,7 @@ export function LiveReply({ chatKey, mentions, className = '' }: { chatKey: stri
   const ref = useRef<HTMLDivElement>(null);
   // Before paint: the chat keeps its end in view (or your place) as the bubble grows (useStickToBottom).
   useLayoutEffect(() => void ref.current?.closest('.scroll')?.dispatchEvent(new Event('surfers-grew')), [text]);
+  useGrow(ref, !!e && !!text.trim());
   if (!e || !text.trim()) return null;
   if (e.replacedBy) {
     return <div ref={ref} className={'reply live-reply' + className} data-live={chatKey} aria-live="off"><Text text={text} reply mentions={mentions} /></div>;
@@ -1400,8 +1442,6 @@ export function JumpDown({ show, onClick }: { show: boolean; onClick: () => void
 
 type Anchor = { el: Element; y: number };
 
-/** How long the glide to the end takes after you send. */
-const GLIDE_MS = 450;
 
 /** How far an element's top sits below the top of the scroll area's view. */
 const offsetIn = (box: HTMLElement, el: Element) => el.getBoundingClientRect().top - box.getBoundingClientRect().top;
@@ -1451,7 +1491,7 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
 
 /** The agent's reply, when it is the last thing said in the chat. Only it shows a next step. */
 function lastReplyId(msgs: Message[]): string {
-  const last = [...msgs].reverse().find((m) => steers(m) || m.role === 'assistant');
+  const last = [...msgs].reverse().find((m) => steers(m) || (m.role === 'assistant' && !m.progress));
   return last?.role === 'assistant' ? last.id : '';
 }
 
@@ -1573,13 +1613,13 @@ function JobsPill({ jobs, open, onToggle }: { jobs: BackgroundJob[]; open: boole
   const ended = last.status === 'done' ? 'Passed' : last.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${ended}`}>
         <Icon name="terminal" size={14} />
         <span className="pill-job-label">{label}</span>
         <Icon name={JOB_END_ICON[last.status] || 'circle-x'} size={14} className={'pill-job-end ' + last.status} label={ended} />
       </button>
       {open && (
-        <div className="pop jobs-pop" role="group" aria-label="Background jobs">
+        <div className="pop jobs-pop" data-pop role="group" aria-label="Background jobs">
           {jobs.map((j) => (
             <div key={j.id} className="job-row">
               <div className="job-top">
@@ -1684,7 +1724,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
       <Icon name="back" size={16} />
       <span className="task-back-av">
         <ProjectAvatar project={project} size={24} />
-        {leadNew > 0 && <Badge n={leadNew} />}
+        {leadNew > 0 && <Badge n={leadNew} over />}
       </span>
       <span className="task-peek" role="tooltip">
         <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · {keys('⌘[')} to go back</small>
@@ -1709,11 +1749,17 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const msgs = prog.hidden.size || reports.hidden.size ? all.filter((m) => !prog.hidden.has(m.id) && !reports.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
+  const making = useMaking('task:' + taskId, msgs);
   const lastReply = lastReplyId(msgs);
   const beside = usePrWorkspaceOpen('task:' + taskId);
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
   const hasRuns = msgs.some((m) => m.role === 'run');
+  // Only what is said while you look comes in with a movement; a reply you saw being written is there already.
+  const opened = useRef({ id: taskId, at: Date.now(), written: new Set<string>() });
+  if (opened.current.id !== taskId) opened.current = { id: taskId, at: Date.now(), written: new Set() };
+  if (writing.replacedBy && !writing.note) opened.current.written.add(writing.replacedBy);
+  const fresh = (m: Message) => m.at > opened.current.at && !opened.current.written.has(m.id);
   const artMsgs = withEarlier(tail.before, msgs);
   const arts = layoutAfter(tail.before, artMsgs);
   // A long task draws its newest part, and earlier items as you scroll up.
@@ -1739,7 +1785,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, making.waits === m.id, arts.hidden.has(m.id), arts.older.has(m.id), arts.version.get(m.id), ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', m.role === 'run' && !!m.run?.live && writing.on, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1755,11 +1801,17 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const agent = t.agent || 'claude';
   const takesNow = LIVE_AGENTS.has(agent);
   const works = t.busy || t.status === 'working';
+  const report = reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && !!t.report;
+  // The buttons in a row of their own at the end of the talk. Right under the last reply, that reply's time goes under
+  // them, not behind them.
+  const endRow = !next?.replyId && (steps.length > 0 || !!changes || !!toMerge);
+  const lastItem = arts.order[arts.order.length - 1];
+  const ends = endRow && lastItem?.role === 'assistant' && !t.question && !report && !writing.on && !live && !t.appStep ? lastItem : undefined;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 16 }}>
+          <div className="chatcol feed">
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1772,7 +1824,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, dayBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} cat={project && avatarOf(project)} chatKey={'task:' + taskId} run={m.run} replying={writing.on} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} under={saysTook.has(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1784,16 +1836,17 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               ) : m.role === 'image' ? (
                 <MadeImage key={m.id} m={m} run={ctx.run} />
               ) : m.role === 'artifact' ? (
-                arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} />
+                arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={fresh(m)} waits={making.waits === m.id} onReady={making.ready} />
               ) : m.role === 'form' ? (
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}<Under at={m.at} run={ranFor.get(m.id)} /></div>
+                <GrownReply key={m.id} fresh={fresh(m)} className={'reply' + (fresh(m) ? ' fresh' : '')} data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ react: reactOf(m), at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}{m.id !== ends?.id && <Under at={m.at} run={ranFor.get(m.id)} />}</GrownReply>
               )))}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
-            {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
+            {report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
+            {making.page && <MakingCard key={'making-' + making.page.n} page={making.page} />}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <LiveActivity
                 chatKey={'task:' + taskId}
@@ -1814,7 +1867,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {/* No reply to hang it under (it works, asks, or has nothing to offer but its changes): the row ends the talk. */}
-            {!next?.replyId && (steps.length > 0 || changes || toMerge) && <div className="reply task-end">{nextCard}</div>}
+            {endRow && <div className="reply task-end">{nextCard}{ends && <Under at={ends.at} run={ranFor.get(ends.id)} />}</div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
           </div>
@@ -1905,7 +1958,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     <>
       <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
         {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
-        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <header className="g-phead" data-pane="" data-tauri-drag-region={drag('deep')}>
         <div className="head-side">
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
@@ -2022,6 +2075,7 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
       <button
         type="button"
         className="grow ps-row"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`AI: ${agentLabel(agent)}, ${name}. Change`}
         onClick={(e) => {
@@ -2046,8 +2100,8 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
         <Icon name="chev" size={14} />
       </button>
       {shown && (
-        <div className={'menu tm-menu' + (closing ? ' closing' : '')} role="dialog" aria-label="Agent and model" style={at}>
-          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
+        <div className={'menu tm-menu' + (closing ? ' closing' : '')} data-pop role="dialog" aria-label="Agent and model" style={at}>
+          <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), setOpen(false))} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
         </div>
       )}
     </div>
@@ -2065,10 +2119,10 @@ function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: Agent
   );
 }
 
-/** The model menu, opening directly above the inline model chip. */
+/** The model menu, opening directly above the inline model chip. Picking a model closes it, as any menu; the effort goes along with a model, so picking that doesn't. */
 function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
   const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
-  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
+  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={(a, id) => (pick(a, id), onClose())} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
 }
 
 /** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
@@ -2248,7 +2302,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           {def.on && <Icon name="check" size={13} sw={2.2} />}
         </button>
       )}
-      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-model-view={b}>
+      <div ref={frame} className={'tm-frame' + (shownIds.length + (more ? 1 : 0) >= TALL_FROM ? ' tall' : '')} tabIndex={-1} onKeyDown={onKeyDown} data-own-arrows data-model-view={b}>
         <div className="tm-body">
           {rail && (
             <div className="tm-rail">
@@ -2567,7 +2621,10 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
   const [typing, setTyping] = useState(false);
   const [path, setPath] = useState(a.path || '');
   const send = (body: object) => ctx.run(() => api('POST', `/api/access/${m.id}`, body));
-  const server = a.kind === 'app' ? (ctx.snap.mcpServers || []).find((s) => s.name.toLowerCase().includes((a.app || '').toLowerCase()) || (a.app || '').toLowerCase().includes(s.name.toLowerCase())) : undefined;
+  // Each of the app's accounts it doesn't have yet, so you pick which one it gets.
+  const fits = a.kind === 'app' ? serversNamed(a.app, ctx.snap.mcpServers || []) : [];
+  const off = fits.filter((s) => !project.mcp?.includes(s.id));
+  const servers = off.length ? off : fits;
   const chosen = async (f: { path: string; name: string; isGit: boolean }) => (f.isGit ? void (await send({ path: f.path })) : setFolder(f));
   const pick = async () => {
     if (!ctx.acc.canPickFolder) return setTyping(true);
@@ -2647,7 +2704,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
         ) : (
           <span className="answers">
             {a.kind === 'folder' && <button className="btn" onClick={() => void pick()}>Choose folder…</button>}
-            {a.kind === 'app' && (server ? <button className="btn" onClick={() => void send({ mcp: server.id })}>Turn on {server.name}</button> : <button className="btn" onClick={() => ctx.openSettings('mcp')}>Connect…</button>)}
+            {a.kind === 'app' && (servers.length ? servers.map((s) => <button key={s.id} className="btn" onClick={() => void send({ mcp: s.id })}>Turn on {fits.length > 1 ? s.account || s.name : s.name}</button>) : <button className="btn" onClick={() => ctx.openSettings('mcp')}>Connect…</button>)}
             {a.kind === 'computer' && (project.computer ? <button className="btn" onClick={() => void send({ computer: project.computer })}>Use its computer</button> : <button className="btn" onClick={() => ctx.openSettings('computers')}>Set up a sandbox…</button>)}
             {a.kind === 'images' && <button className="btn" onClick={() => void send({})}>Turn on images</button>}
             <button className="btn quiet" onClick={() => void send({ give: false })}>Not now</button>

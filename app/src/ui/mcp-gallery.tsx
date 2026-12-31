@@ -13,6 +13,8 @@ import { BRAND_ICONS } from './brand-icons';
 import { LoadFailed } from './load-failed';
 import { Foam } from './surf';
 import { vault, MAC } from './platform';
+import { safeHost } from '../shared/safe-host';
+import { AccountNames, LimitPick, NEW_ACCOUNT, OFF_FOR_NOW, accountBody, accountReady } from './app-accounts';
 
 export type AddKind = 'url' | 'cmd' | 'json';
 /** The six apps on the first Apps screen. Search and Browse all still reach the rest. */
@@ -34,6 +36,11 @@ export function useCatalog(deps: unknown[] = []) {
   return { cat, error, reload };
 }
 
+/** An app you use already takes another account. GitHub borrows the one sign-in on this computer, so it can't. */
+export function canAddAnother(e: McpCatalogEntry, have: McpServer[]): boolean {
+  return e.auth !== 'github' && e.auth !== 'later' && (have.length > 1 || have.some((s) => s.status === 'connected' || !!s.account));
+}
+
 /** The service's logo on a tile (see brand-icons.ts), or its first letter when there's no logo. */
 export function Mono({ name, id, size }: { name: string; id?: string; size?: 'sm' | 'lg' }) {
   const icon = id ? BRAND_ICONS[id] : undefined;
@@ -50,15 +57,6 @@ function openLink(url: string) {
   void api('POST', '/api/open', { url }).catch(() => window.open(url, '_blank'));
 }
 
-function safeHost(url?: string): string {
-  if (!url) return '';
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-}
-
 export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: Ctx; onPick: (e: McpCatalogEntry) => void; onOwn: (k: AddKind) => void; onGoogleClient: () => void; onBack?: () => void }) {
   const servers = ctx.snap.mcpServers || [];
   const { cat, error: catError, reload: reloadCat } = useCatalog([servers.length]);
@@ -73,8 +71,10 @@ export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: C
   const popular = POPULAR.map((id) => matched.find((e) => e.id === id)).filter((e): e is McpCatalogEntry => !!e);
   const shown = text || browse ? matched : popular;
   const tile = (e: McpCatalogEntry) => {
-    const added = servers.find((s) => s.catalogId === e.id);
+    const have = servers.filter((s) => s.catalogId === e.id);
+    const added = have[0];
     const tag =
+      canAddAnother(e, have) ? <span className="mcp-tag">Add another</span> :
       added?.signIn?.state === 'waiting' ? <span className="mcp-tag">Signing in…</span>
       : added?.status === 'connected' ? <span className="mcp-tag done">Added</span>
       : added?.status === 'needs-auth' && added.tools.length > 0 ? <span className="mcp-tag">Sign in again</span>
@@ -159,21 +159,22 @@ type Step = 'ask' | 'wait' | 'done' | 'error';
 /**
  * The sheet for one-click servers: what will happen, then "Finish in your browser" while it waits,
  * then a check mark. Follows the server's sign-in state from the snapshot, so it also works for
- * "Sign in again" on a server you already have.
+ * "Sign in again" on a server you already have. `another`: the accounts of the app you have, when this adds one more.
  */
-export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: Ctx; entry: McpCatalogEntry | null; serverId?: string; onClose: () => void; onDone: (id: string) => void }) {
+export function ConnectSheet({ ctx, entry, serverId, another, onClose, onDone }: { ctx: Ctx; entry: McpCatalogEntry | null; serverId?: string; another?: McpServer[]; onClose: () => void; onDone: (id: string) => void }) {
   const [step, setStep] = useState<Step>('ask');
   const [id, setId] = useState<string | undefined>(serverId);
   const [onNew, setOnNew] = useState(true);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState(NEW_ACCOUNT);
   const s: McpServer | undefined = id ? (ctx.snap.mcpServers || []).find((x) => x.id === id) : undefined;
   // Services with a server per region (Datadog): the one you're on now, else the default.
   const sites = entry?.sites || [];
   const [siteId, setSiteId] = useState(() => (sites.find((x) => x.url === s?.url) || sites[0])?.id || '');
   const site = sites.find((x) => x.id === siteId);
-  const name = entry?.name || s?.name || 'Server';
+  const name = s?.account ? s.name : entry?.name || s?.name || 'Server';
   const host = site?.host || entry?.host || safeHost(s?.url) || 'the service';
   const github = entry?.auth === 'github' || s?.auth === 'github';
   const needGitHub = github && !ctx.acc.github.set;
@@ -206,13 +207,14 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
   });
 
   const go = async () => {
-    if (busy) return;
+    if (busy || (another && !id && !accountReady(draft, another))) return;
     setErr('');
     setBusy(true);
     try {
-      // A site entry always goes through the gallery, so a different site moves the server there.
-      if (entry && (!id || site)) {
-        const r = await api<{ server: McpServer; url?: string }>('POST', `/api/mcp-catalog/${entry.id}`, { ...(id ? {} : { onByDefault: onNew }), ...(site ? { site: site.id } : {}) });
+      // A site entry always goes through the gallery, so a different site moves the server there; so does a Grafana
+      // with a token that switches to Grafana Cloud's sign-in.
+      if (entry && (!id || site || s?.kind === 'local')) {
+        const r = await api<{ server: McpServer; url?: string }>('POST', `/api/mcp-catalog/${entry.id}`, { ...(id ? { server: id } : another ? accountBody(draft, another) : { onByDefault: onNew }), ...(site ? { site: site.id } : {}) });
         setId(r.server.id);
         setStep(github ? (r.server.status === 'connected' ? 'done' : 'wait') : 'wait');
       } else if (id) {
@@ -221,13 +223,15 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
       }
     } catch (e) {
       setErr((e as Error).message);
-      setStep('error');
+      // Names to change are on the first step.
+      setStep(another && !id ? 'ask' : 'error');
     } finally {
       setBusy(false);
     }
   };
   const cancel = async () => {
-    if (step === 'wait' && id && !github) await api('POST', `/api/mcp/${id}/sign-in/cancel`).catch(() => undefined);
+    // A new account that didn't finish its sign-in goes away again with this.
+    if ((step === 'wait' || another) && id && !github) await api('POST', `/api/mcp/${id}/sign-in/cancel`).catch(() => undefined);
     onClose();
   };
 
@@ -235,10 +239,10 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
   if (step === 'ask')
     body = (
       <>
-        <div className="row" style={{ gap: 12 }}>
+        {another && !id ? <h2>Add another {name} account</h2> : <div className="row" style={{ gap: 12 }}>
           <Mono name={name} id={entry?.id || s?.catalogId} size="lg" />
           <div><h2>{id ? `Sign in to ${name}` : `Connect ${name}`}</h2><span className="faint" style={{ fontSize: 13 }}>{entry ? `Official · run by ${entry.by}` : host}</span></div>
-        </div>
+        </div>}
         <p>
           {needGitHub
             ? 'This uses your GitHub account. Sign in to GitHub first.'
@@ -248,6 +252,7 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
                 ? `Pick the site your ${name} account is on, the address you see when you log in. Your browser opens it to approve.`
                 : `Your browser opens ${host}. Choose what agents may see, approve, and come back here.`}
         </p>
+        {another && !id && <AccountNames have={another} draft={draft} onDraft={setDraft} disabled={busy} onEnter={() => void go()} />}
         {site && (
           <div className="group">
             <div className="grow">
@@ -261,20 +266,27 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
             </div>
           </div>
         )}
-        {!needGitHub && !id && (
+        {another && !id && (
+          <>
+            <LimitPick value={draft.limit} onPick={(limit) => setDraft({ ...draft, limit })} disabled={busy} />
+            <p className="acct-note">Your browser may still be signed in to the other account. Switch there before you approve. {OFF_FOR_NOW}</p>
+            {err && <p className="confirm-err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>{err}</p>}
+          </>
+        )}
+        {!needGitHub && !id && !another && (
           <div className="group">
-            <label className="grow" style={{ cursor: 'pointer' }}>
+            <label className="grow">
               <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>Turn on for new crew members</b><span>Existing ones stay off until you switch it on there</span></span>
               <input type="checkbox" className="cm-switch" checked={onNew} onChange={(e) => setOnNew(e.target.checked)} aria-label="On for new crew members" />
             </label>
           </div>
         )}
         <div className="mcp-sheet-foot">
-          <button className="btn small quiet" onClick={onClose}>Cancel</button>
+          <button className="btn small quiet" onClick={() => void cancel()}>Cancel</button>
           {needGitHub ? (
             <button className="btn small" onClick={() => (onClose(), ctx.openSettings('git'))}>Open Git settings</button>
           ) : (
-            <button className="btn small" autoFocus disabled={busy} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
+            <button className="btn small" autoFocus={!another} disabled={busy || (!!another && !id && !accountReady(draft, another))} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
               {busy && <span className="btn-spin" aria-hidden="true" />}
               {busy ? 'Connecting…' : github ? 'Connect' : 'Continue in browser'}
             </button>
@@ -320,15 +332,15 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
         </div>
         <p>{err}</p>
         <div className="mcp-sheet-foot">
-          <button className="btn small quiet" onClick={onClose}>Close</button>
+          <button className="btn small quiet" onClick={() => void cancel()}>Close</button>
           {/* Site entries go back to the menu: the wrong site is the likeliest reason it failed. */}
           <button className="btn small" onClick={() => (site ? setStep('ask') : void go())}>Try again</button>
         </div>
       </>
     );
   return (
-    <div className="mcp-scrim" onMouseDown={(e) => e.target === e.currentTarget && step !== 'wait' && onClose()}>
-      <div className="mcp-sheet" role="dialog" aria-modal="true" aria-label={`Connect ${name}`} data-connect-sheet={step}>{body}</div>
+    <div className="mcp-scrim" onMouseDown={(e) => e.target === e.currentTarget && step !== 'wait' && void cancel()}>
+      <div className="mcp-sheet" role="dialog" aria-modal="true" aria-label={another ? `Add another ${entry?.name || name} account` : `Connect ${name}`} data-connect-sheet={step}>{body}</div>
     </div>
   );
 }
@@ -351,8 +363,9 @@ function grafanaTokenPage(url: string): string {
  * Grafana: any Grafana URL, Cloud or your own, with a service account token (or a username and password) and an
  * optional org ID. The app runs Grafana's own server on this Mac. Grafana Cloud's browser sign-in stays as a link.
  */
-export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ctx; entry: McpCatalogEntry; onClose: () => void; onDone: (id: string) => void; onCloud: () => void }) {
-  const had = (ctx.snap.mcpServers || []).find((x) => x.catalogId === entry.id);
+export function GrafanaSheet({ ctx, entry, serverId, another, onClose, onDone, onCloud }: { ctx: Ctx; entry: McpCatalogEntry; serverId?: string; another?: McpServer[]; onClose: () => void; onDone: (id: string) => void; onCloud: () => void }) {
+  const had = serverId ? (ctx.snap.mcpServers || []).find((x) => x.id === serverId) : undefined;
+  const [draft, setDraft] = useState(NEW_ACCOUNT);
   const [url, setUrl] = useState('');
   const [basic, setBasic] = useState(false);
   const [token, setToken] = useState('');
@@ -369,7 +382,7 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
     const t = setTimeout(() => onDone(done.id), 1100);
     return () => clearTimeout(t);
   }, [done]);
-  const ready = !!url.trim() && (basic ? !!username.trim() && !!password : !!token.trim());
+  const ready = (!another || accountReady(draft, another)) && !!url.trim() && (basic ? !!username.trim() && !!password : !!token.trim());
   const go = async () => {
     if (busy || !ready) return;
     setErr('');
@@ -379,7 +392,7 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
         url,
         ...(basic ? { username, password } : { token }),
         ...(orgId.trim() ? { orgId: orgId.trim() } : {}),
-        ...(had ? {} : { onByDefault: onNew }),
+        ...(another ? accountBody(draft, another) : had ? { server: had.id } : { onByDefault: onNew }),
       });
       setDone(r.server);
     } catch (e) {
@@ -412,24 +425,25 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
     body = (
       <div className="mcp-done">
         <div className="mcp-ok"><Icon name="check" size={22} sw={2.4} /></div>
-        <h2>{entry.name} is connected</h2>
+        <h2>{done.name} is connected</h2>
         <p>{`${done.tools.length} ${done.tools.length === 1 ? 'tool' : 'tools'}.`} {done.onByDefault ? 'New crew members get it.' : 'Turn it on for a crew member to use it.'}</p>
       </div>
     );
   else
     body = (
       <>
-        <div className="row" style={{ gap: 12 }}>
+        {another && !busy ? <h2>Add another {entry.name} account</h2> : <div className="row" style={{ gap: 12 }}>
           <Mono name={entry.name} id={entry.id} size="lg" />
-          <div><h2>{busy ? 'Connecting…' : `Connect ${entry.name}`}</h2><span className="faint" style={{ fontSize: 13 }}>{busy ? "Checking your Grafana. The first time, this also gets Grafana's server." : `Official · run by ${entry.by}`}</span></div>
-        </div>
+          <div><h2>{busy ? 'Connecting…' : `Connect ${had?.name || entry.name}`}</h2><span className="faint" style={{ fontSize: 13 }}>{busy ? "Checking your Grafana. The first time, this also gets Grafana's server." : `Official · run by ${entry.by}`}</span></div>
+        </div>}
         {busy ? (
           <div className="mcp-bar"><span /></div>
-        ) : (
+        ) : another ? null : (
           <p>Works with Grafana Cloud and your own Grafana. {basic ? 'Your password' : 'The token'} is kept in {vault('your Keychain')}. Agents never see it.</p>
         )}
+        {another && <AccountNames have={another} draft={draft} onDraft={setDraft} disabled={busy} onEnter={() => void go()} />}
         <div className="group">
-          {field('g-url', 'Grafana URL', url, setUrl, { placeholder: 'https://your-org.grafana.net', auto: true })}
+          {field('g-url', 'Grafana URL', url, setUrl, { placeholder: 'https://your-org.grafana.net', auto: !another })}
           {basic ? (
             <>
               {field('g-user', 'Username', username, setUsername, { placeholder: 'admin', mono: false })}
@@ -446,19 +460,26 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
             <button className="linkbtn" style={{ fontSize: 13 }} onClick={() => (setBasic(!basic), setErr(''))} data-grafana-basic>{basic ? 'Use a token instead (recommended)' : 'Use a username and password'}</button>
           </div>
         )}
+        {another && (
+          <>
+            <LimitPick value={draft.limit} onPick={(limit) => setDraft({ ...draft, limit })} disabled={busy} />
+            <p className="acct-note">{OFF_FOR_NOW}</p>
+          </>
+        )}
         {err && <p className="confirm-err" role="alert" style={{ color: 'var(--del)', fontSize: 13 }}>{err}</p>}
-        {!busy && !had && (
+        {!busy && !had && !another && (
           <div className="group">
-            <label className="grow" style={{ cursor: 'pointer' }}>
+            <label className="grow">
               <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>Turn on for new crew members</b><span>Existing ones stay off until you switch it on there</span></span>
               <input type="checkbox" className="cm-switch" checked={onNew} onChange={(e) => setOnNew(e.target.checked)} aria-label="On for new crew members" />
             </label>
           </div>
         )}
-        {!busy && (
+        {!busy && !another && (
           <button className="linkbtn" style={{ fontSize: 13, alignSelf: 'flex-start' }} onClick={onCloud} data-grafana-cloud>Grafana Cloud? Sign in with your browser instead</button>
         )}
         <div className="mcp-sheet-foot">
+          {another && <button className="linkbtn acct-cloud" onClick={onCloud} disabled={busy} data-grafana-cloud>Use Grafana Cloud's sign-in</button>}
           <button className="btn small quiet" onClick={onClose} disabled={busy}>Cancel</button>
           <button className="btn small" disabled={busy || !ready} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
             {busy && <span className="btn-spin" aria-hidden="true" />}
@@ -469,7 +490,7 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
     );
   return (
     <div className="mcp-scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="mcp-sheet" role="dialog" aria-modal="true" aria-label={`Connect ${entry.name}`} data-grafana-sheet={done ? 'done' : busy ? 'wait' : 'ask'}>{body}</div>
+      <div className={'mcp-sheet' + (another && !done ? ' acct-sheet' : '')} role="dialog" aria-modal="true" aria-label={another ? `Add another ${entry.name} account` : `Connect ${entry.name}`} data-grafana-sheet={done ? 'done' : busy ? 'wait' : 'ask'}>{body}</div>
     </div>
   );
 }

@@ -32,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>What you say turns into words on this Mac. No sound is saved or sent.</string>
 </dict></plist>
 PLIST
 # What ships inside: Node and the built server with its production packages.
@@ -40,10 +41,12 @@ rm -rf "$APP/Contents/Frameworks"
 # Node lives in a hidden helper app so the dev servers and CLIs agents run never show in the Dock.
 # BUNDLE_NODE (from make) picks the binary: this Mac's chip, or both joined for UNIVERSAL=1.
 scripts/node-helper.sh "$APP" "${BUNDLE_NODE:-$(ls binaries/node-* | head -1)}" "$ID.helper" >/dev/null
+# What listens when you talk instead of type, and the library it uses (BUNDLE_WHISPER, from make).
+scripts/talk-helper.sh "$APP" "${BUNDLE_WHISPER:-$PWD/binaries}" >/dev/null
 rm -rf "$APP/Contents/Resources/sidecar"
 ditto ../.sidecar "$APP/Contents/Resources/sidecar"
 # Ad-hoc signature, so Apple Silicon runs it. Not for distribution: no Developer ID, no notarization.
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "codesign failed; the app may not open" >&2
+codesign --force --deep --sign - --entitlements talk.entitlements "$APP" >/dev/null 2>&1 || echo "codesign failed; the app may not open" >&2
 # The app is rebuilt in place, so Finder and the Dock keep their cached icon unless told it changed:
 # a newer date on the bundle plus a fresh Launch Services registration makes them read icon.icns again.
 # Never for the real app's id: that registration is the installed copy's, and a build here must not stand in for it.

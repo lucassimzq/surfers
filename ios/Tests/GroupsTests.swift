@@ -161,14 +161,31 @@ final class GroupsTests: XCTestCase {
 
     func testAccessCardWords() {
         let servers = [McpServer(id: "m1", name: "Google Sheets MCP"), McpServer(id: "m2", name: "Linear")]
-        XCTAssertEqual(AccessWords.server(for: "Google Sheets", in: servers)?.id, "m1")
-        XCTAssertEqual(AccessWords.server(for: "linear app", in: servers)?.id, "m2")
-        XCTAssertNil(AccessWords.server(for: "Notion", in: servers))
-        XCTAssertNil(AccessWords.server(for: "", in: servers), "no app named matches nothing")
+        func ids(_ app: String, _ list: [McpServer]) -> [String] { AccessWords.servers(for: app, in: list).map(\.id) }
+        XCTAssertEqual(ids("Google Sheets", servers), ["m1"])
+        XCTAssertEqual(ids("linear app", servers), ["m2"])
+        XCTAssertEqual(ids("Notion", servers), [])
+        XCTAssertEqual(ids("", servers), [], "no app named matches nothing")
         XCTAssertEqual(AccessWords.short("/Users/me/Documents/Finance"), "~/Documents/Finance")
         XCTAssertEqual(AccessWords.title(AccessAsk(kind: "folder"), bot: "Books"), "Books would like to use a folder on your \(Desktop.word)")
         XCTAssertEqual(AccessWords.title(AccessAsk(kind: "app", app: "Gmail"), bot: "Books"), "Connect Gmail")
         XCTAssertEqual(AccessWords.what(AccessAsk(kind: "images")), "making images")
+    }
+
+    func testAccountsOfOneApp() throws {
+        let json = """
+        [{"id":"d","name":"Grafana Non-prod","account":"Non-prod","app":"Grafana","catalogId":"grafana","limit":"ask"},
+         {"id":"n","name":"Notion","catalogId":"notion"},
+         {"id":"p","name":"Grafana Prod","account":"Prod","app":"Grafana","catalogId":"grafana","limit":"read"},
+         {"id":"o","name":"Notes"}]
+        """
+        let servers = try JSONDecoder().decode([McpServer].self, from: Data(json.utf8))
+        XCTAssertEqual(McpServer.byApp(servers).map { $0.map(\.id) }, [["d", "p"], ["n"], ["o"]])
+        XCTAssertEqual(servers.map(\.limitWord), ["Asks first", nil, "Read only", nil])
+        // A card for the app offers each account; one that names an account offers that one.
+        XCTAssertEqual(AccessWords.servers(for: "Grafana", in: servers).map(\.id), ["d", "p"])
+        XCTAssertEqual(AccessWords.servers(for: "grafana prod", in: servers).map(\.id), ["p"])
+        XCTAssertEqual(AccessWords.servers(for: "Notion", in: servers).map(\.id), ["n"])
     }
     // MARK: - A thread's hidden tasks, laid out in the thread (the Mac's threadLayout / threadNext)
 

@@ -1,7 +1,7 @@
 // Fails when the Mac app's styles drift off the shared set (DESIGN.md, "One set"; design/tokens.json):
 //   text    12, 13, 14, 15, and 18 and 24 for titles
 //   weight  400, 500, 600 (three are enough to tell a title from a line; in-betweens like 540 and 580 read as mistakes)
-//   gap     2, 4, 8, 12, 16, 20
+//   gap     2, 4, 8, 12, 16, 20, and 28 between messages
 //   corner  0, 10, 12, 14, 16, 18, 20, 22, 999, or 50% (0 and 50% are square and circle)
 //   colour  hex colours belong in the token block above "end style tokens"
 // It reads app/src/ui/styles.css and the sizes written straight into the components (style={{ … }}).

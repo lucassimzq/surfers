@@ -1,0 +1,26 @@
+{
+  "spell": [
+    { "said": "Midway needs a new work tree, rebase it on main.", "is": "Midway needs a new worktree, rebase it on main." },
+    { "said": "rename the use effect hook", "is": "rename the useEffect hook" },
+    { "said": "the WK web view hangs", "is": "the WKWebView hangs" },
+    { "said": "bump type script. Script is fine", "is": "bump TypeScript. Script is fine" },
+    { "said": "use effect, then stop", "is": "useEffect, then stop" },
+    { "said": "docker and postgres", "is": "Docker and Postgres" },
+    { "said": "the movie is good, ask movie about it", "crew": ["Movie"], "is": "the movie is good, ask Movie about it" },
+    { "said": "Tell car guy to check", "crew": ["Car Guy"], "is": "Tell Car Guy to check" },
+    { "said": "open the state index file", "also": ["StateIndex"], "is": "open the StateIndex file" },
+    { "said": "it needs work. Tree is fine", "is": "it needs work. Tree is fine" },
+    { "said": "", "is": "" }
+  ],
+  "fit": [
+    { "before": "", "said": "Open a pull request.", "after": "", "is": "Open a pull request." },
+    { "before": "Bump the version too.", "said": "Open a pull request.", "after": " Thanks!", "is": " Open a pull request." },
+    { "before": "Please", "said": "Open a pull request.", "after": "", "is": " open a pull request." },
+    { "before": "Please ", "said": "I think so.", "after": "", "is": "I think so." },
+    { "before": "ask ", "said": "Surfers to check.", "after": "", "names": ["Surfers"], "is": "Surfers to check." },
+    { "before": "ask ", "said": "WKWebView people.", "after": "", "is": "WKWebView people." },
+    { "before": "run ", "said": "The tests.", "after": "and push", "is": "the tests " },
+    { "before": "(", "said": "Not now.", "after": ")", "is": "not now." },
+    { "before": "x", "said": "  ", "after": "", "is": "" }
+  ]
+}

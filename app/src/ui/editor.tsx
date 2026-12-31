@@ -2,12 +2,15 @@ import { Editor, Extension } from '@tiptap/core';
 import CodeBlock from '@tiptap/extension-code-block';
 import Placeholder from '@tiptap/extension-placeholder';
 import StarterKit from '@tiptap/starter-kit';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { closeHistory } from '@tiptap/pm/history';
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { docToMarkdown, looksLikeMarkdown, markdownToHtml, type DocNode } from './markdown';
 import { mentionPattern, splitMentions } from './mention-marks';
 import { looseEscape } from './escape';
+import { reduced } from './motion';
+import { fit, swaps } from '../shared/said';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, CUSTOM_API_LOGO, GEMINI_LOGO, GROK_LOGO, OPENAI_LOGO, OPENCODE_LOGO, OPENROUTER_LOGO } from './agent-logos';
 import type { AgentId } from '../shared/types';
 
@@ -22,6 +25,23 @@ export interface RichBoxHandle {
   focusEnd: () => void;
   /** Puts "@Name " in place of the "@na" being typed (from onMention). */
   pickMention: (name: string) => void;
+  /** Words you say (talk.ts): they go in where the caret was, and only what changes is written again. */
+  said: SaidHandle;
+}
+
+export interface SaidHandle {
+  /** Words said from now on go where the caret is, or in place of what is selected. */
+  begin: (id: number) => void;
+  /** What was said so far: `done` won't change any more, the rest is still quiet. Returns what stands there, or null when its place is gone. */
+  write: (id: number, text: string, done: string, names: string[]) => string | null;
+  /** Said: one step to undo, however many times it was written. */
+  finish: (id: number, text: string, names: string[]) => string | null;
+  /** The second look. Only the words that differ change, and nothing you have edited since. `atOnce`: it is about to be sent. */
+  better: (id: number, text: string, names: string[], atOnce?: boolean) => void;
+  /** Takes out everything said and leaves what you typed. */
+  remove: () => void;
+  /** Forgets where the words are; they stay. */
+  forget: (id?: number) => void;
 }
 
 /** "@na" right before the caret: what was typed after the @, where it starts and ends, and where to show the list. */
@@ -139,6 +159,164 @@ function mentionMarksPlugin(hooks: () => MarkHooks) {
   });
 }
 
+/** Where the words of one press are. `live`: from here on they can still change. `was`: what was selected, and went. */
+interface Span { id: number; from: number; to: number; live: number; was: string; touched?: boolean }
+interface Said { spans: Span[]; fades: { from: number; to: number; cls: string }[] }
+
+const saidKey = new PluginKey<Said>('said');
+const textIn = (s: EditorState, from: number, to: number) => s.doc.textBetween(from, to, '\n', '\ufffc');
+
+/** Keeps the places of said words through whatever you type around them. */
+const saidPlugin = new Plugin<Said>({
+  key: saidKey,
+  state: {
+    init: () => ({ spans: [], fades: [] }),
+    apply(tr, now, before, after) {
+      const mine = tr.getMeta(saidKey) as Partial<Said> | undefined;
+      if (mine) return { ...now, ...mine };
+      if (!tr.docChanged) return now;
+      // Another draft altogether.
+      if (tr.getMeta('preventUpdate')) return { spans: [], fades: [] };
+      const spans = now.spans.flatMap((s) => {
+        const [from, to] = [tr.mapping.map(s.from, 1), tr.mapping.map(s.to, -1)];
+        if (from > to) return [];
+        return [{ ...s, from, to, live: Math.min(to, Math.max(from, tr.mapping.map(s.live, -1))), touched: s.touched || textIn(before, s.from, s.to) !== textIn(after, from, to) }];
+      });
+      return { spans, fades: [] };
+    },
+  },
+  props: {
+    decorations(state) {
+      const { spans, fades } = saidKey.getState(state)!;
+      const list = [...spans.filter((s) => s.live < s.to).map((s) => Decoration.inline(s.live, s.to, { class: 'said-live' })), ...fades.map((f) => Decoration.inline(f.from, f.to, { class: f.cls }))];
+      return list.length ? DecorationSet.create(state.doc, list) : null;
+    },
+  },
+});
+
+const sameStart = (a: string, b: string) => {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return i;
+};
+
+/** The words that change go (.said-out in styles.css) for this long before the right ones come. */
+const FADE_OUT = 140;
+const FADE_IN = 260;
+
+function saidHandle(get: () => Editor | null, placed: { current: boolean }): SaidHandle {
+  const state = () => get()?.state;
+  const find = (id: number) => state() && saidKey.getState(state()!)!.spans.find((s) => s.id === id);
+  const others = (id: number) => saidKey.getState(state()!)!.spans.filter((s) => s.id !== id);
+  /** How it reads between what is around it. */
+  const fitted = (s: Span, text: string, names: string[]) => {
+    const doc = state()!.doc;
+    const [a, b] = [doc.resolve(s.from), doc.resolve(s.to)];
+    return fit(a.parent.textBetween(0, a.parentOffset, undefined, '\ufffc'), text, b.parent.textBetween(b.parentOffset, b.parent.content.size, undefined, '\ufffc'), names);
+  };
+  /** Puts `next` where the words are. The caret stays with them, unless you moved it. */
+  const put = (s: Span, next: string, live: number, step?: 'silent' | 'undoable') => {
+    const ed = get()!;
+    const st = ed.state;
+    const old = textIn(st, s.from, s.to);
+    const same = sameStart(old, next);
+    const tr = st.tr;
+    if (old !== next) next.length > same ? tr.insertText(next.slice(same), s.from + same, s.to) : tr.delete(s.from + same, s.to);
+    const to = s.from + next.length;
+    const { from: a, to: b } = st.selection;
+    const rides = a >= s.from && b <= s.to;
+    if (rides && next) tr.setSelection(TextSelection.create(tr.doc, to));
+    const span: Span = { ...s, to, live: s.from + live, touched: false };
+    // What stands after these words has moved too.
+    const rest = others(s.id).map((o) => (o.from >= s.to ? { ...o, from: o.from + to - s.to, to: o.to + to - s.to, live: o.live + to - s.to } : o));
+    tr.setMeta(saidKey, { spans: [...rest, span], fades: [] });
+    if (step === 'undoable') closeHistory(tr);
+    else tr.setMeta('addToHistory', false);
+    if (step === 'silent') tr.setMeta('preventUpdate', true);
+    if (rides && ed.view.hasFocus()) tr.scrollIntoView();
+    ed.view.dispatch(tr);
+    return span;
+  };
+  const mark = (m: Partial<Said>) => {
+    const ed = get();
+    if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.setMeta(saidKey, m).setMeta('addToHistory', false));
+  };
+  return {
+    begin(id) {
+      const ed = get();
+      if (!ed) return;
+      // A box you were never in: its caret is wherever the editor left it, so the words go after what is there.
+      if (!placed.current && !ed.view.hasFocus()) ed.view.dispatch(ed.state.tr.setSelection(TextSelection.atEnd(ed.state.doc)));
+      ed.view.focus();
+      const { $from, $to, from, to } = ed.state.selection;
+      const one = $from.sameParent($to);
+      const start = one ? from : to;
+      mark({ spans: [...saidKey.getState(ed.state)!.spans, { id, from: start, to, live: to, was: textIn(ed.state, start, to) }] });
+    },
+    write(id, text, done, names) {
+      const s = find(id);
+      if (!s || s.touched) return null;
+      // Nothing yet: what you had selected stays until there is something to put there.
+      if (!text.trim()) return s.was ? '' : textIn(state()!, s.from, s.to);
+      const next = fitted(s, text, names);
+      put(s, next, done.trim() ? sameStart(fitted(s, done, names), next) : 0);
+      return next;
+    },
+    finish(id, text, names) {
+      const s = find(id);
+      if (!s) return null;
+      if (s.touched) {
+        // You changed some of it yourself, so it stays as you left it.
+        mark({ spans: saidKey.getState(state()!)!.spans.map((x) => (x.id === id ? { ...x, live: x.to } : x)) });
+        return null;
+      }
+      if (!text.trim()) return put(s, s.was, s.was.length), s.was;
+      const back = put(s, s.was, s.was.length, 'silent');
+      const next = fitted(back, text, names);
+      put(back, next, next.length, 'undoable');
+      return next;
+    },
+    better(id, text, names, atOnce) {
+      const s = find(id);
+      if (!s || s.touched) return;
+      const old = textIn(state()!, s.from, s.to);
+      // It ends as it does now, whatever you typed after it.
+      const core = fitted(s, text, names).trimEnd().replace(/\.$/, '');
+      const next = core + (/\.\s*$/.test(old) && !/[!?]$/.test(core) ? '.' : '') + /\s*$/.exec(old)![0];
+      const list = swaps(old, next);
+      if (!list.length) return;
+      const change = () => {
+        const now = find(id);
+        if (!now || now.touched || textIn(state()!, now.from, now.to) !== old) return;
+        const span = put(now, next, next.length, 'undoable');
+        if (atOnce || reduced()) return;
+        let moved = 0;
+        const fades = list.flatMap((x) => {
+          const from = span.from + x.at + moved;
+          moved += x.now.length - x.was.length;
+          return x.now ? [{ from, to: from + x.now.length, cls: 'said-in' }] : [];
+        });
+        mark({ fades });
+        window.setTimeout(() => mark({ fades: [] }), FADE_IN);
+      };
+      if (atOnce || reduced()) return change();
+      mark({ fades: list.filter((x) => x.was).map((x) => ({ from: s.from + x.at, to: s.from + x.at + x.was.length, cls: 'said-out' })) });
+      window.setTimeout(change, FADE_OUT);
+    },
+    remove() {
+      const ed = get();
+      if (!ed) return;
+      const tr = closeHistory(ed.state.tr);
+      for (const s of [...saidKey.getState(ed.state)!.spans].sort((a, b) => b.from - a.from)) s.was ? tr.insertText(s.was, s.from, s.to) : tr.delete(s.from, s.to);
+      ed.view.dispatch(tr.setMeta(saidKey, { spans: [], fades: [] }));
+    },
+    forget(id) {
+      const st = state();
+      if (st && saidKey.getState(st)!.spans.length) mark({ spans: id === undefined ? [] : others(id), fades: [] });
+    },
+  };
+}
+
 const LOGOS: Record<AgentId, { d: string; fill: string }> = {
   claude: { d: CLAUDE_LOGO, fill: '#D97757' },
   codex: { d: OPENAI_LOGO, fill: 'currentColor' },
@@ -224,15 +402,21 @@ export const RichBox = forwardRef<
     onTag?: (name: string, el: HTMLElement) => void;
     /** Model words in a block's text, lightly marked. */
     modelSpans?: (text: string) => { from: number; to: number }[];
+    /** Shows instead of the placeholder while the box listens; its name for a screen reader stays. */
+    hint?: string;
+    /** The text changed by your own hand (typing, a paste) or from outside, not by words you said. */
+    onTouched?: () => void;
   }
->(function RichBox({ id, value, placeholder, disabled, onChange, onReshape, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, onEmptyUp, mentionTags, onTag, modelSpans }, ref) {
+>(function RichBox({ id, value, placeholder, hint, onTouched, disabled, onChange, onReshape, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, onEmptyUp, mentionTags, onTag, modelSpans }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<Editor | null>(null);
   // The markdown the box last sent out. A value that differs came from outside (switching chats, Quote, a cleared or restored draft).
   const last = useRef(value);
   // Latest callbacks, so the editor (made once) always calls the current ones.
-  const cb = useRef({ onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans });
-  cb.current = { onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans };
+  const cb = useRef({ onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans, onTouched });
+  cb.current = { onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans, onTouched };
+  // You have had the caret in this draft, so it is where you put it.
+  const placed = useRef(false);
   // Whether a mention list shows, so its keys go to the list first.
   const mentioning = useRef<MentionQuery | null>(null);
   const tellMention = (editor: Editor) => {
@@ -294,7 +478,7 @@ export const RichBox = forwardRef<
         LabeledCode,
         Placeholder.configure({ placeholder }),
         keys,
-        Extension.create({ name: 'mentionMarks', addProseMirrorPlugins: () => [mentionMarksPlugin(() => ({ names: cb.current.names, tags: cb.current.tags, onTag: cb.current.onTag, spans: cb.current.spans }))] }),
+        Extension.create({ name: 'mentionMarks', addProseMirrorPlugins: () => [mentionMarksPlugin(() => ({ names: cb.current.names, tags: cb.current.tags, onTag: cb.current.onTag, spans: cb.current.spans })), saidPlugin] }),
       ],
       content: value ? markdownToHtml(value) : '',
       editorProps: {
@@ -327,6 +511,10 @@ export const RichBox = forwardRef<
         tellMention(editor);
       },
       onSelectionUpdate: ({ editor }) => tellMention(editor),
+      onTransaction: ({ transaction }) => {
+        if (transaction.docChanged && !transaction.getMeta(saidKey)) cb.current.onTouched?.();
+      },
+      onFocus: () => void (placed.current = true),
       onBlur: () => {
         // A click on the list blurs the box first; it picks on mousedown, so the list can go here.
         if (mentioning.current) (mentioning.current = null), cb.current.onMention?.(null);
@@ -346,6 +534,7 @@ export const RichBox = forwardRef<
     const editor = ed.current;
     if (!editor || value === last.current) return;
     last.current = value;
+    placed.current = editor.view.hasFocus();
     // Text ending in a blank line (a quote waiting for your reply) gets an empty line to type on.
     editor.commands.setContent(value ? markdownToHtml(value) + (/\n\s*\n\s*$/.test(value) ? '<p></p>' : '') : '', false);
   }, [value]);
@@ -358,9 +547,9 @@ export const RichBox = forwardRef<
     const editor = ed.current;
     if (!editor) return;
     editor.view.dom.setAttribute('aria-label', placeholder);
-    editor.extensionManager.extensions.filter((e) => e.name === 'placeholder').forEach((e) => (e.options.placeholder = placeholder));
+    editor.extensionManager.extensions.filter((e) => e.name === 'placeholder').forEach((e) => (e.options.placeholder = hint ?? placeholder));
     editor.view.dispatch(editor.state.tr); // redraw the placeholder
-  }, [placeholder]);
+  }, [placeholder, hint]);
 
   useEffect(() => {
     // New names (a bot joined) redraw the orange tags.
@@ -368,6 +557,7 @@ export const RichBox = forwardRef<
     if (editor) editor.view.dispatch(editor.state.tr);
   }, [mentionNames?.join('\n'), JSON.stringify(mentionTags || null)]);
 
+  const [said] = useState(() => saidHandle(() => ed.current, placed));
   useImperativeHandle(ref, () => ({
     focusEnd: () => {
       const editor = ed.current;
@@ -397,6 +587,7 @@ export const RichBox = forwardRef<
       cb.current.onMention?.(null);
       editor.chain().focus().insertContentAt({ from: q.from, to: q.to }, '@' + name + ' ').run();
     },
+    said,
   }));
 
   return <div ref={host} className="rich-host" />;

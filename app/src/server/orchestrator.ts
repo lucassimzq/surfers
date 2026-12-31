@@ -44,6 +44,7 @@ import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { maybeReaction, oneEmoji } from '../shared/reactions.js';
 import { REACT_NEWS, REACT_RULE } from './react-words.js';
+import { accountNews, accountPlace, accountRules, accountStep } from './accounts.js';
 import { Reactions, TurnReaction, type ReactChat } from './reactions.js';
 import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
@@ -60,9 +61,12 @@ import { looksSecret } from './looks-secret.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { consumeRestartIntent } from './daemon.js';
-import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
+import { canBeNote, makesNotes } from '../shared/progress.js';
+import { shimmerTitle } from '../shared/task-meta.js';
+import { Telling } from './telling.js';
+import { SAY_RULE, sayNews } from './say-words.js';
 import { prOfTask } from '../shared/pr-status.js';
-import { cutNext, pickIdea, sameStep, shipStep, stepAction } from '../shared/next-steps.js';
+import { cutNext, mendsPr, pickIdea, sameStep, shipSteps, stepAction } from '../shared/next-steps.js';
 import { PAUSED_LINE } from '../shared/task-meta.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
@@ -74,7 +78,7 @@ import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
-import { chatShape, stripBlocks } from '../shared/crew-chat.js';
+import { chatShape, lastSaid, runSaid, stripBlocks } from '../shared/crew-chat.js';
 import { chatSeesTasks } from '../shared/unread.js';
 import { REPLY_ROLES } from '../shared/task-sections.js';
 import type { ImageSize } from './openai.js';
@@ -82,6 +86,7 @@ import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
+import { PageWriting, type PageOut } from './page-writing.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
 import { outside } from './outside.js';
@@ -617,6 +622,8 @@ export class Orchestrator {
   onLive?: (ev: LiveText) => void;
   /** Replies being written, per chat (live-text.ts). */
   readonly live = new LiveTexts((ev) => this.onLive?.(ev));
+  /** Opens a page that is drawn while it is written (set by main.ts, FrameServer.stream). */
+  streamPage: (() => PageOut) | null = null;
   /** A turn whose words show in another chat than its where says (a group's coordinator writes in its thread). */
   private liveKeyOf = new WeakMap<AbortSignal, string>();
   /** Each project's memory library and the shared one. */
@@ -688,11 +695,15 @@ export class Orchestrator {
   isDraining?: () => boolean;
 
   /** Active agent work that should finish before a drain-swap restarts the daemon. */
-  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number } {
+  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number; asks: string[] } {
     const tasks = this.data.tasks.filter((t) => t.busy && t.status === 'working').map((t) => t.id);
     const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
     const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
-    return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+    // A group's message being handed out: cut off, nobody would answer it.
+    const routing = [...this.aborts.keys()].filter((k) => k.startsWith('coord:')).length;
+    // Waiting for your OK to run a command. Not work to wait for, but the turn behind it ends with a restart.
+    const asks = this.data.tasks.filter((t) => t.question?.kind === 'permission' && this.waiters.has(t.id)).map((t) => t.id);
+    return { count: tasks.length + leads.length + jobs + routing, tasks, leads, jobs, asks };
   }
 
   /** Turns running on one AI's program now, of any kind (a chat, a task, a thread, a crew question). */
@@ -715,7 +726,7 @@ export class Orchestrator {
   /**
    * After a planned restart (forced daemon swap or in-app update), automatically resumes tasks and leads
    * that were actively working when the restart happened, instead of leaving them on the Continue card.
-   * Tasks waiting on a permission prompt or user question stay Needs you.
+   * A task that waited for your OK to run a command asks again; a question in words is still there to answer.
    */
   autoResumePlanned(): number {
     const intent = consumeRestartIntent(this.store.dir);
@@ -725,7 +736,8 @@ export class Orchestrator {
     let resumed = 0;
     for (const t of this.data.tasks) {
       if (!taskIds.has(t.id)) continue;
-      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task was working')) continue;
+      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task ')) continue;
+      const asked = t.question.text.includes('waited for your OK');
       t.question = undefined;
       t.status = 'working';
       t.line = 'Continuing after update…';
@@ -733,7 +745,7 @@ export class Orchestrator {
       for (const q of this.data.queued || []) {
         if (q.kind === 'next' && q.paused && q.projectId === t.projectId && q.taskId === t.id) q.paused = false;
       }
-      this.queueTurn(t, () => this.taskTurn(t, 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
+      this.queueTurn(t, () => this.taskTurn(t, asked ? 'Surfers restarted to apply an update while a command of yours waited for the owner’s OK, so it did not run. Continue where you left off: run it again if you still need it, and the owner is asked again.' : 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
       resumed += 1;
     }
     for (const p of this.data.projects) {
@@ -1361,8 +1373,8 @@ export class Orchestrator {
     const m = this.mcp?.ruleFor(p, 'lead', name);
     if (!m) return undefined;
     if (m.rule === 'allow') return { allow: true };
-    if (m.rule === 'block') return { allow: false, message: `${m.tool} is blocked in Settings.` };
-    return { allow: false, message: `${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
+    if (m.rule === 'block') return { allow: false, message: m.why! };
+    return { allow: false, message: `${m.server.name}: ${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
   }
 
   /** One turn of a lead or a bot. Whatever goes wrong, it never stays looking busy. */
@@ -1406,7 +1418,7 @@ export class Orchestrator {
     const mineNow = delivered.filter((m) => m.role === 'user').at(-1);
     const react = new TurnReaction(this.reactions, { projectId: p.id }, mineNow, this.lastAsked(p, mineNow), text, !!handoff, this.stampOf(p.agent || 'claude', p.model, p.effort));
     const heard = mineNow ? this.reactions.yours({ projectId: p.id }) : '';
-    const notes = new TurnNotes();
+    const notes = this.telling(run, { projectId: p.id }, this.stampOf(p.agent || 'claude', p.model, p.effort));
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
@@ -1434,20 +1446,22 @@ export class Orchestrator {
         return r;
       },
     };
+    const accounts = accountRules(this.mcp, p, 'lead');
+    const heardOf = accountNews(accounts, { sessionId: switched ? undefined : p.leadSessionId, accountsTold: p.accountsTold });
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
       ...(plain ? { fullTools: true } : {}),
       ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heard + base,
+      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heardOf.news + heard + sayNews(agent) + base,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
       cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects) + REACT_RULE,
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE + SAY_RULE,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
@@ -1469,20 +1483,24 @@ export class Orchestrator {
       onText: (said) => {
         const t = react.text(said);
         if (!t) return;
+        const toYou = this.midTurn.reading('lead:' + p.id);
         this.midTurn.answered('lead:' + p.id);
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
         react.said(answer);
-        notes.text(answer);
+        notes.text(answer, toYou);
         // The sidebar line waits for the answer: until a step or the turn's end, this may still be a progress note.
         if (canBeNote(t)) p.lastActivity = Date.now();
         else this.touch(p, t);
         p.leadStep = '';
       },
       onStep: (s, tool) => {
+        s = accountStep(this.mcp, s, tool);
+        if (/(?:^|__)(start_task|message_task)$/.test(tool || '')) notes.hush();
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
-        p.leadStep = s;
+        // In plain words, for the phone's lines too; the run keeps the step as it was written.
+        p.leadStep = shimmerTitle(s);
         this.keepRunLast(run);
         this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool));
       },
@@ -1519,6 +1537,7 @@ export class Orchestrator {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
       p.reactSession = res.sessionId;
+      p.accountsTold = heardOf.told;
     }
     this.halted.delete('lead:' + p.id);
     // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
@@ -1692,7 +1711,7 @@ export class Orchestrator {
     if (!started.length) return;
     const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role !== 'user' && !before.messages.has(m.id));
     if (!quietTurn(turn, started)) return;
-    for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
+    for (const m of turn) if (m.role === 'run' || (m.role === 'assistant' && !m.told)) m.quiet = true;
   }
 
   /**
@@ -2369,21 +2388,23 @@ export class Orchestrator {
     const react = new TurnReaction(this.reactions, chat, this.reactTarget(t, prompt, delivered), this.waitedOnYou.delete(t.id), prompt, false, this.stampOf(t.agent || 'claude', t.model, t.effort));
     if (delivered.some((m) => m.role === 'user')) prompt = this.reactions.yours(chat) + prompt;
     if (t.sessionId && t.reactSession !== t.sessionId) prompt = REACT_NEWS + prompt;
-    const notes = new TurnNotes();
     const before = new Set(this.data.messages.filter((m) => m.taskId === t.id).map((m) => m.id));
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
+    const notes = this.telling(run, { projectId: t.projectId, taskId: t.id }, this.stampOf(t.agent || 'claude', t.model, t.effort));
     // The job reports this turn is about show in its activity row.
     for (const m of delivered) if (m.app?.job) m.app.job.runId = this.runMessages.get(run);
     const agent: AgentId = t.agent || 'claude';
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, t.model, t.effort);
     const handover = switched ? await this.handover(t, agent) : '';
+    const accounts = accountRules(this.mcp, p, 'task');
+    const heardOf = accountNews(accounts, { sessionId: switched ? undefined : t.sessionId, accountsTold: t.accountsTold });
     const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, {
       role: 'task',
       agent,
       agentKey: await this.agents?.key(agent),
       writeRoots: this.writeRoots(t),
-      prompt: handover + prompt,
+      prompt: handover + heardOf.news + sayNews(agent) + prompt,
       // If its program can't open the earlier session any more, the new one starts from a short recap and the list.
       ...(!switched && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
       attachments: files,
@@ -2393,7 +2414,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + REACT_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + SAY_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -2438,10 +2459,11 @@ export class Orchestrator {
       onText: (said) => {
         const s = react.text(said);
         if (!s) return;
+        const toYou = this.midTurn.reading('task:' + t.id);
         this.midTurn.answered('task:' + t.id);
         last = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'assistant', text: s, by });
         react.said(last);
-        notes.text(last);
+        notes.text(last, toYou);
         if (chooseQuestion(s) !== null) {
           card = last;
           cardStale = false;
@@ -2449,6 +2471,7 @@ export class Orchestrator {
         }
       },
       onStep: (s, tool) => {
+        s = accountStep(this.mcp, s, tool);
         const marked = notes.step(tool);
         if (tool && !ONLY_LOOKS.test(tool)) this.editedAt.set(t.id, Date.now());
         if (card && makesNotes(tool)) cardStale = true;
@@ -2457,9 +2480,9 @@ export class Orchestrator {
         if (ownToolName(tool || '').startsWith('computer_')) t.computerAt = Date.now();
         // The run keeps every step; the task keeps only its latest, for its card while it works.
         t.steps = [s];
-        t.line = s + '.';
+        t.line = shimmerTitle(s) + '.';
         t.updatedAt = Date.now();
-        this.touch(p, t.title + ': ' + s, t);
+        this.touch(p, t.title + ': ' + shimmerTitle(s), t);
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool));
       },
@@ -2497,6 +2520,7 @@ export class Orchestrator {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
       t.reactSession = res.sessionId;
+      t.accountsTold = heardOf.told;
       // The handover went; the old AI's context size says nothing about the new session.
       if (switched) {
         delete t.handover;
@@ -2748,7 +2772,7 @@ export class Orchestrator {
     const p = this.store.project(t.projectId);
     const told = this.crewNews(t, 'ask', what, 'pick');
     p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${brief(what)}${told ? TOLD : ''}`);
-    this.touch(p, t.title + ': ' + replyText(what), t);
+    this.touch(p, chatShape(p) === 'plain' ? replyText(what) : t.title + ': ' + replyText(what), t);
     this.store.changed();
   }
 
@@ -3534,6 +3558,8 @@ export class Orchestrator {
     if (done && (t.routineId || resolve || this.saidDone(t))) {
       // A routine run, or you (or the agent, asked by you) said it's done: nothing to merge, so it resolves now.
       this.markDone(t, t.summary || 'Finished', true, quiet);
+      // markDone leaves a plain crew's row alone: this is a real result, so the row reads it.
+      if (chatShape(p) === 'plain' && !t.quiet) this.touch(p, runSaid(t), t);
       return;
     }
     if (done) {
@@ -3548,7 +3574,7 @@ export class Orchestrator {
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
     p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${brief(t.summary)}${told ? TOLD : ''}`);
-    this.touch(p, t.title + ' is ready', t);
+    this.touch(p, chatShape(p) === 'plain' ? runSaid(t) : t.title + ' is ready', t);
     this.store.changed();
     this.checkScheduled();
     if (t.inPlace) this.startWaiting();
@@ -3597,11 +3623,11 @@ export class Orchestrator {
 
   /** The agent's idea for this task, if one is worth showing: new here, and not about a pull request that is gone. */
   private ideaOf(t: Task, raw: unknown): NextStep | undefined {
-    return pickIdea(raw, (label) => !!t.ideasOffered?.includes(sameStep(label)) || namesGonePr(label, this.prsOf(t)));
+    return pickIdea(raw, (label) => mendsPr(label) || !!t.ideasOffered?.includes(sameStep(label)) || namesGonePr(label, this.prsOf(t)));
   }
 
   /**
-   * Works out a task's next steps from what is really there: the one step for its pull request (shipStep), then the
+   * Works out a task's next steps from what is really there: what its pull requests need (shipSteps), then the
    * agent's idea. With nothing left to ship, Mark it done closes the list, so closing it is one tap.
    */
   private setSteps(t: Task, left: { prs: PullRequest[]; repos: Worktree[] }): void {
@@ -3610,15 +3636,15 @@ export class Orchestrator {
     const ready = t.status !== 'done';
     const shipping = ready && !t.settled && (left.prs.length > 0 || !t.nothingToMerge);
     if (shipping) {
-      const ship = shipStep({
+      out.push(...shipSteps({
         prs: left.prs,
         repos: left.repos.map((w) => ({ hosted: this.hosted(t, w), base: w.baseBranch })),
         noPr: this.noPr(t),
         autofixing: (r) => this.prWork.autofixing(r),
-      });
-      if (ship) out.push(ship);
+      }));
     }
-    if (t.nextIdea && namesGonePr(t.nextIdea.label, this.prsOf(t))) delete t.nextIdea;
+    // Versions up to 0.5.0 could save the app's own fix as the idea, which then showed twice.
+    if (t.nextIdea && (mendsPr(t.nextIdea.label) || namesGonePr(t.nextIdea.label, this.prsOf(t)))) delete t.nextIdea;
     if (t.nextIdea) out.push({ ...t.nextIdea });
     const nothingLeft = !shipping || (!left.prs.length && !left.repos.length);
     if (ready && nothingLeft && t.settled?.kind !== 'finished' && !t.report?.incomplete) {
@@ -3650,8 +3676,6 @@ export class Orchestrator {
   private async showSteps(t: Task, force = false): Promise<void> {
     const live = () => this.data.tasks.includes(t) && !this.running(t) && !t.question && (t.status === 'ready' || (t.status === 'done' && !!t.routineId) || (t.status === 'needs' && (force || !!t.nextSteps?.length)));
     if (!live()) return;
-    // Steps from before the app kept the idea on its own.
-    if (!t.nextIdea && t.nextSteps) t.nextIdea = this.ideaOf(t, t.nextSteps);
     const left = t.status === 'done' || t.settled ? { prs: [], repos: [] } : await this.unmerged(t);
     if (live()) this.setSteps(t, left);
   }
@@ -3705,7 +3729,7 @@ export class Orchestrator {
 
   /** You wrote to the task: its steps go at once, and the idea among them isn't offered again. */
   private dropSteps(t: Task): void {
-    const seen = (t.nextSteps || []).filter((s) => pickIdea([s])).map((s) => sameStep(s.label));
+    const seen = (t.nextSteps || []).filter((s) => !mendsPr(s.label) && pickIdea([s])).map((s) => sameStep(s.label));
     if (seen.length) t.ideasOffered = [...new Set([...(t.ideasOffered || []), ...seen])].slice(-30);
     delete t.nextSteps;
     delete t.nextIdea;
@@ -3894,10 +3918,13 @@ export class Orchestrator {
       if (t.allowShell || mode === 'all') return { decision: 'allow' };
       return checkCommand(command, p.allowCommands, mode !== 'ask').safe ? { decision: 'allow' } : undefined;
     }
-    if (t.allowedTools?.includes(name)) return { decision: 'allow' };
+    // What you block or take away counts at once, also over an earlier "Allow for this task".
+    const gone = this.mcp?.takenAway(p, name);
+    if (gone) return { decision: 'deny', message: gone };
     const m = this.mcp?.ruleFor(p, 'task', name);
+    if (m?.rule === 'block') return { decision: 'deny', message: m.why! };
+    if (t.allowedTools?.includes(this.mcp?.toolNameNow(name) ?? name)) return { decision: 'allow' };
     if (m?.rule === 'allow') return { decision: 'allow' };
-    if (m?.rule === 'block') return { decision: 'deny', message: `${m.tool} is blocked in Settings.` };
     if (m?.rule === 'ask') return { decision: 'ask' };
     return !t.readOnly && (p.commands || DEFAULT_COMMANDS) === 'all' ? { decision: 'allow' } : undefined;
   }
@@ -3941,11 +3968,13 @@ export class Orchestrator {
     }
     const m = this.mcp?.ruleFor(p, 'task', name);
     const label = m ? `${m.server.name}: ${m.tool}` : name;
-    const detail = label + ' ' + JSON.stringify(input).slice(0, 300);
+    // For an app with several accounts, also where it goes: the name is yours, the address is the account's own.
+    const place = m ? accountPlace(m.server, this.data.mcpServers || []) : '';
+    const detail = label + (place ? ` · ${place}` : '') + ' ' + JSON.stringify(input).slice(0, 300);
     const answer = await this.ask(t, { kind: 'permission', text: 'Use ' + label + '?', options: ['Allow', 'Allow for this task', 'Deny'], detail });
     if (answer.startsWith(OWNER_REPLY_PREFIX)) return { allow: false, message: 'The owner did not allow that and replied instead: ' + answer.slice(OWNER_REPLY_PREFIX.length) };
     if (answer === 'Allow for this task') {
-      (t.allowedTools ||= []).push(name);
+      (t.allowedTools ||= []).push(this.mcp?.toolNameNow(name) ?? name);
       return { allow: true };
     }
     return answer === 'Allow' ? { allow: true } : { allow: false, message: 'The owner said no.' };
@@ -4061,7 +4090,7 @@ export class Orchestrator {
       t.updatedAt = Date.now();
       const p = this.store.project(t.projectId);
       p.pending.push(`Task "${t.title}" (${t.id}) was reopened.`);
-      this.touch(p, t.title + ' was reopened', t);
+      if (chatShape(p) !== 'plain') this.touch(p, t.title + ' was reopened', t);
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t);
@@ -4169,7 +4198,7 @@ export class Orchestrator {
         if (where.taskId) {
           const t = this.store.task(where.taskId);
           this.setQuestion(t, { kind: 'form', text: `Asked you ${n} ${n === 1 ? 'question' : 'questions'}.`, options: [], formId: msg.id });
-          this.touch(p, t.title + ': asked you ' + n + ' questions', t);
+          this.touch(p, chatShape(p) === 'plain' ? 'Asked you ' + n + ' questions' : t.title + ': asked you ' + n + ' questions', t);
         } else this.touch(p, 'Asked you ' + n + ' questions');
         this.store.changed();
         return `The form "${spec.title}" with ${n} questions is on the owner's screen. End your turn now with one short line. Their answers arrive as their next message.`;
@@ -4928,7 +4957,12 @@ export class Orchestrator {
     }
     if (!isQuiet) {
       p.pending.push(`Task "${t.title}" (${t.id}) is resolved: ${how}.`);
-      this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+      if (chatShape(p) !== 'plain') this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+    }
+    // Closing a job is no news in a plain chat: its row goes back to what the crew last said, and stays where it is.
+    if (chatShape(p) === 'plain' && !t.threadId) {
+      const said = lastSaid(this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.quiet));
+      if (said) p.lastLine = replyLine(said);
     }
     this.store.changed();
     this.checkScheduled();
@@ -6196,10 +6230,30 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return tracker;
   }
 
+  /** Which of the turn's words show in the chat while it works (telling.ts). */
+  private telling(run: RunTracker, where: { projectId: string; taskId?: string }, by: Message['by']): Telling {
+    const told = new Telling({
+      add: (text) => {
+        const m = this.addMessage({ ...where, role: 'assistant', text, progress: true, ...(by ? { by } : {}) });
+        this.keepRunLast(run);
+        return m;
+      },
+      shown: (m) => this.store.changed({ messages: [m.id], projects: [where.projectId], ...(where.taskId ? { tasks: [where.taskId] } : {}) }),
+    }, this.tellAfterMs);
+    this.tellings.set(run, told);
+    run.onPlan = (say, moved) => told.plan(say, moved);
+    return told;
+  }
+  /** Tests shorten it. */
+  tellAfterMs?: number;
+  private tellings = new Map<RunTracker, Telling>();
+
   /** Ends a run; drops it when the turn had nothing to show, like a quick answer. */
   private endRun(tracker: RunTracker, cut?: Run['cut']) {
     const id = this.runMessages.get(tracker);
     this.runMessages.delete(tracker);
+    this.tellings.get(tracker)?.end();
+    this.tellings.delete(tracker);
     const keep = tracker.end(cut);
     if (!keep && id && !this.data.messages.some((m) => m.app?.job?.runId === id)) {
       // Scan from the end: live runs are almost always near the tail of messages.
@@ -6372,6 +6426,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         const live = liveKey ? this.live.turn(liveKey) : NO_LIVE;
         // Words that may turn out to be only an emoji (a reaction) wait, so it never flashes as a reply.
         let start: string | undefined = '';
+        // The page it is writing for show_artifact, drawn as it comes (page-writing.ts).
+        let writing: PageWriting | null = null;
+        let page: LiveText['page'] = null;
+        const written = () => {
+          writing?.end();
+          writing = page = null;
+          live.page(null);
+        };
         try {
           res = await this.runRecorded(where, {
             ...cur,
@@ -6388,6 +6450,16 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               }
               cur.onTextDelta?.(chunk);
             },
+            onToolInput: (chunk, tool) => {
+              if (tool !== undefined) {
+                if (writing) written();
+                // Only where the card will be: a chat's own turn.
+                if (liveKey && ownToolName(tool) === 'show_artifact') writing = new PageWriting(() => this.streamPage?.() ?? null, (p) => (page = p));
+              }
+              if (!writing) return;
+              writing.feed(chunk);
+              if (page) live.page(page);
+            },
             onText: (s) => {
               toolOpen = false;
               beat();
@@ -6403,6 +6475,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               beat();
               start = '';
               live.clear();
+              if (writing) written();
               cur.onStep(s, tool);
             },
             onThinking: (s) => {
@@ -6417,6 +6490,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
             onRetry: (info) => {
               // The engine asks again from the start: what it had written so far is gone.
               live.clear();
+              if (writing) written();
               lastEventAt = Date.now();
               phase = 'retrying';
               this.setHealth(where, {
@@ -6433,6 +6507,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           });
         } finally {
           clearInterval(timer);
+          if (writing) written();
           live.end();
         }
         if (

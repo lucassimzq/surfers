@@ -195,6 +195,8 @@ export interface Project {
   leadSessionAgent?: AgentId;
   /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
   reactSession?: string;
+  /** What its session was last told about apps with several accounts, so it hears of a change once (accounts.ts). */
+  accountsTold?: string;
   /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
   leadTokens?: TokenUse;
   leadSessionTokens?: SessionTokens;
@@ -527,6 +529,8 @@ export interface Task {
   sessionAgent?: AgentId;
   /** The session that knows it may react with an emoji (REACT_RULE). An older one is told once. */
   reactSession?: string;
+  /** What its session was last told about apps with several accounts, so it hears of a change once (accounts.ts). */
+  accountsTold?: string;
   /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
   handover?: 'full';
   /** Tokens every turn of this task used so far. */
@@ -802,6 +806,11 @@ export interface Message {
    * ("Now writing the server side."). Chats fold it into the turn's "Worked for …" row (shared/progress.ts).
    */
   progress?: true;
+  /**
+   * With progress: words for you while long work goes on (what it does first, a phase that ended), so chats show it
+   * where it was said instead of folding it (server/telling.ts). Still a note: never unread, notified or the answer.
+   */
+  told?: true;
   /**
    * For role 'run' or 'assistant' in a lead or bot chat: part of a turn that only started tasks hanging under your
    * message, whose cards already say so (quietTurn in shared/bot-threads.ts). Chats leave it out; it never counts as
@@ -1427,6 +1436,12 @@ export interface LiveText {
   replacedBy?: string;
   clear?: boolean;
   end?: boolean;
+  /**
+   * The page the turn is writing for show_artifact, apart from its words: its card waits in the chat behind frost.
+   * url: where the page is drawn as it is written (frame-server.ts), only on the computer that writes it. null: it is
+   * written, or dropped.
+   */
+  page?: { title: string; url?: string } | null;
 }
 
 /** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
@@ -1755,7 +1770,7 @@ export interface AppSettings {
   opencodeFree?: boolean;
 }
 
-/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
+/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply, merged work or a routine's result. */
 export interface NotifyPrefs {
   needs?: boolean;
   ready?: boolean;
@@ -1765,7 +1780,7 @@ export interface NotifyPrefs {
 /**
  * How Surfers updates itself. auto: downloads and installs when you quit, then says "Updated" once.
  * ask: the update card when one is out, nothing downloads until you press Update.
- * download: downloads in the background, then the update card offers Restart (or it installs when you quit).
+ * download: downloads in the background, then the update card offers Restart now (or it installs when you quit).
  */
 export type AppUpdateMode = 'auto' | 'ask' | 'download';
 
@@ -1802,6 +1817,12 @@ export interface AppUpdateState {
   checkedAt?: number;
   /** You pressed Update or Restart now (or Check now): errors and progress show on the card. */
   asked?: boolean;
+  /**
+   * Restart now was pressed where restarting stops the work going on (Windows). ask: nothing chosen yet; wait: it
+   * restarts when the work is done. jobs: how much there is.
+   */
+  hold?: 'ask' | 'wait';
+  jobs?: number;
   /** The version Later was pressed on: no card for it. */
   dismissed?: string;
   /** The version that ran last time, to notice an update happened. */
@@ -1926,9 +1947,17 @@ export type McpUseBy = 'all' | 'tasks' | 'lead';
 export type McpToolRule = 'allow' | 'ask' | 'block';
 export type McpStatus = 'unknown' | 'checking' | 'connected' | 'failed' | 'needs-auth';
 
+/**
+ * What agents may do with one account: everything its tool rules allow, changes only after your OK, or nothing but
+ * reading. Goes by the tools the app itself marks as only reading; one it doesn't mark counts as a change.
+ */
+export type McpLimit = 'all' | 'ask' | 'read';
+
 export interface McpTool {
   name: string;
   description: string;
+  /** The app says this tool changes nothing. */
+  readOnly?: boolean;
 }
 
 export interface McpServer {
@@ -1961,6 +1990,15 @@ export interface McpServer {
   auth?: 'oauth' | 'github';
   /** Which gallery entry it came from, if any. */
   catalogId?: string;
+  /** Which of its app's accounts it is ("Prod"), once the app has more than one. `name` is then "Grafana Prod" and `app` "Grafana". */
+  account?: string;
+  app?: string;
+  /** Shared by the accounts of a server you added yourself. Gallery apps go by catalogId. */
+  group?: string;
+  /** What agents may do with it. Missing: everything its tool rules allow. */
+  limit?: McpLimit;
+  /** Local servers with an address of their own (Grafana): the host, to tell accounts apart. */
+  address?: string;
   /** A browser sign-in in progress, or how the last one ended. Not saved across launches. */
   signIn?: McpSignIn;
 }

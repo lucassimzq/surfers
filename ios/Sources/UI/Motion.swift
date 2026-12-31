@@ -15,6 +15,23 @@ enum Motion {
     /// Instead of any of them, with Reduce Motion.
     static let calm = Animation.easeInOut(duration: 0.1)
 
+    /// One thing becoming the next in a chat: the message box your bubble, the working line the reply. The Mac's own
+    /// spring (MOVE in motion.tsx): fast first, soft at the end, never past its place.
+    static let flowSeconds = 0.35
+    static let flow = Animation.spring(duration: flowSeconds, bounce: 0)
+
+    /// A card becoming the page it opens (the Mac's OPEN).
+    static let card = Animation.spring(duration: 0.45, bounce: 0)
+
+    /// The frost lifting off something just made (the Mac's .art-thumb.lifts).
+    static let frost = Animation.easeInOut(duration: 0.7)
+
+    /// What is left of the way on that spring, 1 to 0, after so many seconds.
+    static func left(_ seconds: Double) -> Double {
+        let wt = 2 * Double.pi / flowSeconds * max(0, seconds)
+        return (1 + wt) * exp(-wt)
+    }
+
     static func move(_ calm: Bool) -> Animation { calm ? Self.calm : move }
     static func pop(_ calm: Bool) -> Animation { calm ? Self.calm : pop }
 }

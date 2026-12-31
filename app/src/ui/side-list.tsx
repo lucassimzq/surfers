@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
-import { clip } from '../shared/format';
+import { clip, lastMessage } from '../shared/format';
 import { SIDE_LABEL, type SideSection } from '../shared/side';
 import { reduced } from './motion';
 import { Badge, Icon, NeedMark, RowPin, when } from './ui';
@@ -7,7 +7,8 @@ import { Badge, Icon, NeedMark, RowPin, when } from './ui';
 /*
  * The parts of the sidebar's one list (owner's pick 2026-12-28, "Quiet top", after the iPhone's): Pinned, Crews,
  * Projects and Apps. A row is a face and a name. At its end is the yellow mark or a count, never both, and nothing when
- * nothing waits; pointing at it shows when it last said something, with its last words beside it.
+ * nothing waits; pointing at a row with neither shows when it last said something, and the pin. A row with one keeps
+ * just that, so its name never gets shorter under the pointer: its time and Pin are in its right-click menu.
  */
 
 /** The face on every row. Faces centre 28px from the window's edge. */
@@ -17,18 +18,21 @@ export const SIDE_FACE = 24;
 export const rowTip = (line: string) => clip(line, 160);
 
 /**
- * A row's end. The mark never moves or hides; the time and the pin show beside it while the pointer is on the row.
+ * A row's end: the mark or the count, which never moves or hides. With neither, the time and the pin show while the
+ * pointer is on the row.
  * onNeeds: the yellow mark goes straight to what waits (a task, a group's thread), where the row itself opens the chat.
  * A span, because the row is itself a button; the keyboard has ⌥⌘N for the same.
  */
 export function RowEnd({ at, pinned, onPin, needs, onNeeds, fresh, marked }: { at?: number; pinned: boolean; onPin?: () => void; needs: boolean; onNeeds?: { title: string; go: () => void }; fresh: number; marked: boolean }) {
+  const quiet = !needs && !fresh && !marked;
   return (
     <span className="prow-end">
-      {at !== undefined && <span className="prow-when">{when(at)}</span>}
-      {onPin && <RowPin pinned={pinned} onToggle={onPin} />}
+      {quiet && at !== undefined && <span className="prow-when">{when(at)}</span>}
+      {quiet && onPin && <RowPin pinned={pinned} onToggle={onPin} />}
       {needs ? (
         <span
           className={'row-mark' + (onNeeds ? ' go' : '')}
+          data-own-press={onNeeds ? '' : undefined}
           data-tip={onNeeds ? `Needs you · ${clip(onNeeds.title, 60)}` : undefined}
           onClick={onNeeds && ((e) => {
             // The row under it must not open.
@@ -42,11 +46,14 @@ export function RowEnd({ at, pinned, onPin, needs, onNeeds, fresh, marked }: { a
       ) : fresh > 0 ? (
         <span className="row-mark"><Badge n={fresh} /></span>
       ) : (
-        marked && <span className="row-mark"><span className="nb">New</span></span>
+        marked && <span className="row-mark"><Badge n="New" /></span>
       )}
     </span>
   );
 }
+
+/** The first line of a row's right-click menu: when it last said something, for the rows that don't show it themselves. */
+export const rowWhen = (at?: number) => (at ? [{ head: lastMessage(at) }] : []);
 
 /** A section's heading: its name and the fold. Folded, it says what waits inside. + adds to this section. */
 export function SideHead({ section, folded, onFold, needs, fresh = 0, onAdd, addTip, addMenu, note }: {
@@ -65,7 +72,7 @@ export function SideHead({ section, folded, onFold, needs, fresh = 0, onAdd, add
   return (
     <div className="side-h" data-section={section} data-needs={needs ? name : undefined}>
       {onFold ? (
-        <button type="button" className="side-h-fold" aria-expanded={!folded} onClick={onFold}>
+        <button type="button" className="side-h-fold" data-list-item aria-expanded={!folded} onClick={onFold}>
           <span>{name}</span>
           <Icon name={folded ? 'fwd' : 'chev'} size={12} sw={1.8} />
         </button>

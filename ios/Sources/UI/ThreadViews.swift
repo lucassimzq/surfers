@@ -363,7 +363,8 @@ struct WorkingBot: View {
         if let t = store.task(taskId) {
             let b = store.project(t.projectId)
             VStack(alignment: .leading, spacing: 8) {
-                LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line))")
+                let doing = t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line)
+                LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(doing)", job: Job(words: doing))
                 if let b, b.hasSandbox, let computer = b.computer, Groups.usingComputer(t) {
                     ComputerCard(bot: b, name: computerNames[computer])
                         .padding(.leading, ThreadView.indent)
@@ -408,9 +409,11 @@ struct ThreadRows: View, Equatable {
     let quoteKey: String
     /// The reply opened from Search, marked for a moment.
     var found: String? = nil
+    @State private var arrivals = Arrivals()
 
     var body: some View {
         let _ = Redraws.note("ThreadRows")
+        let _ = arrivals.look(at: msgs)
         // Each bot's latest reply, found once rather than by looking through the thread again for every row.
         var latestOf: [String: String] = [:]
         for m in msgs where m.role == "assistant" { if let b = m.botId { latestOf[b] = m.id } }
@@ -424,6 +427,7 @@ struct ThreadRows: View, Equatable {
             let isGrouped = groupedIds.contains(m.id)
             ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, shows: shows[m.id] ?? [], bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
+                .environment(\.grows, arrivals.grows(m))
                 .padding(.top, isGrouped ? -14 : 0)
                 .background {
                     // Neutral, since yellow means "needs you".
@@ -640,6 +644,7 @@ struct MadeImageCard: View {
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(Theme.line) }
                 .contentShape(shape)
+                .background { CardSpot(id: message.id) }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)

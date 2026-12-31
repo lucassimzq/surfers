@@ -1,62 +1,99 @@
 import { useLayoutEffect, type RefObject } from 'react';
-import { D, EASE, reduced } from './motion';
+import { MOVE_MS, MOVE_S, left, reduced } from './motion';
 
 /*
- * Your words lift out of the message box and become the bubble (DESIGN.md, Motion). Composer says where its words were
- * as it sends; the bubble that shows the message a moment later starts from there. The bubble is in its place from the
- * first frame, for the scroll and everything around it; only its picture travels.
+ * The message box becomes your bubble (DESIGN.md, Motion). Composer says where the box and its words were as it sends;
+ * the bubble that shows the message a moment later takes over from there. The bubble has its place from the first
+ * frame, for the scroll and everything around it. What travels is a picture of it, over the chat and the box: it starts
+ * as the box, narrows from the left and ends exactly on the bubble, which then shows itself.
  */
-let from: { box: DOMRect; at: number } | null = null;
+let from: { box: DOMRect; words: DOMRect; at: number } | null = null;
 
 /** Your message leaves this message box now. */
-export function liftFrom(words: Element | null | undefined): void {
-  from = words && !reduced() && !document.hidden ? { box: words.getBoundingClientRect(), at: performance.now() } : null;
+export function liftFrom(box: Element | null | undefined): void {
+  const words = box?.querySelector('.rich');
+  from = box && words && !reduced() && !document.hidden ? { box: box.getBoundingClientRect(), words: words.getBoundingClientRect(), at: performance.now() } : null;
 }
 
-/** How far to the side the words come from at most: they rise out of the box, they don't cross the chat. */
-const SIDE = 96;
+/** One on its way. The saved copy of a message takes the sending one's place within it, and it goes on to that one. */
+interface Flight { words: string; bubble: HTMLElement; picture: HTMLElement }
+const flights = new Set<Flight>();
 
-const LIFT_MS = D.d3 + 60;
-/** The lift under way. The saved copy of a message takes the sending one's place within it, and goes on from there. */
-let flight: { words: string; x: number; y: number; at: number } | null = null;
-
-/** Plays the lift on the bubble of a message you just sent. sent: it is on its way (pending-send.ts). */
+/** Plays it for the bubble of a message you just sent. sent: it is on its way (pending-send.ts). */
 export function useLift(bubble: RefObject<HTMLElement>, words: string, sent: boolean): void {
   useLayoutEffect(() => {
-    if (!(sent && from) && !flight) return;
-    let stop: (() => void) | undefined;
+    if (!(sent && from) && !flights.size) return;
     let gone = false;
     // Once the chat has gone to its end for the new message, and still before it is drawn.
     queueMicrotask(() => {
-      if (!gone && bubble.current) stop = play(bubble.current, words, sent);
+      if (gone || !bubble.current) return;
+      const going = [...flights].find((f) => f.words === words && !f.bubble.isConnected);
+      if (going) {
+        going.bubble = bubble.current;
+        going.bubble.setAttribute('data-lifting', '');
+      } else if (sent) play(bubble.current, words);
     });
-    return () => {
-      gone = true;
-      stop?.();
-    };
+    return () => void (gone = true);
   }, []);
 }
 
-function play(el: HTMLElement, words: string, sent: boolean): (() => void) | undefined {
-  const now = performance.now();
-  if (sent && from && now - from.at < 400) {
-    const to = el.getBoundingClientRect();
-    const y = from.box.top - to.top;
-    const x = Math.max(-SIDE, Math.min(0, from.box.left - to.left));
-    from = null;
-    // Out of sight, or in a chat somewhere else: it is simply there.
-    if (!to.width || y <= 0 || y > innerHeight / 2) return;
-    flight = { words, x, y, at: now };
-  }
-  if (!flight || flight.words !== words || now - flight.at >= LIFT_MS) return;
-  // Under the last message is where the chat's scroll ends: cut there, or the picture would make the chat longer.
-  const col = el.closest<HTMLElement>('.chatcol');
-  col?.classList.add('lifting');
-  const run = el.animate([{ transform: `translate(${flight.x}px, ${flight.y}px)` }, { transform: 'none' }], { duration: LIFT_MS, easing: EASE.out });
-  run.currentTime = now - flight.at;
-  run.onfinish = () => col?.classList.remove('lifting');
-  return () => {
-    run.cancel();
-    col?.classList.remove('lifting');
+function play(bubble: HTMLElement, words: string) {
+  const start = from;
+  from = null;
+  const host = bubble.closest<HTMLElement>('.chatbody');
+  if (!start || !host || performance.now() - start.at > 400) return;
+  const to = bubble.getBoundingClientRect();
+  // In a chat somewhere else, or so long that it has no place to go to: it is simply there.
+  if (!to.width || to.top >= start.box.top || to.height > host.clientHeight / 2) return;
+
+  const picture = document.createElement('div');
+  picture.className = 'lift';
+  picture.setAttribute('aria-hidden', 'true');
+  const ground = picture.appendChild(document.createElement('div'));
+  ground.className = 'lift-ground';
+  const inside = bubble.cloneNode(true) as HTMLElement;
+  for (const x of inside.querySelectorAll('.mact, .rx')) x.remove();
+  inside.removeAttribute('data-lifting');
+  inside.style.width = to.width + 'px';
+  picture.append(inside);
+  host.append(picture);
+  bubble.setAttribute('data-lifting', '');
+  host.setAttribute('data-lift', '');
+
+  const flight: Flight = { words, bubble, picture };
+  flights.add(flight);
+  const t0 = performance.now();
+  let last = to;
+  const mix = (a: number, b: number, p: number) => a + (b - a) * p;
+  const draw = () => {
+    const ms = performance.now() - t0;
+    // Read first, then write: the picture is the only thing that changes, so the chat isn't laid out again.
+    if (flight.bubble.isConnected) last = flight.bubble.getBoundingClientRect();
+    if (ms >= MOVE_MS || !host.isConnected || reduced()) {
+      flights.delete(flight);
+      host.removeAttribute('data-lift');
+      flight.bubble.removeAttribute('data-lifting');
+      return picture.remove();
+    }
+    const at = host.getBoundingClientRect();
+    const p = 1 - left(ms, MOVE_S);
+    // The empty box says what it is for once the picture has left it.
+    if (p > 0.6) host.removeAttribute('data-lift');
+    // It takes the bubble's colour within the first few frames, while it is still nearly the box.
+    const ink = Math.min(1, p * 4);
+    const x = mix(start.box.left, last.left, p);
+    const right = mix(start.box.right, last.right, p);
+    const y = mix(start.box.top, last.top, p);
+    const h = mix(start.box.height, last.height, p);
+    picture.style.transform = `translate(${x - at.left}px, ${y - at.top}px)`;
+    picture.style.width = right - x + 'px';
+    picture.style.height = h + 'px';
+    ground.style.opacity = String(ink);
+    inside.style.setProperty('--lift-ink', Math.round(ink * 100) + '%');
+    // The words go from their place in the box to theirs: 16 in from the bubble's side, and 10 down (8, and the
+    // difference between the box's 20px lines and the bubble's 24px ones).
+    inside.style.transform = `translate(${mix(start.words.left - 16, last.left, p) - x}px, ${mix(start.words.top - 10, last.top, p) - y}px)`;
+    requestAnimationFrame(draw);
   };
+  draw();
 }

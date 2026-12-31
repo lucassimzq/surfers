@@ -6,7 +6,9 @@ import type { Message, Project, Task } from './types.js';
  * A crew's own chat reads like a friend talking to you:
  * - A project's chat (a crew with a repo) is only talk (owner's pick 2026-12-28): its tasks, their questions and their
  *   pull requests are in the Work column beside it, so what they report never lands between the words. One quiet line at
- *   the end says what waits there (workLine). A request the crew answered with no word at all leaves "Started …" behind.
+ *   the end says what waits there (workLine). What a message of yours started hangs under the crew's reply to it as a
+ *   small branch, the task's mark and name, that opens it (owner's pick 2026-12-29): you find a task where you read
+ *   that it started. With no reply it stands under your message.
  * - A plain chat (no repo) has no column: a piece of work is one quiet line inside the crew's reply, and what the work
  *   says and asks lands in the chat (Message.news, posted by the server).
  * - Routine runs speak as the crew: a run with news is a message of its own, quiet ones say nothing and fold into one
@@ -17,6 +19,8 @@ import type { Message, Project, Task } from './types.js';
 export interface CrewChat {
   /** The crew's reply → the tasks drawn inside it, oldest first: the work it started from your message. */
   rows: Map<string, Task[]>;
+  /** The reply in rows → your message it answers (for the Reopened and Sent words, sentKey). */
+  hosts: Map<string, string>;
   /** Your message → tasks with no reply of the crew to sit in. They show in a crew bubble of their own after it. */
   loose: Map<string, Task[]>;
   /** The card of the last quiet routine run in a row of them → those runs, oldest first. The digest draws there. */
@@ -55,7 +59,7 @@ export function stillAsks(m: Message, t: Task | undefined): boolean {
  * threads: botThreads for the same list.
  */
 export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, shape: ChatShape = 'work'): CrewChat {
-  const out: CrewChat = { rows: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map(), newsFolded: new Set() };
+  const out: CrewChat = { rows: new Map(), hosts: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map(), newsFolded: new Set() };
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // The crew's last reply to each message of yours, before your next one. News and replies to a task's request aren't
   // that reply: they are about other work.
@@ -67,7 +71,7 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, sh
   }
   for (const [id, list] of threads.under) {
     const reply = replyTo.get(id);
-    if (reply) out.rows.set(reply, [...(out.rows.get(reply) || []), ...list]);
+    if (reply) (out.rows.set(reply, list), out.hosts.set(reply, id));
     else out.loose.set(id, list);
   }
   // Quiet routine runs in a row (nothing else said between them, whatever the day), drawn once where the last one is.
@@ -101,6 +105,17 @@ export interface WorkSaid {
   what: string;
   /** "needs an answer", "are ready to merge". */
   says: string;
+}
+
+/** Tasks whose name is said in full in a reply: it opens the task there. The newest one, when several share a name. */
+export function tasksNamed(text: string, tasks: Pick<Task, 'id' | 'title' | 'threadId'>[]): { id: string; title: string }[] {
+  const by = new Map<string, string>();
+  for (const t of tasks) {
+    const title = t.title.trim();
+    // One word, or a very short name, is too likely to be just a word of the sentence.
+    if (!t.threadId && title.length >= 8 && /\s/.test(title) && text.includes(title)) by.set(title, t.id);
+  }
+  return [...by].map(([title, id]) => ({ id, title }));
 }
 
 /**

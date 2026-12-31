@@ -9,15 +9,16 @@
 import fs from 'node:fs';
 import type { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 let HttpErrorClass: typeof StreamableHTTPError | undefined;
-import type { FoundMcpView, McpCatalogView, McpServer, McpTool, McpToolRule, McpUseBy, Project } from '../shared/types.js';
+import type { FoundMcpView, McpCatalogView, McpLimit, McpServer, McpTool, McpToolRule, McpUseBy, Project } from '../shared/types.js';
+import { ACCOUNT_MAX, LIMITS, accountsOf, appName, limitOf, toolRule } from '../shared/app-accounts.js';
 import { HttpError, Store, newId } from './store.js';
 import type { Secrets } from './secrets.js';
 import { toolEnv } from './sandboxes.js';
 import { CATALOG, catalogEntry, catalogSite } from './mcp-catalog.js';
-import { alreadyHave, findToolServers, foundView } from './mcp-import.js';
+import { alreadyHave, findToolServers, foundView, sharedLines } from './mcp-import.js';
 import { CALLBACK_PORTS, McpOAuth, NeedsSignIn, redirectUri, type SignInTarget } from './mcp-oauth.js';
 import type { GoogleBroker } from './google-relay.js';
-import { GrafanaProgram, checkGrafana, grafanaEnv, grafanaSettings, type GrafanaInput } from './grafana-mcp.js';
+import { GRAFANA_READ_ONLY, GrafanaProgram, checkGrafana, grafanaEnv, grafanaHost, grafanaSettings, grafanaUrl, type GrafanaInput } from './grafana-mcp.js';
 import { findProgramFile, MAC } from './platform.js';
 
 const GOOGLE_CLIENT = 'mcp:google-client' as const;
@@ -53,8 +54,31 @@ export interface McpAddInput {
   catalogId?: string;
 }
 
+/** Another account of an app you have: its name, and one for the account you had when that has none yet. */
+export interface AccountInput {
+  account?: string;
+  current?: string;
+  limit?: string;
+}
+
+/** Which account a gallery sheet is about: one you have (`server`), or a new one (`account`). */
+export type AccountPick = AccountInput & { server?: string };
+
+/** What add() needs to know about an account, worked out before anything is saved. */
+interface NewAccount {
+  account: string;
+  app: string;
+  key: string;
+  limit: McpLimit;
+  group?: string;
+  /** The account you had, and its name from now on. */
+  first?: { server: McpServer; account: string };
+}
+
 export interface McpPatch {
   name?: string;
+  account?: string;
+  limit?: string;
   url?: string;
   commandLine?: string;
   token?: string;
@@ -100,6 +124,31 @@ export function splitCommand(line: string, win = process.platform === 'win32'): 
 
 function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'server';
+}
+
+/** One part of an account's key: single dashes only, so `mcp__<key>__<tool>` always splits in the right place. */
+function keyPart(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** "Grafana" and "Non-prod" → "grafana-non-prod", so the account is in every tool's name. The app's part gives way first. */
+function accountKey(app: string, account: string): string {
+  const end = keyPart(account) || 'account';
+  return `${(keyPart(app) || 'app').slice(0, Math.max(4, 31 - end.length)).replace(/-+$/, '')}-${end}`;
+}
+
+function cleanAccount(name: unknown, what = 'the account'): string {
+  const v = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!v) throw new HttpError(400, `Name ${what}, like Prod`);
+  if (v.length > ACCOUNT_MAX) throw new HttpError(400, `Keep the name to ${ACCOUNT_MAX} characters`);
+  // Agents read these names as part of their rules, so they stay plain words.
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._/&+-]*$/u.test(v)) throw new HttpError(400, 'Use letters, digits, spaces and - . _ / & + in the name');
+  return v;
+}
+
+function cleanLimit(v: unknown): McpLimit {
+  if (!LIMITS.includes(v as McpLimit)) throw new HttpError(400, 'A limit is all, ask or read');
+  return v as McpLimit;
 }
 
 function secretName(id: string, key: string) {
@@ -154,6 +203,13 @@ export class McpLibrary {
   grafanaCheck: typeof checkGrafana = checkGrafana;
   /** Surfers' own Google sign-in through the relay, once this Mac is signed in to Surfers (main.ts sets it). */
   googleBroker: () => GoogleBroker | undefined = () => undefined;
+  /**
+   * Keys a running turn may still call an account by, after it was renamed or removed: key → server id. No other
+   * account gets such a key, so a turn that started on one account can never end up on another's sign-in or rules.
+   */
+  private retired = new Map<string, string>();
+  /** Accounts whose first sign-in hasn't ended, with what their app's other account was before, to undo a cancelled add. */
+  private adding = new Map<string, { firstId: string; was: Pick<McpServer, 'name' | 'key' | 'account' | 'app' | 'group'> } | null>();
 
   constructor(
     private store: Store,
@@ -186,16 +242,118 @@ export class McpLibrary {
     return out;
   }
 
-  async add(input: McpAddInput): Promise<McpServer> {
-    const name = String(input.name || '').trim();
+  /* ───────── Several accounts of one app (shared/app-accounts.ts) ───────── */
+
+  /** Checks the names of a new account before anything is asked of the service or saved. */
+  private planAccount(have: McpServer[], input: AccountInput): NewAccount {
+    const app = appName(have[0]);
+    const account = cleanAccount(input.account, 'the new account');
+    const bare = have.find((x) => !x.account);
+    const first = bare && { server: bare, account: cleanAccount(input.current, `the ${app} you have`) };
+    const names = [...have.filter((x) => x !== bare).map((x) => x.account!), ...(first ? [first.account] : [])];
+    if (names.some((n) => n.toLowerCase() === account.toLowerCase())) throw new HttpError(409, `You already have ${app} ${account}. Give this one another name.`);
+    if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw new HttpError(409, `You already have ${app} ${first!.account}. Give it another name.`);
+    if (first) this.freeName(`${app} ${first.account}`, first.server.id);
+    this.freeName(`${app} ${account}`);
+    return {
+      app,
+      account,
+      key: this.freeKey(accountKey(app, account)),
+      limit: input.limit === undefined ? 'all' : cleanLimit(input.limit),
+      ...(have[0].catalogId ? {} : { group: have[0].group || have[0].id }),
+      ...(first ? { first } : {}),
+    };
+  }
+
+  private freeName(name: string, own?: string) {
+    if (this.servers.some((x) => x.id !== own && x.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `You already have a server called ${name}`);
+  }
+
+  /** Gives an account its name, and its tools the name that says so. */
+  private nameAccount(s: McpServer, app: string, account: string) {
+    s.app = app;
+    s.account = account;
+    s.name = `${app} ${account}`;
+    this.rekey(s, this.freeKey(accountKey(app, account), s.id));
+  }
+
+  private rekey(s: McpServer, key: string) {
+    if (s.key === key) return;
+    const old = s.key;
+    if (this.turnsRunning()) this.retired.set(old, s.id);
+    this.retired.delete(key);
+    s.key = key;
+    // What you allowed for a task stays with this account, and never passes to one that takes its old name.
+    for (const t of this.store.data.tasks) if (t.allowedTools) t.allowedTools = t.allowedTools.map((n) => (parseToolName(n)?.key === old ? `mcp__${key}__${parseToolName(n)!.tool}` : n));
+  }
+
+  private turnsRunning(): boolean {
+    return this.store.data.tasks.some((t) => t.busy) || this.store.data.projects.some((p) => p.leadBusy);
+  }
+
+  /**
+   * The server a tool's key means: one you have, null for one that was removed while a turn still had it, undefined
+   * for a key that was never the library's. Some AIs' programs write a key's dashes as _.
+   */
+  private byKey(key: string): McpServer | null | undefined {
+    const exact = this.servers.find((s) => s.key === key);
+    if (exact) return exact;
+    const id = this.retired.get(key);
+    if (id) return this.servers.find((s) => s.id === id) || null;
+    const loose = this.servers.filter((s) => s.key.replace(/-/g, '_') === key);
+    return loose.length === 1 ? loose[0] : undefined;
+  }
+
+  /** A tool's name with its server's key as it is now, so a rename in the middle of a turn keeps what you allowed. */
+  toolNameNow(fullName: string): string {
+    const t = parseToolName(fullName);
+    const s = t && this.byKey(t.key);
+    return s ? `mcp__${s.key}__${t.tool}` : fullName;
+  }
+
+  /** The account a step or question is about, for apps with several: "Grafana Prod". */
+  accountName(fullName: string): string | undefined {
+    const t = parseToolName(fullName);
+    const s = t && this.byKey(t.key);
+    return s && s.account ? s.name : undefined;
+  }
+
+  /** Another account of a server you added yourself: the same address or command, with its own secrets. */
+  async addAccount(id: string, input: AccountInput & Pick<McpAddInput, 'url' | 'commandLine' | 'token' | 'secrets'>): Promise<McpServer> {
+    const s = this.get(id);
+    if (s.catalogId) throw new HttpError(400, `Add another ${appName(s)} account from the gallery`);
+    const plan = this.planAccount(accountsOf(s, this.servers), input);
+    const parts = s.kind === 'local' && input.commandLine === undefined ? { command: s.command, args: s.args } : { commandLine: input.commandLine };
+    return this.add(
+      { kind: s.kind, url: input.url ?? s.url, transport: s.transport, ...parts, token: input.token, secrets: input.secrets, useBy: s.useBy, onByDefault: false, ...(s.auth === 'oauth' && !input.token ? { auth: 'oauth' as const } : {}) },
+      plan,
+    );
+  }
+
+  /** Takes back an account whose sign-in you cancelled, and the name its app's other account got for it. */
+  private async undoAdd(id: string) {
+    const undo = this.adding.get(id);
+    this.adding.delete(id);
+    await this.remove(id);
+    const first = undo && this.servers.find((x) => x.id === undo.firstId);
+    if (!first || accountsOf(first, this.servers).length > 1) return;
+    const { key, ...was } = undo.was;
+    for (const k of ['account', 'app', 'group'] as const) delete first[k];
+    Object.assign(first, was);
+    this.rekey(first, this.freeKey(key, first.id));
+    this.store.changed();
+  }
+
+  async add(input: McpAddInput, acct?: NewAccount): Promise<McpServer> {
+    const name = acct ? `${acct.app} ${acct.account}` : String(input.name || '').trim();
     if (!name) throw new HttpError(400, 'Give the server a name');
-    if (this.servers.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `You already have a server called ${name}`);
+    this.freeName(name);
     const kind = input.kind === 'local' ? 'local' : 'remote';
     const authKind = kind === 'remote' && (input.auth === 'oauth' || input.auth === 'github') ? input.auth : undefined;
     const s: McpServer = {
       id: newId('mcp'),
       name,
-      key: this.freeKey(slug(name)),
+      key: this.freeKey(acct ? acct.key : slug(name)),
       kind,
       secrets: [],
       useBy: USE_BY.includes(input.useBy as McpUseBy) ? (input.useBy as McpUseBy) : 'all',
@@ -207,6 +365,7 @@ export class McpLibrary {
       createdAt: Date.now(),
       ...(authKind ? { auth: authKind } : {}),
       ...(input.catalogId ? { catalogId: input.catalogId } : {}),
+      ...(acct ? { account: acct.account, app: acct.app, ...(acct.group ? { group: acct.group } : {}), ...(acct.limit !== 'all' ? { limit: acct.limit } : {}) } : {}),
     };
     if (kind === 'remote') {
       s.url = checkUrl(input.url);
@@ -226,7 +385,12 @@ export class McpLibrary {
       s.secrets.push(k);
     }
     this.servers.push(s);
+    const first = acct?.first;
+    const was = first && { firstId: first.server.id, was: { name: first.server.name, key: first.server.key, account: first.server.account, app: first.server.app, group: first.server.group } };
+    if (acct?.group) for (const x of this.servers) if (x.id === acct.group) x.group = acct.group;
+    if (first) this.nameAccount(first.server, acct.app, first.account);
     if (authKind === 'oauth') {
+      if (acct) this.adding.set(s.id, was || null);
       // Nothing to check until you've signed in.
       s.status = 'needs-auth';
       s.error = 'Sign in to use this server';
@@ -279,7 +443,7 @@ export class McpLibrary {
    * `site` picks the region for entries that have several (Datadog); picking another one than before
    * moves the server there and drops the old sign-in.
    */
-  async addFromCatalog(catalogId: string, opts: { onByDefault?: boolean; site?: string } = {}): Promise<{ server: McpServer; url?: string }> {
+  async addFromCatalog(catalogId: string, opts: AccountPick & { onByDefault?: boolean; site?: string } = {}): Promise<{ server: McpServer; url?: string }> {
     const c = catalogEntry(catalogId);
     if (!c) throw new HttpError(404, 'No such server in the gallery');
     let site;
@@ -292,8 +456,11 @@ export class McpLibrary {
     if (c.auth === 'later') throw new HttpError(400, `${c.name} doesn't let apps like this one connect yet`);
     if (c.auth === 'google' && !this.googleBroker() && !(await this.googleClient())) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first');
     if (c.auth === 'github' && !(await this.githubToken().catch(() => undefined))) throw new HttpError(400, 'Sign in to GitHub under Accounts first');
-    let s = this.servers.find((x) => x.catalogId === c.id);
-    if (!s) {
+    let s = this.pickAccount(c.id, opts);
+    if (opts.account !== undefined && c.auth === 'github') throw new HttpError(400, 'GitHub uses the one GitHub sign-in on your computer. For a second account, use Paste a URL with a token of its own.');
+    if (opts.account !== undefined) {
+      s = await this.add({ kind: 'remote', url, auth: 'oauth', catalogId: c.id, onByDefault: false }, this.planAccount(this.servers.filter((x) => x.catalogId === c.id), opts));
+    } else if (!s) {
       let name = c.name;
       for (let i = 2; this.servers.some((x) => x.name.toLowerCase() === name.toLowerCase()); i++) name = `${c.name} ${i}`;
       s = await this.add({ name, kind: 'remote', url, auth: c.auth === 'github' ? 'github' : 'oauth', catalogId: c.id, onByDefault: opts.onByDefault ?? true });
@@ -307,6 +474,7 @@ export class McpLibrary {
       s.auth = 'oauth';
       delete s.command;
       delete s.args;
+      delete s.address;
       s.tools = [];
       s.status = 'needs-auth';
       s.error = 'Sign in to use this server';
@@ -320,18 +488,42 @@ export class McpLibrary {
       this.store.changed();
     }
     if (s.auth === 'github') return { server: s };
-    const r = await this.signIn(s.id);
+    const id = s.id;
+    const r = await this.signIn(id).catch(async (e) => {
+      // A new account whose sign-in can't even start was never there.
+      if (opts.account !== undefined) await this.undoAdd(id);
+      throw e;
+    });
     return { server: s, url: r.url };
+  }
+
+  /** The gallery account a request is about: the one it names, or the only one there is. None for a new account. */
+  private pickAccount(catalogId: string, opts: AccountPick): McpServer | undefined {
+    const have = this.servers.filter((x) => x.catalogId === catalogId);
+    if (opts.account !== undefined) {
+      if (!have.length) throw new HttpError(400, 'Connect the first account first');
+      return undefined;
+    }
+    if (opts.server) {
+      const s = have.find((x) => x.id === opts.server);
+      if (!s) throw new HttpError(404, 'No such account');
+      return s;
+    }
+    if (have.length > 1) throw new HttpError(409, `You have ${have.length} ${appName(have[0])} accounts. Say which one, or name a new one.`);
+    return have[0];
   }
 
   /**
    * Grafana from its form: any Grafana URL (Cloud or self-hosted) with a service account token, or a username and
    * password, and an optional org ID. Checks them with Grafana, gets Grafana's server, lists its tools, and only
-   * then saves, so a wrong URL or token leaves nothing behind. A Grafana you added before (also the Cloud
-   * sign-in) switches over to these settings, keeping its tool rules and projects.
+   * then saves, so a wrong URL or token leaves nothing behind. With `account` it's another Grafana next to the ones you
+   * have. Without, the Grafana it is about (also the Cloud sign-in) switches over to these settings, keeping its tool
+   * rules and projects.
    */
-  async addGrafana(input: GrafanaInput & { onByDefault?: boolean }): Promise<{ server: McpServer }> {
+  async addGrafana(input: GrafanaInput & AccountPick & { onByDefault?: boolean }): Promise<{ server: McpServer }> {
     const c = catalogEntry('grafana')!;
+    let s = this.pickAccount(c.id, input);
+    const plan = input.account === undefined ? undefined : this.planAccount(this.servers.filter((x) => x.catalogId === c.id), input);
     let env: Record<string, string>;
     let command: string;
     let tools: McpTool[];
@@ -340,12 +532,14 @@ export class McpLibrary {
       await this.grafanaCheck(settings);
       env = grafanaEnv(settings);
       command = await this.grafana.ensure();
-      tools = await this.probe({ type: 'stdio', command, args: [], env: { PATH: toolEnv().PATH || '', ...env } });
+      const readOnly = (plan?.limit || (s && limitOf(s))) === 'read';
+      tools = await this.probe({ type: 'stdio', command, args: readOnly ? [GRAFANA_READ_ONLY] : [], env: { PATH: toolEnv().PATH || '', ...env } });
     } catch (e) {
       throw new HttpError(400, shortError((e as Error).message || String(e)));
     }
-    let s = this.servers.find((x) => x.catalogId === c.id);
-    if (!s) {
+    if (plan) {
+      s = await this.add({ kind: 'local', command, args: [], secrets: env, catalogId: c.id, onByDefault: false }, plan);
+    } else if (!s) {
       let name = c.name;
       for (let i = 2; this.servers.some((x) => x.name.toLowerCase() === name.toLowerCase()); i++) name = `${c.name} ${i}`;
       s = await this.add({ name, kind: 'local', command, args: [], secrets: env, catalogId: c.id, onByDefault: input.onByDefault ?? true });
@@ -365,6 +559,7 @@ export class McpLibrary {
       delete s.auth;
       delete s.signIn;
     }
+    s.address = grafanaHost(env.GRAFANA_URL);
     s.tools = tools;
     s.status = 'connected';
     delete s.error;
@@ -412,6 +607,7 @@ export class McpLibrary {
           return;
         }
         delete x.signIn;
+        this.adding.delete(id);
         this.store.changed();
         void this.check(id);
       });
@@ -428,10 +624,12 @@ export class McpLibrary {
     }
   }
 
-  cancelSignIn(id: string): { ok: true } {
+  /** Stops a sign-in. A new account that never finished one goes away again. */
+  async cancelSignIn(id: string): Promise<{ ok: true }> {
     const s = this.get(id);
     this.oauth.cancel(id);
     delete s.signIn;
+    if (this.adding.has(id) && !(await this.oauth.hasTokens(id))) await this.undoAdd(id);
     this.store.changed();
     return { ok: true };
   }
@@ -467,7 +665,7 @@ export class McpLibrary {
    * or it doesn't use sign-in. Losing the sign-in marks the server "Sign in again".
    */
   relayTarget(key: string): { url: string; token: (force?: boolean) => Promise<string> } | null {
-    const s = this.servers.find((x) => x.key === key);
+    const s = this.byKey(key);
     if (!s || !s.auth || !s.url) return null;
     return {
       url: s.url,
@@ -525,11 +723,11 @@ export class McpLibrary {
   /** Adds the picked servers from your other AI tools. Ones you already have are skipped. */
   async importFound(picks: unknown): Promise<McpServer[]> {
     if (!Array.isArray(picks) || !picks.length) throw new HttpError(400, 'Pick at least one server');
-    const all = findToolServers().flatMap((t) => t.servers);
+    const all = findToolServers().flatMap((t) => t.servers.map((s) => ({ ...s, shared: sharedLines(t.servers) })));
     const out: McpServer[] = [];
     for (const pick of picks) {
       const s = all.find((x) => x.tool === pick?.tool && x.name === pick?.name);
-      if (!s || alreadyHave(s, this.servers)) continue;
+      if (!s || alreadyHave(s, this.servers, s.shared)) continue;
       out.push(await this.add({ name: s.name, kind: s.kind, command: s.command, args: s.args, url: s.url, transport: s.transport, secrets: s.secrets }));
     }
     return out;
@@ -538,7 +736,21 @@ export class McpLibrary {
   async update(id: string, patch: McpPatch): Promise<McpServer> {
     const s = this.get(id);
     let recheck = false;
+    if (patch.limit !== undefined) {
+      const limit = cleanLimit(patch.limit);
+      // Grafana's server starts without its writing tools when read only, so its list changes.
+      if (s.catalogId === 'grafana' && s.kind === 'local' && (limit === 'read') !== (limitOf(s) === 'read')) recheck = true;
+      if (limit === 'all') delete s.limit;
+      else s.limit = limit;
+    }
+    if (patch.account !== undefined) {
+      if (!s.account) throw new HttpError(400, 'Only apps with several accounts name them');
+      const account = cleanAccount(patch.account);
+      this.freeName(`${appName(s)} ${account}`, s.id);
+      if (account !== s.account) this.nameAccount(s, appName(s), account);
+    }
     if (patch.name !== undefined) {
+      if (s.account) throw new HttpError(400, 'Rename the account instead');
       const name = patch.name.trim();
       if (!name) throw new HttpError(400, 'Give the server a name');
       if (this.servers.some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `You already have a server called ${name}`);
@@ -557,6 +769,13 @@ export class McpLibrary {
     }
     const values: Record<string, string> = {};
     for (const [k, v] of Object.entries(patch.secrets || {})) values[cleanKey(k)] = String(v);
+    if (values.GRAFANA_URL && s.catalogId === 'grafana') {
+      try {
+        values.GRAFANA_URL = grafanaUrl(values.GRAFANA_URL);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }
     if (patch.token !== undefined && s.kind === 'remote') {
       const t = patch.token.trim();
       values.Authorization = !t ? '' : /^(bearer|basic|token)\s/i.test(t) ? t : 'Bearer ' + t;
@@ -596,6 +815,9 @@ export class McpLibrary {
     await this.oauth.signOut(s.id).catch(() => undefined);
     this.store.data.mcpServers = this.servers.filter((x) => x.id !== id);
     for (const p of this.store.data.projects) if (p.mcp) p.mcp = p.mcp.filter((x) => x !== id);
+    for (const t of this.store.data.tasks) if (t.allowedTools) t.allowedTools = t.allowedTools.filter((n) => parseToolName(n)?.key !== s.key);
+    if (this.turnsRunning()) this.retired.set(s.key, s.id);
+    this.adding.delete(id);
     this.store.changed();
     return { ok: true };
   }
@@ -607,6 +829,7 @@ export class McpLibrary {
     delete s.error;
     this.store.changed();
     try {
+      if (s.catalogId === 'grafana' && s.kind === 'local') s.address = grafanaHost((await this.secrets.get(secretName(s.id, 'GRAFANA_URL'))) || '');
       const tools = await this.probe(await this.runConfig(s, true));
       s.tools = tools;
       s.status = 'connected';
@@ -662,15 +885,26 @@ export class McpLibrary {
     return out;
   }
 
-  /** The rule for a tool call by its full name, or null when it isn't one of the library's tools. */
-  ruleFor(p: Project, role: 'lead' | 'task', fullName: string): { server: McpServer; tool: string; rule: McpToolRule } | null {
+  /** The rule for a tool call by its full name, or null when it isn't one of the library's tools. `why`: the refusal, for the agent. */
+  ruleFor(p: Project, role: 'lead' | 'task', fullName: string): { server: McpServer; tool: string; rule: McpToolRule; why?: string } | null {
     const t = parseToolName(fullName);
     if (!t) return null;
-    const server = this.serversFor(p, role).find((s) => s.key === t.key);
-    if (!server) return null;
+    const server = this.byKey(t.key);
+    if (!server || !this.serversFor(p, role).includes(server)) return null;
     // Some AIs' programs write a tool's other characters as _ ("issues.create" comes as "issues_create").
     const tool = server.rules[t.tool] ? t.tool : Object.keys(server.rules).find((n) => n.replace(/[^a-zA-Z0-9_-]/g, '_') === t.tool) || t.tool;
-    return { server, tool, rule: server.rules[tool] || server.newTools };
+    const rule = toolRule(server, tool);
+    if (rule !== 'block') return { server, tool, rule };
+    const limited = limitOf(server) === 'read' && (server.rules[tool] || server.newTools) !== 'block';
+    return { server, tool, rule, why: limited ? `${server.name} is read only, so ${tool} is blocked. The owner can change that in Settings, Apps. Don't use another account instead.` : `${server.name}: ${tool} is blocked in Settings.` };
+  }
+
+  /** Why a call to an account must not go through whatever else allows it in a task: you took it away while the turn ran. */
+  takenAway(p: Project, fullName: string): string | undefined {
+    const t = parseToolName(fullName);
+    const s = t ? this.byKey(t.key) : undefined;
+    if (s === undefined || (s && this.serversFor(p, 'task').includes(s))) return undefined;
+    return s ? `${s.name} is off for you now. If the work needs it, ask the owner.` : 'The owner removed that app.';
   }
 
   /**
@@ -688,12 +922,13 @@ export class McpLibrary {
       if (v !== undefined) values[k] = v;
     }
     // Apps opened from Finder get a bare PATH, so add the usual places for npx, uvx and friends.
-    if (s.kind === 'local') return { type: 'stdio', ...winCommand(s.command!, s.args || []), env: { PATH: toolEnv().PATH || '', ...values } };
+    const args = [...(s.args || []), ...(s.catalogId === 'grafana' && limitOf(s) === 'read' ? [GRAFANA_READ_ONLY] : [])];
+    if (s.kind === 'local') return { type: 'stdio', ...winCommand(s.command!, args), env: { PATH: toolEnv().PATH || '', ...values } };
     return { type: s.transport || 'http', url: s.url!, headers: values };
   }
 
-  private freeKey(base: string): string {
-    const taken = new Set([...RESERVED, ...this.servers.map((s) => s.key)]);
+  private freeKey(base: string, own?: string): string {
+    const taken = new Set([...RESERVED, ...this.servers.filter((s) => s.id !== own).map((s) => s.key), ...[...this.retired].filter(([, id]) => id !== own).map(([k]) => k)]);
     if (!taken.has(base)) return base;
     for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
   }
@@ -778,7 +1013,7 @@ export async function probeServer(cfg: McpRunConfig): Promise<McpTool[]> {
         let cursor: string | undefined;
         do {
           const r = await client.listTools(cursor ? { cursor } : undefined);
-          for (const t of r.tools) tools.push({ name: t.name, description: (t.description || '').split('\n')[0].slice(0, 200) });
+          for (const t of r.tools) tools.push({ name: t.name, description: (t.description || '').split('\n')[0].slice(0, 200), ...(t.annotations?.readOnlyHint === true ? { readOnly: true } : {}) });
           cursor = r.nextCursor;
         } while (cursor);
         return tools;

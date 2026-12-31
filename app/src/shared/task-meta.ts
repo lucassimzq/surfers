@@ -3,6 +3,7 @@ import { clip } from './format.js';
 const GB_WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short' });
 const GB_DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 import { prOfTask, prStatus, prTone, type PrTone } from './pr-status.js';
+import { plainStep } from './plain-step.js';
 import { replyText } from './reply-text.js';
 import { DEFAULT_AGENT, type Message, type Project, type PullRequest, type Snapshot, type Task } from './types.js';
 
@@ -60,8 +61,8 @@ export function activityOf(step: string): string {
   if (/^(?:Saved|Changed|Removed)\b.*memory$/i.test(s)) return 'Updating memory';
   if (/^Searched memory\b/.test(s)) return 'Checking memory';
   if ((m = s.match(/^Started a task:\s*(.+)$/))) return 'Starting ' + clip(m[1], 44);
-  if ((m = s.match(/^Asked a helper to\s+(.+)$/))) return m[1].charAt(0).toUpperCase() + m[1].slice(1);
-  return s;
+  if ((m = s.match(/^Asked a helper to\s+(.+)$/))) return plainStep(m[1].charAt(0).toUpperCase() + m[1].slice(1));
+  return plainStep(s);
 }
 
 /** Human-readable label for an internal or MCP tool name. */

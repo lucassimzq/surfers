@@ -4,7 +4,7 @@ import path from 'node:path';
 import { cleanChecklist } from '../src/server/orchestrator';
 import { checklistCount, nextCardPlace } from '../src/shared/next-steps';
 import { PR_DESC } from './pr-desc';
-import type { Message, Task } from '../src/shared/types';
+import type { Message, PullRequest, Task } from '../src/shared/types';
 import { api, app, engine, g, project, settle, state, task, taskTurns, text, tmp, toolOf, useLifecycleApp } from './lifecycle-kit';
 
 /* What a task shows at the end of a turn: the Fixed and left list, its next steps, and a pick it waits on. */
@@ -137,6 +137,74 @@ describe('next steps', { timeout: 20_000 }, () => {
     expect(labels(t.id)).toBeUndefined();
     await api('DELETE', `/api/prs/${pr.id}/auto-merge`);
     expect(labels(t.id)).toEqual(['Merge PR #7']);
+  });
+
+  /** Sets a pull request's state and has the app look at the steps again, as its regular check does. */
+  const nowPr = async (number: number, is: Partial<PullRequest>) => {
+    const pr = app.store.data.prs.find((r) => r.number === number)!;
+    Object.assign(pr, { state: 'open', checks: 'pass', mergeable: 'clean' }, is);
+    await (app.orch as unknown as { refreshPrSteps(r: PullRequest): Promise<void> }).refreshPrSteps(pr);
+  };
+
+  it('offers each step once while its pull request changes state again and again, and none that is over', async () => {
+    const p = await project();
+    finishWith(undefined);
+    const t = await task(p.id);
+    await api('POST', `/api/tasks/${t.id}/open-pr`);
+    await app.orch.idle();
+    for (let round = 0; round < 2; round++) {
+      for (let look = 0; look < 3; look++) {
+        await nowPr(7, { mergeable: 'conflicts' });
+        expect(labels(t.id)).toEqual(['Fix the conflicts on PR #7']);
+      }
+      await nowPr(7, { checks: 'fail', autofixOff: true } as Partial<PullRequest>);
+      expect(labels(t.id)).toEqual(['Fix the failed checks on PR #7']);
+      await nowPr(7, { checks: 'pending' });
+      expect(labels(t.id)).toEqual(['Merge PR #7 when checks pass']);
+      await nowPr(7, {});
+      expect(labels(t.id)).toEqual(['Merge PR #7']);
+    }
+    // Saved by a version that took its own step for the agent's idea: it goes at the next look, after a restart too.
+    app.store.task(t.id).nextIdea = { label: 'Fix the conflicts on PR #7' };
+    await nowPr(7, { mergeable: 'conflicts' });
+    expect(labels(t.id)).toEqual(['Fix the conflicts on PR #7']);
+    expect(app.store.task(t.id).nextIdea).toBeUndefined();
+  });
+
+  it('leaves out an agent’s own words for what the app offers itself', async () => {
+    const p = await project();
+    finishWith([{ label: 'Resolve the merge conflicts' }, { label: 'Fix the failing checks on #7' }, { label: 'Fix the conflicts between the two date formats' }]);
+    const t = await task(p.id);
+    expect(labels(t.id)).toEqual(['Open a pull request', 'Fix the conflicts between the two date formats']);
+  });
+
+  it('offers a step for each of two pull requests that need different things', async () => {
+    const p = await project();
+    finishWith([{ label: 'Add a test' }]);
+    const t = await task(p.id);
+    await api('POST', `/api/tasks/${t.id}/open-pr`);
+    await app.orch.idle();
+    const first = app.store.data.prs[0];
+    app.store.data.prs.push({ ...first, id: 'pr_second', number: 8, url: first.url.replace(/7$/, '8'), state: 'open', checks: 'pass', mergeable: 'conflicts' });
+    for (let look = 0; look < 2; look++) {
+      await nowPr(7, { checks: 'fail', autofixOff: true } as Partial<PullRequest>);
+      expect(labels(t.id)).toEqual(['Fix the failed checks on PR #7', 'Fix the conflicts on PR #8', 'Add a test']);
+    }
+    await nowPr(7, { mergeable: 'conflicts' });
+    expect(labels(t.id)).toEqual(['Fix the conflicts on PRs #7 and #8', 'Add a test']);
+  });
+
+  it('takes a tapped step once, however many copies of it are pressed', async () => {
+    const p = await project();
+    finishWith(undefined);
+    const t = await task(p.id);
+    const body = { text: 'Open a pull request', idempotencyKey: `next:${t.id}::Open a pull request` };
+    await Promise.all([1, 2, 3].map(() => api('POST', `/api/tasks/${t.id}/messages`, body)));
+    await app.orch.idle();
+    await api('POST', `/api/tasks/${t.id}/messages`, body);
+    await app.orch.idle();
+    expect(app.store.data.messages.filter((m) => m.taskId === t.id && m.role === 'user')).toHaveLength(1);
+    expect(app.store.data.queued || []).toHaveLength(0);
   });
 
   it('takes a [!NEXT] block out of the words and checks its idea like any other', async () => {

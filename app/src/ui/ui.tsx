@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
 import { Num } from './num';
 import { boxMotion, type BoxMotion } from './box-motion';
@@ -14,9 +14,15 @@ import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, use
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
+import { taskNames, type Named } from './task-names';
 import { lastSent, rememberSent } from './last-sent';
 import { getActiveRemote, scoped } from './active-remote';
 import { cmd, keys } from './platform';
+import { POP, holdKeyboard } from './pops';
+import { useEscape } from './escape';
+import { cancel as cancelTalk, knownNames, left, sendFrom, talkIn, touched, useTalk, type TalkBox } from './talk';
+import { CancelTalk, MicButton, TalkBar, TalkButtons, TalkNote } from './talk-bar';
+import { fit } from '../shared/said';
 import { mentionsIn } from '../shared/groups';
 import { REACTIONS } from '../shared/reactions';
 import { api } from './api';
@@ -148,6 +154,7 @@ export function RowPin({ pinned, onToggle }: { pinned: boolean; onToggle: () => 
   return (
     <span
       className={'prow-pinbtn' + (pinned ? ' on' : '')}
+      data-own-press=""
       aria-hidden="true"
       data-tip={pinned ? 'Unpin' : 'Pin to top'}
       onClick={(e) => {
@@ -402,10 +409,14 @@ export function EffortSlider({ value, onChange, id, stops }: { value: Effort; on
   );
 }
 
-export function useOutside(open: boolean, close: () => void) {
+/** A popover: closes on a press outside it, on Escape or when another one opens, and has the keyboard while it is open. */
+export function useOutside(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const close = () => shut.current();
     const down = (e: MouseEvent) => {
       // A pull request link's card is drawn on the page itself (pr-link.tsx), so a click in one never counts as outside.
       if ((e.target as Element | null)?.closest?.('[data-floating]')) return;
@@ -419,6 +430,8 @@ export function useOutside(open: boolean, close: () => void) {
     };
     // One floating thing at a time: opening this one closes the others, and a dialog coming up closes this one.
     closeFloats(ref.current);
+    const pop = ref.current && (ref.current.matches(POP) ? ref.current : ref.current.querySelector<HTMLElement>(POP));
+    const giveBack = pop ? holdKeyboard(pop) : undefined;
     const others = (e: Event) => {
       const from = (e as CustomEvent<Element | null>).detail;
       if (from && (from === ref.current || ref.current?.contains(from))) return;
@@ -431,8 +444,9 @@ export function useOutside(open: boolean, close: () => void) {
       document.removeEventListener('mousedown', down);
       document.removeEventListener('keydown', key);
       window.removeEventListener(FLOATS_CLOSE, others);
+      giveBack?.();
     };
-  }, [open, close]);
+  }, [open]);
   return ref;
 }
 
@@ -489,11 +503,44 @@ export function JobMark({ t, usage, tip }: { t: Task; usage: Snapshot['usage']; 
   return <StatusIcon of={t.id} status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 
-/** The unread count on a row: it pops in once, then its number rolls (Num). Neutral ink, because yellow only means "needs you". */
-export function Badge({ n }: { n: number }) {
+const shifts = new Map<string, number>();
+/**
+ * How far right to move a badge's words so that what is drawn, not the box round it, is in its middle: a 1 leans left
+ * in its own box by almost half a pixel. Read from the drawn pixels, because WebKit's measureText only knows the box.
+ */
+function inkShift(words: string): number {
+  const kept = shifts.get(words);
+  if (kept !== undefined) return kept;
+  const by = 8, w = 48 * by, h = 24 * by, from = 8;
+  const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  if (!c) return 0;
+  c.scale(by, by);
+  c.font = `600 12px ${getComputedStyle(document.body).fontFamily}`;
+  c.fillText(words, from, 16);
+  const px = c.getImageData(0, 0, w, h).data;
+  let left = w, right = 0;
+  for (let i = 3; i < px.length; i += 4) {
+    if (px[i] < 128) continue;
+    const x = ((i - 3) / 4) % w;
+    if (x < left) left = x;
+    if (x >= right) right = x + 1;
+  }
+  // WebKit draws text on quarter pixels, rounding down: half of one more puts it on the nearest.
+  const move = right ? c.measureText(words).width / 2 - ((left + right) / 2 / by - from) + 0.125 : 0;
+  shifts.set(words, move);
+  return move;
+}
+
+/**
+ * The unread count, everywhere one shows: it pops in once, then its number rolls (Num). Neutral ink, because yellow only
+ * means "needs you". 'New' is a chat you marked unread yourself. over: it sits on something else's corner.
+ */
+export function Badge({ n, over, className }: { n: number | 'New'; over?: boolean; className?: string }) {
+  const words = typeof n === 'number' && n > 99 ? '99+' : String(n);
   return (
-    <span className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
-      <Num v={n > 99 ? '99+' : n} />
+    <span className={'nb' + (over ? ' over' : '') + (className ? ' ' + className : '')} style={{ '--nx': `${inkShift(words).toFixed(3)}px` } as CSSProperties} aria-label={n === 'New' ? 'New' : `${n} new`}>
+      <Num v={words} />
     </span>
   );
 }
@@ -538,6 +585,9 @@ type TextProps = {
   onChoose?: (label: string) => Tap;
   /** A document (a Markdown artifact or file): coloured code blocks with a copy button, and pictures (data: ones too) that step aside when they can't load. */
   doc?: boolean;
+  /** Tasks this reply names in full (tasksNamed): each name opens its task. Keep the list while it says the same. */
+  names?: Named[];
+  onTask?: (id: string) => void;
   /** A link with no scheme (another file next to this one, in the file viewer). */
   onRelative?: (href: string) => void;
   /** A local file or relative path link in a chat reply (view in app, open outside, or reveal in Finder). */
@@ -714,6 +764,9 @@ function DocPre({ node, children }: Tag<'pre'>) {
 /** Whether this is drawn inside a link already, so a picture's own link doesn't go in another one. */
 const InLink = createContext(false);
 function MdA(props: Tag<'a'>) {
+  const { onTask } = useContext(TextCtx);
+  const task = (props as Record<string, unknown>)['data-open-task'];
+  if (typeof task === 'string') return <button type="button" className="lnk-btn" data-open-task={task} onClick={() => onTask?.(task)}>{props.children}</button>;
   return <InLink.Provider value><MdLink {...props} /></InLink.Provider>;
 }
 
@@ -772,18 +825,18 @@ function withMentions(base: unknown[], names: string[]): unknown[] {
 }
 
 export function Text(props: TextProps) {
-  const { text, breaks, reply, mentions, doc } = props;
+  const { text, breaks, reply, mentions, doc, names: tasks } = props;
   const names = mentions?.join('\n') || '';
   // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
   const body = useMemo(() => {
     const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
-      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
+      <Markdown remarkPlugins={[...(mentions ? withMentions(base, mentions) : base), ...(tasks ? [taskNames(tasks)] : [])] as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
         {text}
       </Markdown>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, breaks, reply, names, doc]);
+  }, [text, breaks, reply, names, doc, tasks]);
   // A reply with several choice cards: the picks so far, one per card, until you send them together.
   const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
   const by = picks.text === text ? picks.by : [];
@@ -828,7 +881,7 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions, acti
   return (
     <>
       <nav className={'choose choose-lite' + (open ? ' open' : '') + (going ? ' going' : '')} aria-label={question}>
-        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}{question}</div>
+        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}<span>{question}</span></div>
         {choices.map((c, i) => {
           const key = c.key || String.fromCharCode(65 + i);
           const isHeld = !many && waits?.tap.label === choiceText(c);
@@ -991,6 +1044,8 @@ function measureComposerExpand(
   room: Room,
 ): boolean {
   const rowW = rowEl?.clientWidth || 0;
+  // No room for the model and the microphone both (a wide sidebar and a thread open): ⌘D still listens.
+  rowEl?.toggleAttribute('data-tight', rowW > 0 && rowW < 260);
   if ((!text && !hasFiles) || room.chat !== chat || room.row !== rowW) Object.assign(room, { chat, row: rowW, least: Infinity });
   if (rowW > 0) room.least = Math.min(room.least, rowW - (hasPlus ? 34 : 0) - buttonsWidth(rightSlotEl) - 16);
   if (text.includes('\n')) return true;
@@ -1114,6 +1169,13 @@ export function Composer({
     else pickMention(l[Math.min(h, l.length - 1)]);
     return true;
   };
+  // Talk instead of type (talk.ts). What it does belongs to this draft, also once the box shows another.
+  const talk = useTalk();
+  const talking = talk.key === draftKey && talk.phase !== 'off' ? talk.phase : null;
+  const tb = useMemo(() => ({ key: draftKey } as TalkBox), [draftKey]);
+  const here = useRef(tb);
+  here.current = tb;
+  const saidText = useRef(new Map<number, string>());
   const setText = (f: string | ((t: string) => string)) => setDraft(draftKey, (d) => ({ ...d, text: typeof f === 'function' ? f(d.text) : f }));
   const ref = useRef<RichBoxHandle>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -1141,7 +1203,7 @@ export function Composer({
   const menuRef = useRef(false);
   menuRef.current = !!plusAt || modelOpen || !!tagOpen || (!!mq && mlist.length > 0);
   const room = useRef<Room>({ chat: '', row: 0, least: Infinity });
-  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, files.length > 0, expanded, draftKey, room.current);
+  const isExpanded = () => !!talking || measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, files.length > 0, expanded, draftKey, room.current);
   // After anything that can change the box's size, before the paint: pick the layout, then move to it (box-motion.ts).
   // Another chat's draft, the first draw and Reduce motion are there at once.
   const under = [...hints, ...named.map((b) => b.id + b.model)].join('\n');
@@ -1159,7 +1221,7 @@ export function Composer({
     }
     motion.current.sync(!l.snap && !reduced());
     l.snap = false;
-  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under]);
+  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under, talking, talk.can]);
   // The box changed size without a draw: an empty line in the text, or (at once) the window or a panel changing its
   // width, the editor or a font arriving.
   const reshape = useRef((_animate: boolean) => {});
@@ -1229,7 +1291,12 @@ export function Composer({
   const ready = files.filter((f) => f.state === 'ready');
   const canSend = !disabled && !uploading && (!!text.trim() || ready.length > 0);
   const send = async (withoutFailed = false, later = false) => {
-    if (!canSend) return;
+    // As it stands now: the last words you said may have come in since this was drawn.
+    const before = getDraft(draftKey);
+    const { files } = before;
+    const t = before.text.trim();
+    const ready = files.filter((f) => f.state === 'ready');
+    if (disabled || files.some((f) => f.state === 'uploading') || (!t && !ready.length)) return;
     // A file that didn't attach would be left out without a word: ask first.
     const failed = files.filter((f) => f.state === 'failed');
     if (failed.length && !withoutFailed) {
@@ -1247,10 +1314,8 @@ export function Composer({
         run: async () => void send(true, later),
       });
     }
-    const before = getDraft(draftKey);
-    const t = text.trim();
     if (t) rememberSent(draftKey, t);
-    liftFrom(t ? box.current?.querySelector('.rich') : null);
+    liftFrom(t && here.current === tb ? box.current : null);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     // The bubble of what you send draws your pictures from their local copies, there from its first frame.
     for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);
@@ -1262,6 +1327,41 @@ export function Composer({
       throw e;
     }
   };
+  const editor = () => (here.current === tb ? ref.current?.said : undefined);
+  /** The words of one press, in a draft that isn't on screen any more. */
+  const swapSaid = (id: number, words: string) => {
+    const was = saidText.current.get(id);
+    const d = getDraft(draftKey).text;
+    const i = was ? d.lastIndexOf(was) : -1;
+    if (!was || i < 0) return;
+    const now = fit(d.slice(0, i), words, d.slice(i + was.length), knownNames());
+    saidText.current.set(id, now);
+    setText(d.slice(0, i) + now + d.slice(i + was.length));
+  };
+  const keepSaid = (id: number, words: string | null | undefined) => void (words != null && saidText.current.set(id, words));
+  Object.assign(tb, {
+    el: () => (here.current === tb ? box.current : null),
+    begin: (id) => editor()?.begin(id),
+    write: (id, words, sure) => keepSaid(id, editor()?.write(id, words, sure, knownNames())),
+    finish: (id, words) => (editor() ? keepSaid(id, editor()!.finish(id, words, knownNames())) : swapSaid(id, words)),
+    better: (id, words, atOnce) => (editor() ? editor()!.better(id, words, knownNames(), atOnce) : swapSaid(id, words)),
+    cancel: (origin, edited) => {
+      const was = getDraft(draftKey).text;
+      if (edited) editor()?.remove();
+      else editor()?.forget(), setText(origin);
+      if (was === getDraft(draftKey).text) return null;
+      requestAnimationFrame(() => here.current === tb && ref.current?.focusEnd());
+      return was;
+    },
+    forget: () => editor()?.forget(),
+    text: () => getDraft(draftKey).text,
+    put: setText,
+    send: () => void send(),
+  } satisfies Omit<TalkBox, 'key'>);
+  // A box without a + (a note) has no room for the controls, so ⌘D leaves it alone.
+  useLayoutEffect(() => (hasPlus ? talkIn(tb) : undefined), [tb, hasPlus]);
+  useLayoutEffect(() => () => (left(tb), ref.current?.said.forget()), [tb]);
+  useEscape(!!talking, () => cancelTalk());
   const pickFiles = () => picker.current?.click();
   // ⌘U attaches, from this box or anywhere in its column while the box has the keyboard.
   useEffect(() => {
@@ -1304,7 +1404,9 @@ export function Composer({
       }}
       onChange={setText}
       onReshape={() => reshape.current(true)}
-      onSend={() => void send()}
+      onSend={() => sendFrom(tb)}
+      hint={talking ? { opening: 'Starting…', on: 'Listening…', paused: 'Paused' }[talking] : undefined}
+      onTouched={() => touched(tb)}
       mentionNames={mentions?.map((b) => b.name)}
       onMention={mentions ? (q) => (setMq(q), q?.query !== mq?.query && setMhi(0)) : undefined}
       onMentionKey={onMentionKey}
@@ -1353,13 +1455,13 @@ export function Composer({
   };
   const laterPage = onSchedule && (
     <>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
         <span>In 30 minutes</span><small>{resetLabel(Date.now() + 30 * 60_000)}</small>
       </button>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
         <span>In 1 hour</span><small>{resetLabel(Date.now() + 60 * 60_000)}</small>
       </button>
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
         <span>Tomorrow morning</span><small>9:00 AM</small>
       </button>
       <form
@@ -1377,14 +1479,14 @@ export function Composer({
         <>
           <div className="later-sep">After a task finishes</div>
           {openTasks.slice(0, 5).map((t) => (
-            <button key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
+            <button data-pop-row key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
               <span>After “{t.title}”</span>
             </button>
           ))}
         </>
       )}
       <div className="later-sep" />
-      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
+      <button data-pop-row type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
         <span>Save for later (paused)</span>
       </button>
     </>
@@ -1421,20 +1523,20 @@ export function Composer({
       </button>
       {fileInput}
       {plusAt === 'main' && (
-        <div className="plus-pop" role="dialog" aria-label="Attach and run later">
+        <div className="plus-pop" data-pop role="dialog" aria-label="Attach and run later">
           {projectId && (
-            <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
+            <button data-pop-row type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
               <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span><small>{keys('⌘U')}</small>
             </button>
           )}
-          <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
+          <button data-pop-row type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
             <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
             {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
           </button>
         </div>
       )}
       {plusAt === 'later' && laterPage && (
-        <div className="plus-pop later-page" role="dialog" aria-label="Run later">
+        <div className="plus-pop later-page" data-pop role="dialog" aria-label="Run later">
           {back('Run later')}
           {laterPage}
         </div>
@@ -1458,13 +1560,13 @@ export function Composer({
         <Icon name="chev" size={12} className="model-chip-chev" />
       </button>
       {modelOpen && (
-        <div className="menu tm-menu model-pop" role="dialog" aria-label="Agent and model">
+        <div className="menu tm-menu model-pop" data-pop role="dialog" aria-label="Agent and model">
           {next.menu(closeModel)}
         </div>
       )}
     </div>
   );
-  const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
+  const showStop = !!busy && !!onStop && !disabled && !uploading && !talking && !text.trim() && ready.length === 0;
   // The arrow and Stop take each other's place with a small pop, only when one follows the other in front of you.
   const face = useRef({ chat: draftKey, stop: showStop, turned: false });
   if (face.current.chat !== draftKey) face.current = { chat: draftKey, stop: showStop, turned: false };
@@ -1478,15 +1580,15 @@ export function Composer({
   ) : (
     <>
       {/* Still running while you type: Stop stays in reach, quieter, beside Send (as on the iPhone). */}
-      {!!busy && !!onStop && !disabled && (
+      {!!busy && !!onStop && !disabled && !talking && (
         <button type="button" className="send is-stop quiet" aria-label="Stop" data-tip="Stop" onClick={onStop}>
           <Icon name="stop" size={20} />
         </button>
       )}
-      {onLater && canSend && (
+      {onLater && canSend && !talking && (
         <button type="button" className="btn small quiet send-later" data-tip="Send when the work is done" onClick={() => void send(false, true)}>After this</button>
       )}
-      <button className={'send' + turned} aria-label={busy && !live ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
+      <button className={'send' + turned} aria-label={busy && !live ? 'Queue next' : 'Send'} aria-busy={talk.sending === draftKey || undefined} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => sendFrom(tb)}>
         <Icon name="up" size={16} sw={1.9} />
       </button>
     </>
@@ -1504,6 +1606,7 @@ export function Composer({
   return (
     <>
       {next?.limit?.(() => (setPlusAt(null), setModelOpen(true)))}
+      {talk.note?.key === draftKey && <TalkNote note={talk.note} box={tb} />}
       <div
         ref={box}
         className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
@@ -1532,12 +1635,14 @@ export function Composer({
             }}
           />
           <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-            {plus && <div className="composer-plus">{plus}</div>}
+            {plus && <div className="composer-plus">{talking ? <CancelTalk /> : plus}</div>}
             <div ref={inputSlotRef} className="composer-input">{input}</div>
             <div ref={sendSlotRef} className="composer-send">
-              {modelControl}
+              {talking ? <TalkButtons box={tb} phase={talking} /> : modelControl}
+              {!talking && talk.can && hasPlus && <MicButton box={tb} disabled={disabled} />}
               {sendButton}
             </div>
+            {talking && <TalkBar phase={talking} />}
           </div>
           {hints.length > 0 && (
             <div className="composer-to" aria-live="polite">
@@ -1556,7 +1661,7 @@ export function Composer({
           )}
         </div>
         {tagOpen && modelTags && (
-          <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
+          <div ref={tagRef} className="menu tm-menu mtag-pop" data-pop role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
             {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
           </div>
         )}

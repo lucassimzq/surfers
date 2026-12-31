@@ -568,18 +568,32 @@ private struct McpScreen: View {
                 if store.live.mcpServers.isEmpty {
                     Text("No MCP servers yet. Add them on your \(Desktop.word).").foregroundStyle(Theme.ink3)
                 }
-                ForEach(store.live.mcpServers) { server in
-                    Toggle(server.name, isOn: Binding(
-                        get: { mcp.contains(server.id) },
-                        set: { on in if on { mcp.insert(server.id) } else { mcp.remove(server.id) } }
-                    ))
-                }
+                ForEach(apps.filter { $0.count == 1 }.flatMap { $0 }) { row($0, $0.name) }
             }
             .listRowBackground(Theme.raised)
+            // An app with several accounts: each has its own switch, under the app's name.
+            ForEach(apps.filter { $0.count > 1 }, id: \.first?.appKey) { accounts in
+                Section(accounts.first?.appName ?? "") {
+                    ForEach(accounts) { row($0, $0.account ?? $0.name) }
+                }
+                .listRowBackground(Theme.raised)
+            }
         }
         .paperForm()
         .navigationTitle("MCP servers")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var apps: [[McpServer]] { McpServer.byApp(store.live.mcpServers) }
+
+    private func row(_ server: McpServer, _ title: String) -> some View {
+        Toggle(isOn: Binding(
+            get: { mcp.contains(server.id) },
+            set: { on in if on { mcp.insert(server.id) } else { mcp.remove(server.id) } }
+        )) {
+            Text(title)
+            if let word = server.limitWord { Text(word) }
+        }
     }
 }
 

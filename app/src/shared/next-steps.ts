@@ -1,4 +1,4 @@
-// Next steps: at most one step for the work's pull request, worked out from its real state, and one idea of the agent's.
+// Next steps: what the work's pull requests need, worked out from their real state, and one idea of the agent's.
 // Also where a task's Next card sits, worked out from the task and its chat alone, so the Mac and the iPhone show the
 // same (docs/phone-api.md, "Done, reopening, Fixed and left, Next").
 
@@ -35,6 +35,21 @@ export function stepAction(label: string): 'merge' | 'open_pr' | '' {
   return '';
 }
 
+/**
+ * A step that mends a pull request ("Fix the conflicts on PR #7"). The app offers those itself while they are true, so
+ * in a task one is never the agent's idea: kept as one, it would stand beside the app's own, or outlive the problem.
+ */
+export function mendsPr(label: string): boolean {
+  const m = /^(?:fix|resolve|solve|sort out|repair)\b.*?\b(?:conflicts?|(?:failed|failing|broken|red) (?:[\w-]+ )?checks?|ci)\b(.*)$/i.exec(label.trim());
+  return !!m && (!m[1].replace(/[.!\s]/g, '') || /#\d|\bprs?\b|\bpull requests?\b|\b(?:main|master|branch|github|bitbucket)\b/i.test(label));
+}
+
+/** The steps with each one once, the first of its words. */
+export function uniqueSteps<T extends Pick<NextStep, 'label'>>(steps: T[]): T[] {
+  const seen = new Set<string>();
+  return steps.filter((s) => !seen.has(sameStep(s.label)) && seen.add(sameStep(s.label)));
+}
+
 /** What the app knows about a task's work that isn't in main yet. */
 export interface ShipState {
   /** Its pull requests that are open, or pushed and not opened yet. */
@@ -49,30 +64,35 @@ export interface ShipState {
 
 const named = (prs: PullRequest[]) => (prs.length === 1 ? 'PR #' + prs[0].number : 'PRs ' + prs.map((r) => '#' + r.number).join(prs.length === 2 ? ' and ' : ', '));
 
-/** The one true step for the work, from its real state, or null when there is nothing for you to do about it. */
-export function shipStep({ prs, repos, noPr, autofixing }: ShipState): NextStep | null {
+/**
+ * The true steps for the work, from its real state: one, or two when its pull requests need different fixes (one failed,
+ * another clashes). None when there is nothing for you to do about it.
+ */
+export function shipSteps({ prs, repos, noPr, autofixing }: ShipState): NextStep[] {
   const unopened = repos.some((r) => r.hosted) || prs.some((r) => r.state === 'untracked');
-  if (unopened && !noPr) return { label: 'Open a pull request', line: 'Pushes the branch and opens one for review.' };
+  if (unopened && !noPr) return [{ label: 'Open a pull request', line: 'Pushes the branch and opens one for review.' }];
   // Drafts wait on purpose, and an armed one merges by itself.
   const open = prs.filter((r) => r.state === 'open' && r.number && !r.draft && !(r.autoMerge && !r.autoMerge.paused));
   if (open.length) {
     const at = (stage: string) => open.filter((r) => prStage(r) === stage);
     const failed = at('fail');
-    if (failed.length) {
-      const stuck = failed.filter((r) => !autofixing(r));
-      return stuck.length ? { label: 'Fix the failed checks on ' + named(stuck), line: 'Finds out why and pushes a fix.' } : null;
-    }
+    const stuck = failed.filter((r) => !autofixing(r));
+    // Autofix has them all: the task is about to work, so nothing is offered.
+    if (failed.length && !stuck.length) return [];
     const clash = at('conflicts');
-    if (clash.length) return { label: 'Fix the conflicts on ' + named(clash), line: 'Brings in the latest changes and sorts out the clashes.' };
+    const fixes: NextStep[] = [];
+    if (stuck.length) fixes.push({ label: 'Fix the failed checks on ' + named(stuck), line: 'Finds out why and pushes a fix.' });
+    if (clash.length) fixes.push({ label: 'Fix the conflicts on ' + named(clash), line: 'Brings in the latest changes and sorts out the clashes.' });
+    if (fixes.length) return fixes;
     // A review by someone else is missing: nothing for the task to do.
-    if (at('blocked').length) return null;
+    if (at('blocked').length) return [];
     const it = open.length === 1 ? 'it' : 'them';
     const line = `Merges ${it} on ${open.every((r) => r.host === 'bitbucket') ? 'Bitbucket' : 'GitHub'}.`;
-    if (at('run').length) return { label: `Merge ${named(open)} when checks pass`, line: `Merges ${it} once the checks are green.` };
-    return { label: 'Merge ' + named(open), line };
+    if (at('run').length) return [{ label: `Merge ${named(open)} when checks pass`, line: `Merges ${it} once the checks are green.` }];
+    return [{ label: 'Merge ' + named(open), line }];
   }
   const local = !prs.length && repos.length > 0 && !repos.some((r) => r.hosted);
-  return local ? { label: 'Merge into ' + (repos[0].base || 'main'), line: "Merges it into your folder's branch." } : null;
+  return local ? [{ label: 'Merge into ' + (repos[0].base || 'main'), line: "Merges it into your folder's branch." }] : [];
 }
 
 /**

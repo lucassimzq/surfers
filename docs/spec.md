@@ -79,7 +79,7 @@ Out for v1:
 ### The lead splits work
 
 1. You message the lead.
-2. The lead replies in one line and starts the tasks, one per job. They show in the Work column beside the chat.
+2. The lead replies in one line and starts the tasks, one per job. They show in the Work column beside the chat, and under the reply that started them.
 3. Each row shows its mark, the title and one plain line about what is happening.
 
 The lead routes and reports (decided 2026-11-22, docs/decisions.md "Lead routes, tasks think"). It does only quick answers, one or two file reads, one-off actions (merge, open a pull request, close a task, push the app to your phone), progress questions and passing messages to tasks. Planning, design, mocks, research, investigations and anything needing more than a few reads go to a task straight away, with a short brief: your words plus what the lead knows. The task shows its plan or mock in its own chat, ends on a choice card or a form, shows **Needs you** until you pick, then builds it in the same session. The lead's chat keeps only one line per task started and short reports on updates; when you answer a task's design question in the lead chat, the lead passes it on with message_task.

@@ -4,18 +4,20 @@ import type { Ctx } from './App';
 import { taskMessages } from './msg-index';
 import { taskPrs } from './task-prs';
 import { onMenu } from './menu';
-import { Icon, StatusIcon, Text } from './ui';
+import { Icon, JobMark, StatusIcon, Text } from './ui';
 import { mergeable } from './job';
 import { QuestionBody, taskMenu, useMinute } from './views';
 import { replyText } from '../shared/reply-text';
-import { shimmerTitle } from '../shared/task-meta';
+import { endLook, shimmerTitle } from '../shared/task-meta';
+import { needsNow } from '../shared/task-sections';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
 import { digestLine, lastSaid, runSaid, workLine } from '../shared/crew-chat';
 
 /*
  * The crew's side of its own chat (shared/crew-chat.ts). A project's chat is only talk: its tasks are in the Work column
- * (work.tsx), and one quiet line at the end says what waits there. A plain crew's work is quiet lines in its reply.
+ * (work.tsx), what a message started hangs under the reply as a small branch (TaskBranch), and one quiet line at the end
+ * says what waits. A plain crew's work is quiet lines in its reply.
  * Routine runs speak as the crew, quiet ones in one digest line. No face beside what it says: it is in the header.
  */
 
@@ -39,20 +41,28 @@ export function WorkLine({ ctx, tasks, since }: { ctx: Ctx; tasks: Task[]; since
   );
 }
 
-/** A request the crew answered with no word, only by starting on it: its tasks, by name. */
-export function StartedLine({ ctx, tasks, sent, fresh }: { ctx: Ctx; tasks: Task[]; sent?: (t: Task) => CardSent | undefined; fresh?: boolean }) {
+/**
+ * The tasks a message of yours started, where you read about them (owner's pick 2026-12-29): a thin line out of the
+ * crew's bubble that ends in the task's mark, then its name. A press opens the task. Every row is one 20px line whatever
+ * the task does, so nothing moves when it changes. joined: it hangs from the bubble right above it; with no reply there
+ * is no line. Only a task that waits for you says so in words; the others say it when you point at the mark.
+ */
+export function TaskBranch({ ctx, tasks, sent, joined, fresh }: { ctx: Ctx; tasks: Task[]; sent?: (t: Task) => CardSent | undefined; joined?: boolean; fresh?: boolean }) {
+  const now = useMinute();
   return (
-    <p className={'told' + (fresh ? ' fresh' : '')} data-started>
+    <div className={'branch' + (joined ? ' joined' : '') + (fresh ? ' fresh' : '')} data-branch>
       {tasks.map((t) => {
         const how = sent?.(t);
+        const over = t.status === 'done' ? endLook(t.line).word : t.settled?.kind === 'merged' ? 'Merged' : '';
         return (
-          <span key={t.id}>
-            {how === 'reopened' ? 'Reopened ' : how ? 'Sent to ' : 'Started '}
-            <button type="button" data-task={t.id} onClick={() => ctx.openTask(t.id)} onContextMenu={onMenu(() => taskMenu(ctx, t))}>{t.title}</button>
-          </span>
+          <button key={t.id} type="button" className={'branch-t' + (over ? ' over' : '')} data-press data-task={t.id} onClick={() => ctx.openTask(t.id)} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
+            {over ? <StatusIcon of={t.id} status={t.status} mark="resolved" says={over} /> : <JobMark t={t} usage={ctx.snap.usage} />}
+            <span className="branch-n">{how && <i>{how === 'reopened' ? 'Reopened ' : 'Sent to '}</i>}{t.title}</span>
+            {needsNow(t, now) && <span className="branch-need" aria-hidden="true">Needs you</span>}
+          </button>
         );
       })}
-    </p>
+    </div>
   );
 }
 
@@ -84,7 +94,7 @@ export function PlainRows({ ctx, tasks, asking }: { ctx: Ctx; tasks: Task[]; ask
 
 /** Work with no reply of the crew to sit in (older chats, or a reply that never came). */
 export function LooseWork({ ctx, tasks, asking, sent, fresh, plain }: { ctx: Ctx; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined; fresh: boolean; plain?: boolean }) {
-  if (!plain) return <StartedLine ctx={ctx} tasks={tasks} sent={sent} fresh={fresh} />;
+  if (!plain) return <TaskBranch ctx={ctx} tasks={tasks} sent={sent} fresh={fresh} />;
   return (
     <div className={'reply crew-loose' + (fresh ? ' fresh' : '')}>
       <PlainRows ctx={ctx} tasks={tasks} asking={asking} />

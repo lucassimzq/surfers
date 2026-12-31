@@ -29,6 +29,8 @@ struct ReplyText: View {
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, replies read as plain text under the bot's name; warnings and wide blocks keep their box.
     @Environment(\.feed) private var feed
+    /// It has just come, in front of you: it grows out of the working line (WorkPill).
+    @Environment(\.grows) private var grows
     /// A reply with several choice cards: the pick on each card so far (by card), until Send sends them together.
     /// Starts empty; tests pass some to draw picked cards.
     @State var picks: [Int: String] = [:]
@@ -69,6 +71,7 @@ struct ReplyText: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(grouped.bubbles.enumerated()), id: \.offset) { index, bubble in
                 bubbleView(bubble, top: index == 0, bottom: index == count - 1)
+                    .modifier(FadeIn(on: grows && index > 0, order: index + 1))
             }
             ForEach(Array(grouped.cards.enumerated()), id: \.offset) { index, card in
                 if grouped.cards.count > 1, let onPick {
@@ -77,6 +80,7 @@ struct ReplyText: View {
                     chooseCard(card.question, card.choices, onPick: onPick).padding(.top, 6)
                 }
             }
+            .modifier(FadeIn(on: grows, order: count + 1))
             if grouped.cards.count > 1, let onPick, !picks.isEmpty {
                 sendPicks(grouped.cards, onPick: onPick).padding(.top, 4)
             }
@@ -102,6 +106,7 @@ struct ReplyText: View {
                 view(block, first: index == 0)
             }
         }
+        .modifier(FadeIn(on: grows && top))
         .font(.callout)
         .textSelection(.enabled)
         .prLinkHolds(PrLinkText.mayHave(text))
@@ -110,6 +115,7 @@ struct ReplyText: View {
         .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
         .background(bubble.kind == .warn ? Theme.del.opacity(0.10) : .clear, in: shape)
         .background(plain ? Color.clear : Theme.crew, in: shape)
+        .modifier(GrowIn(on: grows && top && !plain))
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
             if let message { ReactMenu(id: message.id, yours: yours) }

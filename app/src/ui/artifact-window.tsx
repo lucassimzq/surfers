@@ -14,6 +14,8 @@ import { replyLine } from '../shared/reply-text';
 import { EDGES, MIN_H, MIN_W, fitPlace, fitSplitWidth, resizePlace, type Edge, type Place } from './artifact-place';
 import { api, fileUrl, getActiveRemote } from './api';
 import { useEscape } from './escape';
+import { useCardMotion } from './grow';
+import { reduced } from './motion';
 import { copyToast, openMenu, toastError } from './menu';
 import { Picture } from './file-viewer';
 import { PdfView, whatInPdf } from './pdf-view';
@@ -22,11 +24,13 @@ import { SHOW_IN_FINDER, drag } from './platform';
 
 /*
  * The artifact viewer: a page, document or picture an agent showed you.
- * - Full screen (what a press opens): covers the entire app window edge-to-edge. Minimize (or Esc) drops it into the
- *   split panel; Esc there closes it.
+ * - Full screen (what a press opens): fills the chat area. Close and Esc really close it, and what was docked before is
+ *   back as it was; Dock to right moves it into the split panel.
  * - Split panel: sits as a resizable twin sheet to the right of the chat (a thread or task panel moves left beside it),
  *   and is where a fresh artifact slides in by itself, never stealing focus. Since the chat composer is right beside
  *   it, the artifact's own reply bar only appears while Commenting or when pins are waiting.
+ *   Full screen and split are drawn in the same place in the page (.aw-split-slot) and differ only in CSS: a page that
+ *   moves in the DOM reloads, and would lose its place and whatever you did in it.
  * - Picture in picture (PiP): floats over the full-width chat; drag by its header and resize from any side or corner.
  */
 
@@ -36,9 +40,16 @@ export interface OpenArtifact {
   id: string;
   chat: string;
   mode: ArtifactMode;
+  /** One per opening, the same through every mode and new version, so the viewer is never drawn anew. */
+  key: number;
+  /** What was beside (or floating over) the chat when this opened full screen: still there under it, and back once it closes. */
+  under?: OpenArtifact;
 }
 
+let keys = 0;
 let open: OpenArtifact | null = null;
+/** Closed, and on its way back into its card (grow.ts). Only its picture is left: the chat is yours again at once. */
+let going: OpenArtifact | null = null;
 const subs = new Set<() => void>();
 const set = (next: OpenArtifact | null) => {
   open = next;
@@ -55,16 +66,33 @@ export const chatOf = (m: Pick<Message, 'taskId' | 'projectId'>) => (m.taskId ? 
 /**
  * Opens an artifact message (in place of whatever was open). `chat` opens it in another chat's viewer: an App, which
  * belongs to its bot, opens in whichever of the bot's chats you're in.
- * - Pressed (a card, the Artifacts or Apps pill, a sidebar App): always full screen. Minimize drops it to the split
- *   panel beside the chat.
+ * - Pressed (a card, the Artifacts or Apps pill, a sidebar App): always full screen. Dock to right moves it to the
+ *   split panel beside the chat.
  * - `auto` (a fresh artifact opening by itself): the split panel, or the mode already open in this chat, so it never
  *   covers the window or takes focus while you type.
  */
 export const openArtifact = (m: Message, chat = chatOf(m), how: 'press' | 'auto' = 'press') => {
-  set({ id: m.id, chat, mode: how === 'press' ? 'full' : open?.chat === chat ? open.mode : 'split' });
+  const mode = how === 'press' ? 'full' : open?.chat === chat ? open.mode : 'split';
+  const at = [open, open?.under, going].find((x) => x?.id === m.id && x.chat === chat);
+  const beside = open?.mode === 'full' ? open.under : open || undefined;
+  if (at === going) going = null;
+  set({ id: m.id, chat, mode, key: at?.key ?? ++keys, ...(mode === 'full' && beside && beside !== at ? { under: beside } : {}) });
 };
 
-export const closeArtifact = () => set(null);
+/** Closes everything, for when the place it belongs to goes. */
+export const closeArtifact = () => ((going = null), set(null));
+/** Close and Esc: closes the one in front. What it covered is back as it was. */
+export const dismissArtifact = () => {
+  going = open?.mode === 'full' && open.id !== PR_VIEW && !reduced() ? open : null;
+  set(open?.under || null);
+};
+const gone = (key: number) => {
+  if (going?.key !== key) return;
+  going = null;
+  set(open && { ...open });
+};
+/** What stands beside the chat in the split panel, also while something else covers it full screen. */
+export const dockedOf = (o: OpenArtifact | null): OpenArtifact | null => (o?.mode === 'split' ? o : o?.under?.mode === 'split' ? o.under : null);
 /**
  * What a chat's screen runs as it goes, to close what was open beside it. Not when it goes because you switched
  * profiles: by then the other one's own is back in its place, and may even have the same id.
@@ -82,20 +110,30 @@ export const restoreArtifact = (was: OpenArtifact | null) => set(was);
  * so one thing shows there at a time and the chat makes room (or promotes) the same way.
  */
 export const PR_VIEW = 'prs';
-export const openPrView = (chat: string) => set({ id: PR_VIEW, chat, mode: open?.id === PR_VIEW && open.chat === chat ? open.mode : 'split' });
+export const openPrView = (chat: string) => set({ id: PR_VIEW, chat, mode: open?.id === PR_VIEW && open.chat === chat ? open.mode : 'split', key: ++keys });
+/** The PR workspace's own state, also while an artifact covers it. */
+export const prViewOf = (o: OpenArtifact | null): OpenArtifact | null => (o?.id === PR_VIEW ? o : o?.under?.id === PR_VIEW ? o.under : null);
 /** What's open beside a chat right now, outside React. */
 export const openNow = () => open;
 
 /** Closes the open artifact only when it belongs to a matching chat (so closing a task keeps a lead App open). */
 export const closeArtifactFor = (match: string | ((chat: string) => boolean)) => {
   if (!open) return;
-  const hit = typeof match === 'function' ? match(open.chat) : open.chat === match;
-  if (hit) set(null);
+  const hit = (o: OpenArtifact) => (typeof match === 'function' ? match(o.chat) : o.chat === match);
+  if (hit(open)) set(open.under && !hit(open.under) ? open.under : null);
+  else if (open.under && hit(open.under)) set({ ...open, under: undefined });
 };
 
 export const setArtifactMode = (mode: ArtifactMode) => {
   if (!open) return;
-  set({ ...open, mode });
+  // Docked or floating, it takes the place of what it covered: one thing on the right.
+  set({ ...open, mode, under: mode === 'full' ? open.under : undefined });
+};
+
+/** A new version of an open artifact, in its place. */
+const swapVersion = (key: number, id: string) => {
+  if (open?.key === key) set({ ...open, id });
+  else if (open?.under?.key === key) set({ ...open, under: { ...open.under, id } });
 };
 
 /** The open artifact's state (id, chat, mode), or null when closed. */
@@ -145,8 +183,7 @@ function savedSplitW(): number | null {
   }
 }
 
-/** The artifact viewer for one chat. Put it inside that chat's `.chatbody`. */
-export function ArtifactWindow({ chat, msgs, snap, onSend, onLink }: {
+interface WindowProps {
   chat: string;
   /** This chat's messages. */
   msgs: Message[];
@@ -155,10 +192,19 @@ export function ArtifactWindow({ chat, msgs, snap, onSend, onLink }: {
   /** Sends a message to this chat. */
   onSend: (text: string) => Promise<unknown> | void;
   onLink?: (url: string, where: 'here' | 'external') => void;
-}) {
+}
+
+/** The artifact viewer for one chat. Put it inside that chat's `.chatbody`. */
+export function ArtifactWindow(props: WindowProps) {
   const o = useOpen();
+  const leaves = useSyncExternalStore(subscribe, () => going);
+  // The covered one first, so the one in front hears Esc before it.
+  return <>{[o?.under, o, leaves].map((x) => x && x.chat === props.chat && <OpenOne key={x.key} o={x} leaving={x === leaves} {...props} />)}</>;
+}
+
+function OpenOne({ o, leaving, msgs, snap, onSend, onLink }: WindowProps & { o: OpenArtifact; leaving: boolean }) {
   // An App can be open here from another of the bot's chats (the Apps pill or the sidebar).
-  const m = o?.chat === chat ? msgs.find((x) => x.id === o.id && x.role === 'artifact') || snap?.messages.find((x) => x.id === o.id && isApp(x)) : undefined;
+  const m = msgs.find((x) => x.id === o.id && x.role === 'artifact') || snap?.messages.find((x) => x.id === o.id && isApp(x));
   const versions = useMemo(() => artifactLayout(msgs).version, [msgs]);
   const app = !!m && isApp(m);
   // A new version of the open artifact swaps in by itself, keeping the current mode. An App's can come from any of the bot's chats.
@@ -166,19 +212,22 @@ export function ArtifactWindow({ chat, msgs, snap, onSend, onLink }: {
   const seenNewest = useRef('');
   useEffect(() => {
     if (!newest) return;
-    if (seenNewest.current && newest.id !== seenNewest.current && open?.id === seenNewest.current) set({ ...open, id: newest.id });
+    if (seenNewest.current && newest.id !== seenNewest.current && o.id === seenNewest.current) swapVersion(o.key, newest.id);
     seenNewest.current = newest.id;
   }, [newest?.id]);
-  if (!o || !m || !m.attachments?.length) return null;
+  if (!m || !m.attachments?.length) return null;
   const reply = [...msgs].reverse().find((x) => x.role === 'assistant' && !x.progress);
   const version = app && snap ? appVersion(snap.messages, m) : versions.get(m.id) || 1;
-  return <Viewer key={chat} m={m} snap={snap} mode={o.mode} version={version} reply={reply ? replyLine(reply.text, 160) : ''} onSend={onSend} onLink={onLink} />;
+  return <Viewer m={m} snap={snap} mode={o.mode} leaving={leaving} gone={() => gone(o.key)} version={version} reply={reply ? replyLine(reply.text, 160) : ''} onSend={onSend} onLink={onLink} />;
 }
 
-function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
+function Viewer({ m, snap, mode, leaving, gone, version, reply, onSend, onLink }: {
   m: Message;
   snap?: Snapshot;
   mode: ArtifactMode;
+  /** Closed: only its picture is still on its way out. */
+  leaving: boolean;
+  gone: () => void;
   version: number;
   reply: string;
   onSend: (text: string) => Promise<unknown> | void;
@@ -188,6 +237,9 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
   const kind = fileKind(a.name);
   const win = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
+  // Where full screen and split are drawn. Looked up once the chat is in the page: on the first draw it isn't yet.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setSlot(document.getElementById('artifact-split-slot') || document.body), []);
   const [chatSize, setChatSize] = useState({ W: 0, H: 0 });
   const [wsW, setWsW] = useState(0);
   const [place, setPlace] = useState<Place | null>(savedPlace);
@@ -241,22 +293,25 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     };
   }, [m.id]);
 
-  // Leaving full screen (Minimize or Esc) puts focus in the panel it lands in, so the next Esc closes it there.
+  // Leaving full screen puts focus in the panel it lands in, so the next Esc closes it there.
   const wasMode = useRef(mode);
   useLayoutEffect(() => {
     if (wasMode.current === 'full' && mode !== 'full') win.current?.focus({ preventScroll: true });
     wasMode.current = mode;
   }, [mode]);
 
-  // Esc: leaves comment mode first; in full screen minimizes to the split panel; in split/pip closes when focus is inside.
-  useEscape(true, (e) => {
+  // Esc: leaves comment mode first, then closes, as Close does. In split/pip only when focus is inside.
+  const escape = () => (commenting ? setCommenting(false) : dismissArtifact());
+  useCardMotion(win, m.id, mode === 'full', leaving, gone);
+  useEscape(!leaving, (e) => {
     const el = win.current;
     if ((e.target as HTMLElement | null)?.closest('.aw-note')) return false;
     if (mode === 'full') {
-      if (commenting) setCommenting(false);
-      else setArtifactMode('split');
+      escape();
       return true;
     }
+    // Pressing Comment leaves the keyboard where it was, so Esc ends commenting from anywhere.
+    if (commenting) return setCommenting(false), true;
     if (!el) return false;
     const t = e.target as HTMLElement | null;
     // Opened from a thread or task panel (split beside a promoted thread, or PiP inside the panel), the artifact is
@@ -265,8 +320,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
     const inPanel = (!!el.closest('.g-panel') || (mode === 'split' && !!document.querySelector('.g-panel.g-promoted'))) && !typing;
     if (!inPanel && !el.contains(t)) return false;
-    if (commenting) setCommenting(false);
-    else closeArtifact();
+    escape();
     return true;
   });
 
@@ -380,7 +434,6 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     ? ['App', ...(version > 1 ? ['v' + version] : []), dataRev > 0 ? `Data #${dataRev}` : 'Keeps its data'].join(' · ')
     : [KIND_WORD[kind] || 'File', 'v' + version, ...(dataRev > 0 ? [`Data #${dataRev}`] : [])].join(' · ');
   const showFoot = mode !== 'split' || commenting || notes.length > 0;
-  // Leaving full screen always lands in the split panel beside the chat.
   const toggleFull = () => setArtifactMode(mode === 'full' ? 'split' : 'full');
 
   const panelEl = (
@@ -388,8 +441,10 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
       ref={win}
       className={'aw ' + (mode === 'split' ? 'aw-split' : mode === 'full' ? 'aw-full' : 'aw-pip')}
       role={mode === 'split' ? 'region' : 'dialog'}
+      {...(leaving ? { inert: '', 'aria-hidden': true, 'data-leaving': '' } : {})}
       aria-label={m.text}
       tabIndex={-1}
+      data-pane=""
       style={
         mode === 'split'
           ? { width: effectiveSplitW }
@@ -411,24 +466,24 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
         </button>
         <button className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
         {mode === 'pip' ? (
-          <button className="iconbtn" aria-label="Dock to side panel" data-tip="Dock to side panel" onClick={() => setArtifactMode('split')}><Icon name="dock" size={15} /></button>
+          <button className="iconbtn" aria-label="Dock to right" data-tip="Dock to right" onClick={() => setArtifactMode('split')}><Icon name="dock" size={15} /></button>
         ) : (
           <button className="iconbtn" aria-label="Picture in picture" data-tip="Picture in picture" onClick={() => setArtifactMode('pip')}><Icon name="pip" size={15} /></button>
         )}
         {mode === 'full' ? (
-          // Spelled out, since it's the way back to the chat: the artifact moves to the split panel beside it.
-          <button className="aw-min" aria-label="Minimize" data-tip="Show beside the chat  Esc" onClick={toggleFull}>
-            <Icon name="collapse" size={14} />Minimize
+          // Spelled out, since it's how you read it beside the chat. Its pair in the panel is Full screen.
+          <button className="aw-min" aria-label="Dock to right" data-tip="Dock to right" onClick={toggleFull}>
+            <Icon name="dock" size={14} />Dock to right
           </button>
         ) : (
           <button className="iconbtn" aria-label="Full screen" data-tip="Full screen" onClick={toggleFull}>
             <Icon name="expand" size={15} />
           </button>
         )}
-        <button className="iconbtn" aria-label="Close" data-tip={mode === 'full' ? 'Close' : 'Close  Esc'} onClick={closeArtifact}><Icon name="close" size={16} /></button>
+        <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={dismissArtifact}><Icon name="close" size={16} /></button>
       </div>
       <div className="aw-body">
-        <Body m={m} snap={snap} kind={kind} text={text} error={error} onSend={onSend} onLink={onLink} handle={body} onScroll={setScrollY} anchors={() => pins.flatMap((p) => (p.anchor ? [{ n: p.n, ...p.anchor }] : []))} onPins={(at) => setPins((ps) => (ps.some((p) => at[p.n]) ? ps.map((p) => (at[p.n] && Number.isFinite(at[p.n].x) && Number.isFinite(at[p.n].y) ? { ...p, x: Math.min(1, Math.max(0, at[p.n].x)), y: at[p.n].y } : p)) : ps))} onClose={() => (mode === 'full' ? setArtifactMode('split') : closeArtifact())} />
+        <Body m={m} snap={snap} kind={kind} text={text} error={error} onSend={onSend} onLink={onLink} handle={body} onScroll={setScrollY} anchors={() => pins.flatMap((p) => (p.anchor ? [{ n: p.n, ...p.anchor }] : []))} onPins={(at) => setPins((ps) => (ps.some((p) => at[p.n]) ? ps.map((p) => (at[p.n] && Number.isFinite(at[p.n].x) && Number.isFinite(at[p.n].y) ? { ...p, x: Math.min(1, Math.max(0, at[p.n].x)), y: at[p.n].y } : p)) : ps))} onClose={escape} />
         <Pins
           pins={pins}
           setPins={setPins}
@@ -474,26 +529,25 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     </div>
   );
 
-  const splitSlot = mode === 'split' ? document.getElementById('artifact-split-slot') : null;
   const rendered =
-    mode === 'split' && splitSlot
-      ? createPortal(
+    mode === 'pip'
+      ? panelEl
+      : slot && createPortal(
           <>
-            <div
-              className="aw-gutter"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize artifact panel"
-              onPointerDown={dragSplit}
-              onDoubleClick={() => wsW && keepSplitW(fitSplitWidth(Math.round(wsW * 0.5), wsW))}
-            />
+            {mode === 'split' && (
+              <div
+                className="aw-gutter"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize artifact panel"
+                onPointerDown={dragSplit}
+                onDoubleClick={() => wsW && keepSplitW(fitSplitWidth(Math.round(wsW * 0.5), wsW))}
+              />
+            )}
             {panelEl}
           </>,
-          splitSlot,
-        )
-      : mode === 'full'
-        ? createPortal(panelEl, document.body)
-        : panelEl;
+          slot,
+        );
 
   return (
     <>
@@ -535,6 +589,13 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   const doc = useRef<HTMLDivElement>(null);
   const frameY = useRef(0);
   const { src, error: noPage } = usePageSrc(kind === 'html' ? text : null);
+  // A page is blank white until it has loaded: shown then, or soon enough when something in it takes its time.
+  const [ready, setReady] = useState('');
+  useEffect(() => {
+    if (!src) return;
+    const t = window.setTimeout(() => setReady(src), 700);
+    return () => clearTimeout(t);
+  }, [src]);
   // Only a page that names the live data gets it, and that page gets nothing from other sites (shared/page-frame.ts).
   const live = useMemo(() => kind === 'html' && text !== null && readsLiveData(text), [kind, text]);
   const sentAt = useRef(0);
@@ -667,7 +728,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md md-doc"><Text doc text={text} onLink={onLink} /></div></div>;
   if (noPage) return <div className="fv-none"><b>Couldn't open this</b><p>{noPage}</p></div>;
   if (!src) return <div className="fv-wait" aria-label="Loading" />;
-  return <iframe ref={frame} className="fv-page" title={m.text} sandbox="allow-scripts allow-forms" src={src} onLoad={() => { const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
+  return <iframe ref={frame} className={'fv-page aw-page' + (ready === src ? ' on' : '')} title={m.text} sandbox="allow-scripts allow-forms" src={src} onLoad={() => { setReady(src); const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
 }
 
 /** The same words as the page's __aoWhat, for a document the app draws itself. */

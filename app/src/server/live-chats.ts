@@ -71,6 +71,11 @@ export class LiveChats {
     this.changed();
   }
 
+  /** Whether it has read something you wrote while it worked, and not answered it yet. */
+  reading(key: string): boolean {
+    return this.owed(key).some((o) => o.msg.midTurn === 'read');
+  }
+
   /** The agent said something: that answers every message it has read. */
   answered(key: string): void {
     const c = this.chats.get(key);

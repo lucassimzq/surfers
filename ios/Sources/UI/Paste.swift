@@ -197,6 +197,10 @@ struct ComposerText: UIViewRepresentable {
     var size = CGSize.zero
     /// Told which view you type in.
     var sizer: ComposerSizer?
+    /// Words you said that can still change (Talk): shown quieter.
+    var quiet: NSRange? = nil
+    /// You tapped into the words to type.
+    var onEditing: (() -> Void)? = nil
     /// Centres one line on the 44pt buttons beside it.
     static let inset: CGFloat = 11
 
@@ -235,8 +239,10 @@ struct ComposerText: UIViewRepresentable {
             }
             context.coordinator.updating = false
             context.coordinator.selectionChanged(v)
+        } else if let target = moveCaret?.wrappedValue, target != v.selectedRange.location {
+            v.selectedRange = NSRange(location: min(max(0, target), (v.text as NSString).length), length: 0)
         }
-        if context.coordinator.painted != mentionNames || v.text != context.coordinator.paintedText {
+        if context.coordinator.painted != mentionNames || v.text != context.coordinator.paintedText || context.coordinator.quieted != quiet {
             context.coordinator.paint(v)
         }
         if let moveCaret, moveCaret.wrappedValue != nil {
@@ -293,6 +299,8 @@ struct ComposerText: UIViewRepresentable {
         init(_ parent: ComposerText) { self.parent = parent }
         var painted: [String] = []
         var paintedText = ""
+        var quieted: NSRange?
+        func textViewDidBeginEditing(_ v: UITextView) { parent.onEditing?() }
         func textViewDidChange(_ v: UITextView) {
             paint(v)
             parent.text = v.text
@@ -301,10 +309,12 @@ struct ComposerText: UIViewRepresentable {
         func paint(_ v: UITextView) {
             painted = parent.mentionNames
             paintedText = v.text
+            quieted = parent.quiet
             guard v.markedTextRange == nil else { return }
             let storage = v.textStorage
             storage.beginEditing()
             ComposerText.paint(storage, names: parent.mentionNames)
+            if let q = parent.quiet, NSMaxRange(q) <= storage.length { storage.addAttribute(.foregroundColor, value: UIColor(Theme.ink3), range: q) }
             storage.endEditing()
             v.typingAttributes = ComposerText.plain
         }

@@ -1,18 +1,20 @@
 /**
  * The address the window's frames load from: a port of its own on this computer, so an origin of its own. Everything
  * the app shows but didn't write is served here and never from the app's address, so none of it shares the window's
- * storage or its key. It knows two paths and nothing of the app's API:
+ * storage or its key. It knows three paths and nothing of the app's API:
  *
  *   /sbx/<ticket>/…   a sandbox's screen: the noVNC page, its files and its websocket, from the container
  *   /page/<id>        a page the window is showing (an artifact, an App, a task's .html file), under its own policy
+ *   /page/writing/<id> a page an agent is writing now, sent on as it comes, so it draws from the top like any slow page
  *
- * Both parts of a path are secrets made here. The window's own policy (windowPolicy) lets it frame this address and
+ * The long part of each path is a secret made here. The window's own policy (windowPolicy) lets it frame this address and
  * no other, which also keeps a page from moving its frame to another site.
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { framedPage } from '../shared/page-frame.js';
+import type { PageOut } from './page-writing.js';
 import { proxyHttp, proxyUpgrade, refuse, SBX_PATH } from './sandbox-proxy.js';
 
 /** What this server needs of the sandboxes (sandboxes.ts). */
@@ -23,6 +25,10 @@ export interface ScreenHost {
 }
 
 const PAGE_PATH = /^\/page\/([\w-]{20,})$/;
+const WRITING_PATH = /^\/page\/writing\/([\w-]{20,})$/;
+/** How many pages being written it holds, and how long one stays after its end, for a window that asks late. */
+const WRITING_MAX = 12;
+const WRITTEN_FOR = 60_000;
 /** Biggest page it takes, and how much it keeps: the pages shown longest ago go first. */
 export const PAGE_MAX = 32 * 1024 * 1024;
 const KEEP_BYTES = 128 * 1024 * 1024;
@@ -53,11 +59,23 @@ export function windowPolicy(frames: string): string {
 /** Pictures of the people on a pull request's card (pr-cards.ts), the only ones the window gets from the web. */
 export const FACES = ['https://avatars.githubusercontent.com', 'https://bitbucket.org', 'https://secure.gravatar.com', 'https://*.atl-paas.net'];
 
+/** Tells the window when there is something on a page being written; until then it is an empty white box. */
+const SAY_DRAWING =
+  "(function(){var n=0,t=setInterval(function(){var b=document.body;if((b&&b.scrollHeight>24&&b.firstElementChild)||++n>1200){clearInterval(t);if(n<=1200)parent.postMessage({aoPage:'drawing'},'*')}},100)})();";
+
+/** A page being written: all of it so far (with the frame's own top), and the windows it is sent on to. */
+interface Writing {
+  html: string;
+  done: boolean;
+  to: Set<http.ServerResponse>;
+}
+
 export class FrameServer {
   private server: http.Server;
   /** Newest last. */
   private pages = new Map<string, string>();
   private kept = 0;
+  private writing = new Map<string, Writing>();
   private secret = crypto.randomBytes(32);
   private port = 0;
 
@@ -83,6 +101,7 @@ export class FrameServer {
 
   async close(): Promise<void> {
     this.pages.clear();
+    this.writing.clear();
     this.kept = 0;
     this.server.closeAllConnections();
     await new Promise((r) => this.server.close(r));
@@ -103,8 +122,48 @@ export class FrameServer {
     return `${this.origin}/page/${id}`;
   }
 
+  /** Starts a page that isn't finished: `write` sends more of it to whoever is looking, `end` closes it. */
+  stream(): PageOut {
+    const id = crypto.randomBytes(24).toString('base64url');
+    const w: Writing = { html: '', done: false, to: new Set() };
+    this.writing.set(id, w);
+    for (const [old, x] of this.writing) {
+      if (this.writing.size <= WRITING_MAX) break;
+      this.writing.delete(old);
+      for (const res of x.to) res.end();
+    }
+    return {
+      url: `${this.origin}/page/writing/${id}`,
+      write: (html) => {
+        if (w.done || !html || w.html.length + html.length > PAGE_MAX) return;
+        // It gets no data to read (nobody answers its bridge), so it has the open web like any other page.
+        const more = w.html ? html : framedPage(html, false).replace('<script>', () => '<script>' + SAY_DRAWING);
+        w.html += more;
+        for (const res of w.to) res.write(more);
+      },
+      end: () => {
+        w.done = true;
+        for (const res of w.to) res.end();
+        w.to.clear();
+        setTimeout(() => this.writing.delete(id), WRITTEN_FOR).unref();
+      },
+    };
+  }
+
   private ancestors(): string {
     return `frame-ancestors ${this.windows().join(' ')}`;
+  }
+
+  private pageHeaders(): http.OutgoingHttpHeaders {
+    return {
+      'Content-Type': 'text/html; charset=utf-8',
+      // The frame has the same limits (allow-scripts, allow-forms); here they hold however the page is opened.
+      'Content-Security-Policy': `sandbox allow-scripts allow-forms; ${this.ancestors()}`,
+      'X-Content-Type-Options': 'nosniff',
+      'X-DNS-Prefetch-Control': 'off',
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'no-store',
+    };
   }
 
   private async answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -117,16 +176,19 @@ export class FrameServer {
       this.pages.delete(page[1]);
       this.pages.set(page[1], html);
       const framed = framedPage(html);
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        // The frame has the same limits (allow-scripts, allow-forms); here they hold however the page is opened.
-        'Content-Security-Policy': `sandbox allow-scripts allow-forms; ${this.ancestors()}`,
-        'X-Content-Type-Options': 'nosniff',
-        'X-DNS-Prefetch-Control': 'off',
-        'Referrer-Policy': 'no-referrer',
-        'Cache-Control': 'no-store',
-      });
+      res.writeHead(200, this.pageHeaders());
       res.end(framed);
+      return;
+    }
+    const now = req.method === 'GET' ? WRITING_PATH.exec(url.pathname) : null;
+    if (now) {
+      const w = this.writing.get(now[1]);
+      if (!w) return say(res, 404, 'This page is gone.');
+      res.writeHead(200, this.pageHeaders());
+      res.write(w.html);
+      if (w.done) return void res.end();
+      w.to.add(res);
+      res.on('close', () => w.to.delete(res));
       return;
     }
     // The ticket in the path is the key, minted by POST /api/computers/:id/screen.

@@ -99,6 +99,8 @@ export interface TurnRequest {
    * comes with the whole block when it ends. Thinking never comes here.
    */
   onTextDelta?(chunk: string): void;
+  /** A tool call's input as it is written, in pieces of JSON: first the tool's name with no text, then the pieces. Only from engines that get them. */
+  onToolInput?(chunk: string, tool?: string): void;
   /** A tool step in plain words, and the tool's name. */
   onStep(summary: string, tool?: string): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
@@ -225,11 +227,14 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (typeof after === 'number' && after > 0) req.onContext?.(after);
     return;
   }
-  // Words as they are written (includePartialMessages / --include-partial-messages): text deltas of the main
-  // conversation only, never thinking or a tool's input. The whole block still comes as an assistant message.
+  // Words as they are written (includePartialMessages / --include-partial-messages): the main conversation's text, and
+  // what goes into a tool call (a page is drawn while it is written, page-writing.ts), never thinking. The whole block
+  // still comes as an assistant message.
   if (m?.type === 'stream_event') {
     const ev = m.event;
     if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') req.onTextDelta?.(ev.delta.text);
+    if (!m.parent_tool_use_id && ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') req.onToolInput?.('', String(ev.content_block.name || ''));
+    if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta' && typeof ev.delta.partial_json === 'string') req.onToolInput?.(ev.delta.partial_json);
     return;
   }
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
@@ -475,6 +480,19 @@ export function fakePng(w: number, h: number): Buffer {
 
 const DOC_ASK = /\b(make|create|write) (a|the) (markdown|md) (doc|document|report|artifact)\b/i;
 
+/** "make a picture called "X"": shows an image by path, tall enough to scroll beside the chat. */
+async function fakePictureTurn(req: TurnRequest, tool: (name: string) => ToolSpec, say: (req: TurnRequest, text: string) => Promise<void>): Promise<boolean> {
+  const title = req.prompt.match(/\bmake a picture called "([^"]+)"/i)?.[1];
+  if (!title || !req.tools.some((t) => t.name === 'show_artifact')) return false;
+  const dir = req.env?.TMPDIR || req.cwd;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.png');
+  fs.writeFileSync(file, fakePng(600, 1600));
+  const out = textOf(await tool('show_artifact').run({ title, path: file }).catch((e: Error) => 'Failed: ' + e.message));
+  await say(req, out.startsWith('Failed') ? out : 'Here is the picture. This is the fake engine, so it is a placeholder.');
+  return true;
+}
+
 /** A Markdown document with every kind of block, so the artifact viewer's formatting can be checked. */
 export const FAKE_DOC = `# Launch plan
 
@@ -715,13 +733,16 @@ export class FakeEngine implements Engine {
       }
       if (await fakePdfTurn(req, tool, say)) return { sessionId };
       if (await fakeDocTurn(req, tool, say)) return { sessionId };
+      if (await fakePictureTurn(req, tool, say)) return { sessionId };
       // "make an artifact", "a mock page": the lead shows a page with show_artifact. "in a task" hands it to a task instead.
       if (ARTIFACT_ASK.test(req.prompt) && !/\btask\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
         // "… called "Plan"" names it, so one chat can hold more than one.
         const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Server routing mock';
-        req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
         // "… as an App with 🏄": keeps it as an App, with that icon.
         const app = /\bas an app\b/i.test(req.prompt) ? { kind: 'app', ...(req.prompt.match(/\bwith (\p{Extended_Pictographic})/u) ? { icon: req.prompt.match(/\bwith (\p{Extended_Pictographic})/u)![1] } : {}) } : {};
+        await writePage(req, { title, content: FAKE_PAGE, ...app });
+        if (req.signal.aborted) return { sessionId };
+        req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
         const out = textOf(await tool('show_artifact').run({ title, content: FAKE_PAGE, ...app }).catch((e: Error) => 'Failed: ' + e.message));
         // "… then explain it": two more replies after the page, so the card has to move to the end of the turn.
         if (/\bthen explain\b/i.test(req.prompt) && !out.startsWith('Failed')) {
@@ -779,6 +800,13 @@ export class FakeEngine implements Engine {
             req.attachments.map((f) => `- **${f.name}** (${sizeLabel(f.size)})`).join('\n') +
             (inline ? `\n\nThe real engine would see ${inline === 1 ? 'the image' : inline + ' images'} directly; the rest it opens by path.` : '\n\nThe real engine would open them by path.'),
         );
+        return { sessionId };
+      }
+      // "long job": it says what it does first and as its plan moves on, with set_plan (server/telling.ts).
+      if (/\blong job\b/i.test(req.prompt) && !work) {
+        await fakeLongJob(req);
+        if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+        await say(req, 'Done: three calmer directions, each on its own page.');
         return { sessionId };
       }
       // "progress notes": a short note before each step, then the answer, so notes fold into the run (shared/progress.ts).
@@ -888,6 +916,8 @@ export class FakeEngine implements Engine {
       // "as an App with 🗓️" keeps it as an App (in a group thread, the group's App).
       const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Server routing mock';
       const app = /\bas an app\b/i.test(req.prompt) ? { kind: 'app', ...(req.prompt.match(/\bwith (\p{Extended_Pictographic})/u) ? { icon: req.prompt.match(/\bwith (\p{Extended_Pictographic})/u)![1] } : {}) } : {};
+      await writePage(req, { title, content: FAKE_PAGE, ...app });
+      if (req.signal.aborted) return { sessionId };
       req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
       await tool('show_artifact').run({ title, content: FAKE_PAGE, ...app });
       await say(req, 'This is the fake engine, so the mock is a placeholder. It shows a list of servers with a weight slider.');
@@ -956,6 +986,7 @@ export class FakeEngine implements Engine {
     if (plan) await plan.run({ phases, current: 1 });
     await tickOff(1);
     if (/\bprogress notes?\b/i.test(req.prompt) && !/^Answer:/i.test(req.prompt)) await fakeNotes(req);
+    if (/\blong job\b/i.test(req.prompt) && !/^Answer:/i.test(req.prompt)) await fakeLongJob(req);
     const repos = fs.readdirSync(req.cwd).filter((d) => fs.existsSync(path.join(req.cwd, d, '.git')));
     if (/\bmock\b/i.test(req.prompt) && repos.length && !/^Answer:/i.test(req.prompt)) {
       // "mock": makes a page to look at, saved inside the repo the way real agents sometimes do, and says there's nothing to merge.
@@ -1240,6 +1271,26 @@ async function fakeNotes(req: TurnRequest) {
   }
 }
 
+/** "long job": the plan's own words to you, at the start and when a phase ends, with steps named as real agents name them. */
+async function fakeLongJob(req: TurnRequest) {
+  const ms = Number(process.env.SURFERS_FAKE_NOTE_MS || 1600);
+  const phases = ['Looking at the app', 'Drawing the directions'];
+  const plan = (current: number, words: string) => req.tools.find((t) => t.name === 'set_plan')?.run({ phases, current, say: words });
+  const step = async (words: string, tool: string) => {
+    if (req.signal.aborted) return;
+    req.onStep(words, tool);
+    await wait(ms);
+  };
+  await plan(0, 'You want Surfers to feel calmer. I’ll go through it on Mac and iPhone first, then draw three directions. You’ll see the first one here.');
+  await step('Read DESIGN.md', 'Read');
+  await step('Inspect exact cat-svg and job-look fur shapes on origin/main', 'Bash');
+  await step('read_file', 'Read');
+  if (req.signal.aborted) return;
+  await plan(1, 'I’ve been through both apps. Most of the noise is the same thing said in three places, so I’m drawing directions around that.');
+  await step('Wrote direction-a.html', 'Write');
+  await step('Check the first page at phone size', 'Bash');
+}
+
 function tick() {
   return new Promise((r) => setTimeout(r, 120));
 }
@@ -1267,6 +1318,20 @@ async function say(req: TurnRequest, text: string, ms = STREAM_MS) {
     if (req.signal.aborted) return;
   }
   req.onText(text);
+}
+
+/** The fake engine writes a page piece by piece, as Claude does, before the call that shows it. SURFERS_FAKE_PAGE_MS: how long that takes. */
+async function writePage(req: TurnRequest, input: Record<string, unknown>) {
+  const ms = Number(process.env.SURFERS_FAKE_PAGE_MS ?? (process.env.VITEST ? 0 : 900));
+  if (!(ms > 0) || !req.onToolInput) return;
+  const json = JSON.stringify(input);
+  const pieces = 45;
+  const size = Math.ceil(json.length / pieces);
+  req.onToolInput('', 'mcp__surfers__show_artifact');
+  for (let i = 0; i < json.length && !req.signal.aborted; i += size) {
+    req.onToolInput(json.slice(i, i + size));
+    await wait(ms / pieces);
+  }
 }
 
 const FAKE_NOTE = `First I will look over the notes you keep for this project, so the answer fits what is already there. This is the fake engine, so the notes are made up. The text is long enough to show as a bubble while it is written, and it goes on for a while, so a test can scroll up before the tool call comes. When the tool call comes, this text folds into the working line as a progress note, and the chat must not move when it does.`;

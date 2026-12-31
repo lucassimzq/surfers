@@ -271,7 +271,7 @@ describe('notifications and unread counts skip notes', () => {
   it('a lead reply notifies with its answer, never a note', () => {
     const msgs = [msg({ role: 'user', text: 'go' }), msg({ id: 'ans', text: 'Fixed: the screen heals itself now.' }), msg({ text: 'Later note.', progress: true })];
     const things = thingsOf({ projects: [project()], tasks: [], messages: msgs, prs: [], notes: [] } as Snapshot, new Map());
-    expect(things.map((t) => t.body)).toEqual(['Resolved: Fixed: the screen heals itself now.']);
+    expect(things.map((t) => t.body)).toEqual(['Fixed: the screen heals itself now.']);
     // Only notes since you wrote: nothing to tell.
     const quiet = thingsOf({ projects: [project()], tasks: [], messages: [msg({ role: 'user', text: 'go' }), msg({ text: 'Looking.', progress: true })], prs: [], notes: [] } as Snapshot, new Map());
     expect(quiet).toEqual([]);

@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
@@ -163,7 +164,7 @@ try {
     try { await open(); } catch (e) { console.log(`✗ couldn't open ${name}: ${e.message.split('\n')[0]}`); failed++; continue; }
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(200); await calm(page);
       const shot = {};
       const rows = await measure(page, { shots: shot });
       const bad = rows.filter((r) => off(r));

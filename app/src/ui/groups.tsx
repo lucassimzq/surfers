@@ -15,7 +15,7 @@ import type { Tap } from './tap';
 import { lastOfYours, staleStep } from './offers';
 import { costLabel } from '../shared/token-use';
 import { replyText, chooseQuestion } from '../shared/reply-text';
-import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../shared/avatars';
+import { APP_AVATAR, accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../shared/avatars';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -31,18 +31,21 @@ import { AppStepLine, Chip, Composer, Icon, PrDot, PrWords, StatusIcon, Text, da
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
+import { WorkPill } from './working';
+import { jobOf } from '../shared/job-look';
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
-import { ArtifactWindow, closeArtifact, closeOnLeave, openArtifact, useOpenArtifact } from './artifact-window';
+import { ArtifactWindow, closeArtifact, closeOnLeave, dockedOf, openArtifact, useOpenArtifact } from './artifact-window';
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
+import { playedAll } from './travel';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { D, Glide, reduced, usePresence } from './motion';
 import { Num } from './num';
-import { RowEnd, SIDE_FACE, rowTip } from './side-list';
+import { RowEnd, SIDE_FACE, rowTip, rowWhen } from './side-list';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
@@ -92,11 +95,13 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
     <div className="pgroup">
       <button
         className={'prow' + (fresh || needs || group.unread ? ' has-new' : '')}
+        data-press
+        data-list-item
         aria-current={open ? 'page' : undefined}
         onClick={() => onOpen()}
         onContextMenu={(e) => {
           e.preventDefault();
-          openMenu(e.clientX, e.clientY, onMenu(), e.currentTarget);
+          openMenu(e.clientX, e.clientY, [...(fresh || needs || group.unread ? rowWhen(group.lastActivity) : []), ...onMenu()], e.currentTarget);
         }}
         data-group={group.name}
         data-tip={rowTip(working ? live.liveLine : replyText(group.lastLine))}
@@ -223,7 +228,7 @@ function useModelTags(ctx: Ctx, members: Project[], tasks: Task[], chatKey: stri
             model={now.model}
             effort={now.effort}
             def={{ label: `Its default: ${label(d)}`, on: !tap, onPick: () => (setTap(botId, null), close()) }}
-            onPick={(a, id) => setTap(botId, { agent: a, model: id, ...(a === now.agent && now.effort ? { effort: now.effort } : {}) })}
+            onPick={(a, id) => (setTap(botId, { agent: a, model: id, ...(a === now.agent && now.effort ? { effort: now.effort } : {}) }), close())}
             onEffort={(e) => setTap(botId, { ...now, effort: e })}
             onClose={close}
           />
@@ -535,10 +540,11 @@ export function GroupMain({
   // What the panel shows: the thread, or the computer one of its bots uses (that bot's id).
   const [view, setView] = useState<{ thread: string; computer: string } | null>(null);
   const computerOf = view && view.thread === th?.id ? view.computer : '';
-  const openArt = useOpenArtifact();
+  const docked = dockedOf(useOpenArtifact());
   const thTasks = th ? threadTasks(th, ctx.snap.tasks) : [];
   // Opening an artifact in split mode promotes the thread to the left pane so you can read and reply beside it.
-  const promoted = !!th && openArt?.mode === 'split' && (thTasks.some((t) => openArt.chat === 'task:' + t.id) || openArt.chat.startsWith('thread-app:' + th.id + ':') || openArt.chat === 'thread-prs:' + th.id);
+  const promoted = !!th && !!docked && (thTasks.some((t) => docked.chat === 'task:' + t.id) || docked.chat.startsWith('thread-app:' + th.id + ':') || docked.chat === 'thread-prs:' + th.id);
+  useLayoutEffect(() => void (promoted || playedAll(document.querySelector('.main'))), [promoted]);
   const [panelShown] = usePresence(panelOpen, D.d3);
   useEffect(() => {
     if (promoted) setView(null);
@@ -888,6 +894,7 @@ function GroupSidePanel({
                   size={Math.max(4, nameDraft.length + 1)}
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => setNameDraft(e.target.value)}
+                  data-ends-on-press
                   onBlur={saveName}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') e.currentTarget.blur();
@@ -913,6 +920,7 @@ function GroupSidePanel({
                 placeholder="Add a short description…"
                 value={aboutDraft}
                 onChange={(e) => setAboutDraft(e.target.value)}
+                data-ends-on-press
                 onBlur={saveAbout}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.currentTarget.blur();
@@ -1201,7 +1209,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Thread: ' + th.title}>
-        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <header className="g-phead" data-pane="" data-tauri-drag-region={drag('deep')}>
           {bot ? (
             <button className="iconbtn" aria-label="Back to the thread" data-tip="Back to the thread" onClick={() => onComputer('')}>
               <Icon name="back" size={16} />
@@ -1268,6 +1276,9 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const msgs = withPending(lay.items, usePendingSends('thread:' + th.id, ctx.snap).pending, group.id, { groupId: group.id, threadId: th.id });
   // What the group is writing in this thread, word by word (M06), until the thread shows the message it became.
   const writing = useLiveBubble('thread:' + th.id, msgs);
+  // What is made while you look comes in from behind frost; the rest is there already.
+  const opened = useRef({ id: th.id, at: Date.now() });
+  if (opened.current.id !== th.id) opened.current = { id: th.id, at: Date.now() };
   // Held at the latest reply while you're there (new replies, the panel resizing), your place kept when you read up.
   const { box, away, jumpToBottom } = useStickToBottom(th.id, lastSentId(msgs));
   // A long thread draws its newest messages, and earlier ones as you scroll up, like a long chat (views.tsx).
@@ -1287,7 +1298,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   for (const m of msgs) if (m.role === 'assistant' && m.botId) lastOf.set(m.botId, m.id);
   const madeBy = (list: Message[] | undefined) =>
     list?.map((x) =>
-      x.role === 'artifact' ? <ArtifactCard key={x.id} m={x} version={lay.version.get(x.id)} updated={lay.older.has(x.id)} />
+      x.role === 'artifact' ? <ArtifactCard key={x.id} m={x} version={lay.version.get(x.id)} updated={lay.older.has(x.id)} fresh={x.at > opened.current.at} />
       : x.role === 'image' ? <MadeImage key={x.id} m={x} run={ctx.run} />
       : x.role === 'form' && x.form ? <FormCard key={x.id} ctx={ctx} m={x} closed={ctx.snap.tasks.find((t) => t.id === x.taskId)?.status === 'done'} />
       : null,
@@ -1431,7 +1442,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {th.coordBusy && !writing.on && (
             <div className="g-msg g-live" role="status">
               <span className="g-who"><GroupFace ctx={ctx} group={group} size={28} /></span>
-              <div className="g-body"><span className="g-live-line"><span className="shimmer-text">Picking who answers</span></span></div>
+              <div className="g-body"><WorkPill words="Picking who answers" cat={APP_AVATAR} /></div>
             </div>
           )}
           {working.map((t) => {
@@ -1443,7 +1454,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><span className="shimmer-text">{b?.name ? `${b.name} · ` : ''}{doing}</span></span>}
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <WorkPill words={(b?.name ? `${b.name} · ` : '') + doing} cat={b ? avatarOf(b) : APP_AVATAR} job={jobOf(doing, lastStep)} />}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>
@@ -1553,13 +1564,13 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
   const all = tasks.flatMap((t) => t.checklist || []);
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
+      <button className="pill" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
         <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
         <b><Num v={`${all.filter((x) => x.done).length}/${all.length}`} /></b>
         <span className="pill-word">steps</span>
       </button>
       {shown && (
-        <Glide items=".g-progress-bot" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">
+        <Glide items=".g-progress-bot" data-pop="" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">
           <div className="prlist-head"><span>Progress</span></div>
           {tasks.map((t) => {
             const b = ctx.snap.projects.find((p) => p.id === t.projectId);

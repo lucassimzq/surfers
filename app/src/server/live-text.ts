@@ -15,12 +15,17 @@ interface Open {
   dirty: boolean;
 }
 
+/** How often a page still being written is said again (ms). */
+const PAGE_AGAIN = 5000;
+
 /** What a turn without a chat of its own writes live: nothing. */
-export const NO_LIVE = { delta: (_chunk: string) => {}, saved: (_id: string, _text: string) => {}, clear: () => {}, end: () => {} };
+export const NO_LIVE = { delta: (_chunk: string) => {}, saved: (_id: string, _text: string) => {}, clear: () => {}, page: (_page: LiveText['page']) => {}, end: () => {} };
 
 export class LiveTexts {
   private open = new Map<string, Open>();
   private turns = 0;
+  /** The page each chat's turn is writing, and when that was last said. */
+  private pages = new Map<string, { ev: LiveText; at: number }>();
   /** The turn writing in each chat now: a second turn on the same key writes nothing, so two never mix in one bubble. */
   private active = new Map<string, string>();
 
@@ -56,9 +61,25 @@ export class LiveTexts {
         const o = this.open.get(key);
         if (o && o.ev.turn === turn && !o.ev.clear) this.finish(key, o, { key, turn, text: '', clear: true });
       },
+      /** The page being written (null: written or dropped). Said again every few seconds, so a window knows it still goes on. */
+      page: (page) => {
+        if (gone) return;
+        const was = this.pages.get(key);
+        if (!page) {
+          if (!was) return;
+          this.pages.delete(key);
+          return this.emit({ key, turn, text: '', page: null });
+        }
+        const same = was?.ev.page?.title === page.title && was.ev.page.url === page.url;
+        if (same && Date.now() - was.at < PAGE_AGAIN) return;
+        const ev: LiveText = { key, turn, text: '', page };
+        this.pages.set(key, { ev, at: Date.now() });
+        this.emit(ev);
+      },
       /** The turn ended (finished, stopped or failed): a bubble still being written goes; a saved one waits for its message. */
       end: () => {
         if (gone) return;
+        if (this.pages.delete(key)) this.emit({ key, turn, text: '', page: null });
         gone = true;
         if (this.active.get(key) === turn) this.active.delete(key);
         const o = this.open.get(key);
@@ -69,9 +90,10 @@ export class LiveTexts {
     };
   }
 
-  /** What a window that opens now should draw: every text still being written. */
+  /** What a window that opens now should draw: every text and page still being written. */
   now(): LiveText[] {
-    return [...this.open.values()].filter((o) => !o.ev.replacedBy && !o.ev.clear && !o.ev.end && o.ev.text).map((o) => o.ev);
+    const words = [...this.open.values()].filter((o) => !o.ev.replacedBy && !o.ev.clear && !o.ev.end && o.ev.text).map((o) => o.ev);
+    return [...words, ...[...this.pages.values()].map((p) => p.ev)];
   }
 
   private start(key: string, turn: string, text: string) {

@@ -7,6 +7,7 @@
 // after a few seconds in case the message never shows (it became a progress note, the turn went on thinking).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { LiveText } from '../shared/types';
+import { clearPages, takePage } from './making';
 import { onForgetProfile, profileOf, scoped, type ProfileId } from './active-remote';
 
 export interface LiveEntry {
@@ -19,6 +20,8 @@ export interface LiveEntry {
 export interface LiveMeta {
   on: boolean;
   replacedBy?: string;
+  /** Saved, but too short to have been a bubble: its words stay in the working line until its message shows. */
+  note?: true;
 }
 
 const OFF: LiveMeta = { on: false };
@@ -41,12 +44,13 @@ function set(key: string, e: LiveEntry | undefined) {
   else entries.delete(key);
   const was = metas.get(key) || OFF;
   const on = !!e && !!e.text.trim() && longerThanNote(e.text);
-  if (was.on !== on || was.replacedBy !== e?.replacedBy) metas.set(key, on ? { on, replacedBy: e?.replacedBy } : OFF);
+  if (was.on !== on || was.replacedBy !== e?.replacedBy) metas.set(key, on ? { on, replacedBy: e?.replacedBy } : e?.replacedBy ? { on, replacedBy: e.replacedBy, note: true } : OFF);
   for (const f of subs.get(key) || []) f();
 }
 
 /** One event from the server of a profile (this computer's own unless said). */
 export function takeLive(ev: LiveText, profile: ProfileId = null) {
+  if (ev.page !== undefined) return takePage(ev, profile);
   const key = scoped(ev.key, profile);
   const was = entries.get(key);
   if (ev.clear || ev.end) {
@@ -72,6 +76,7 @@ export function dropLive(key: string, replacedBy: string) {
 /** A profile's entries go (its event stream dropped: the server sends what is still being written when it opens again). */
 export function clearLive(profile: ProfileId = null) {
   for (const k of [...entries.keys()]) if (profileOf(k) === profile) set(k, undefined);
+  clearPages(profile);
 }
 onForgetProfile(clearLive);
 
@@ -92,13 +97,16 @@ export function useLive(chat: string): LiveEntry | undefined {
   return useSyncExternalStore(sub, () => entries.get(key));
 }
 
-/** The words being written while they are still short enough to be a note (for the working line), else ''. */
+/**
+ * The words being written while they are still short enough to be a note (for the working line), else ''. Saved ones
+ * stay until their message shows, so the line never goes back to "Thinking" for a moment in between.
+ */
 export function useLiveNote(chat: string): string {
   const key = scoped(chat);
   const sub = useCallback((f: () => void) => subscribe(key, f), [key]);
   return useSyncExternalStore(sub, () => {
     const e = entries.get(key);
-    return e && !e.replacedBy && !longerThanNote(e.text) ? e.text.trim() : '';
+    return e && !longerThanNote(e.text) ? e.text.trim() : '';
   });
 }
 

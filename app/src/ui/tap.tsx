@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Message } from '../shared/types';
 import { D, reduced } from './motion';
 import { toast, toastError } from './menu';
@@ -33,7 +33,8 @@ export interface Tap {
   stale?: () => boolean;
 }
 
-interface Held { tap: Tap; at: number; timer: ReturnType<typeof setTimeout> }
+/** by: the button that was pressed. Only it fills and has Undo, even when another on screen offers the same. */
+interface Held { tap: Tap; at: number; timer: ReturnType<typeof setTimeout>; by?: number }
 let held = new Map<string, Held>();
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -51,7 +52,7 @@ function letGo(chat: string) {
 
 function go(tap: Tap) {
   // Read before the button leaves, so the message can slide in from where it was.
-  const el = typeof document === 'undefined' ? null : document.querySelector(`[data-tap="${CSS.escape(idOf(tap))}"]`);
+  const el = typeof document === 'undefined' ? null : document.querySelector(`.tap-held[data-tap="${CSS.escape(idOf(tap))}"]`);
   const r = el?.getBoundingClientRect();
   letGo(tap.chat);
   if (tap.stale?.()) toast('That suggestion is out of date, so nothing was sent');
@@ -64,8 +65,8 @@ function go(tap: Tap) {
   emit();
 }
 
-/** Presses an offer. now: no wait, for one picked in a menu or already put together by you (several choices at once). */
-export function pressTap(tap: Tap, now = false) {
+/** Presses an offer. by: the button pressed (useButton). now: no wait, for one picked in a menu or already put together by you (several choices at once). */
+export function pressTap(tap: Tap, now = false, by?: number) {
   const p = tapPending(tap.chat);
   // One on its way or not sent yet has this chat; pressing the one that failed tries it again.
   if (p) return void (p.failed && p.key === tap.key && retryPending(p.id));
@@ -73,9 +74,34 @@ export function pressTap(tap: Tap, now = false) {
   if (h && same(h.tap, tap)) return;
   letGo(tap.chat);
   if (now) return go(tap);
-  held = new Map(held).set(tap.chat, { tap, at: Date.now(), timer: setTimeout(() => go(tap), HOLD_MS) });
+  held = new Map(held).set(tap.chat, { tap, at: Date.now(), timer: setTimeout(() => go(tap), HOLD_MS), by });
   emit();
 }
+
+/** A button that offers the same takes the wait over when the pressed one is gone, such as after coming back to the chat. */
+export function claimTap(by: number, chat: string, offer: Pick<Tap, 'key' | 'label'>) {
+  const h = held.get(chat);
+  if (!h || h.by !== undefined || !same(h.tap, offer)) return;
+  held = new Map(held).set(chat, { ...h, by });
+  emit();
+}
+
+/** The button leaves the screen. What it was pressed for still goes when its time is up. */
+export function releaseTap(by: number) {
+  for (const [chat, h] of held) {
+    if (h.by !== by) continue;
+    held = new Map(held).set(chat, { ...h, by: undefined });
+    emit();
+  }
+}
+
+/** When this very button was pressed, while its offer waits. */
+export function heldAt(by: number, chat: string, offer: Pick<Tap, 'key' | 'label'>): number | undefined {
+  const h = held.get(chat);
+  return h && h.by === by && same(h.tap, offer) ? h.at : undefined;
+}
+
+let buttons = 0;
 
 /** Undo: nothing was sent, and the offers are as they were. */
 export function undoTap(chat: string) {
@@ -91,12 +117,16 @@ export function flushTaps() {
 /** The offer waiting in a chat, if any. */
 export const useHeld = (chat: string): Held | undefined => useSyncExternalStore(subscribe, () => held.get(chat));
 
-/** How one offer stands: waiting out its two seconds, on its way, or neither. busy: another one of the chat is on its way. */
+/** How one button's offer stands: waiting out its two seconds, on its way, or neither. busy: another one of the chat is on its way. */
 export function useTap(chat: string, key: string, label: string) {
-  const h = useHeld(chat);
+  const [by] = useState(() => ++buttons);
+  const at = useSyncExternalStore(subscribe, () => heldAt(by, chat, { key, label }));
+  const free = useSyncExternalStore(subscribe, () => { const h = held.get(chat); return !!h && h.by === undefined && same(h.tap, { key, label }); });
+  useLayoutEffect(() => { if (free) claimTap(by, chat, { key, label }); }, [free, by, chat, key, label]);
+  useLayoutEffect(() => () => releaseTap(by), [by]);
   const p = usePendingList().find((x) => x.chat === chat && x.key);
   const mine = !!p && p.key === key && p.label === label;
-  return { at: h && same(h.tap, { key, label }) ? h.at : undefined, going: mine && !p!.failed, busy: !!p && !(mine && p.failed) };
+  return { by, at, going: mine && !p!.failed, busy: !!p && !(mine && p.failed) };
 }
 
 /** The offers a chat shows: none while one of them is on its way or didn't go, since your message stands for it then. */
@@ -126,7 +156,7 @@ export function Undo({ chat, at, className = '' }: { chat: string; at: number; c
 
 /** A button that waits two seconds with Undo, then sends (see the top of this file). Drawn as `className` says otherwise. */
 export function TapButton({ tap, className, children, sending, disabled, tip, label }: { tap: Tap; className: string; children: ReactNode; sending?: ReactNode; disabled?: boolean; tip?: string; /** Its full words, when the button shows fewer. */ label?: string }) {
-  const { at, going, busy } = useTap(tap.chat, tap.key, tap.label);
+  const { by, at, going, busy } = useTap(tap.chat, tap.key, tap.label);
   const small = /\bsmall\b/.test(className);
   return (
     <>
@@ -138,7 +168,7 @@ export function TapButton({ tap, className, children, sending, disabled, tip, la
         data-tip={at ? undefined : tip}
         disabled={disabled || busy}
         aria-disabled={at ? true : undefined}
-        onClick={(e) => (e.stopPropagation(), pressTap(tap))}
+        onClick={(e) => (e.stopPropagation(), pressTap(tap, false, by))}
       >
         {going && sending ? sending : children}
         {at && <span className="tap-fill" aria-hidden="true" style={fillStyle(at)}>{children}</span>}

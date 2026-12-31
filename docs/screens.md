@@ -19,9 +19,10 @@ The lead chat of the open project. This is where the app opens.
 |---|---|
 | Your message | Solid bubble, right aligned |
 | Lead reply | Quiet bubbles on the left. “Worked for 2m” shows under one with the pointer on it |
-| Tasks | In the Work column beside the chat, never in it. The chat ends with one quiet line while something is going on there |
+| Tasks | Listed in the Work column beside the chat. The ones a message started also hang under the reply to it as a small branch (mark and name) that opens them. The chat ends with one quiet line for what else waits |
 | Artifacts pill | Over the message box in a chat with an artifact. Click it to float a short list above it |
 | Message box | One field, an attach button, a send button. Sends to the lead |
+| Microphone | Left of Send, on macOS 26 and iOS 26 or newer. Tap it (or ⌘D) and your words come into the box as you say them, at the caret; hold it to talk only while you hold. While it listens the row under the words has × (take out what you said), how loud it is, for how long, Pause, Done and Send. Nothing goes until you send it. Settings, General has the language, the file that gets names right, and "send it" |
 
 ## 2 Task
 
@@ -72,7 +73,7 @@ Not designed yet: dragging files between folders, search inside Memory.
 
 ### 6 Settings
 
-Nine pages: General (theme, staying awake, notifications, Surfers' own version), Account (your Surfers account, ways to sign in, devices, other accounts), AI (each AI with its account, version and updates, what new crew and images use, image models), Usage (warnings, each AI's plan limits with reset times, and where the last 7 days' tokens went by crew member or task), Git (GitHub, Bitbucket, pull requests), Apps, Computers (the browser on this Mac, sandboxes, servers), Routines, Storage (task copies, export, delete everything). Older links to About, Devices and Advanced still open the page that has it now.
+Nine pages: General (theme, staying awake, notifications, Surfers' own version), Account (your Surfers account, ways to sign in, devices, other accounts), AI (each AI with its account, version and updates, what new crew and images use, image models), Usage (warnings, each AI's plan limits with reset times, and where the last 7 days' tokens went by crew member or task), Git (GitHub, Bitbucket, pull requests), Apps (each app you connected; one with several accounts, like Grafana Non-prod and Prod, has them under its name with their address, limit and status, and + for one more), Computers (the browser on this Mac, sandboxes, servers), Routines, Storage (task copies, export, delete everything). Older links to About, Devices and Advanced still open the page that has it now.
 
 ### 7 New project
 

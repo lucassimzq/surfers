@@ -1,5 +1,5 @@
 // Progress notes fold away (shared/progress.ts), on the fake engine: a lead turn and a task turn that write a note
-// before each step. While working no note ever becomes a bubble (checked on every change) and the newest is the live
+// before each step. Only a long turn's first note becomes a bubble (checked on every change); the newest is the live
 // line; after the turn they fold into a timer row ("Worked for …, 5 updates" in its label), which opens to show them with their times.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 // Run: npm run build && node test/progress-e2e.mjs   (or make progress-e2e)
@@ -63,13 +63,14 @@ try {
   assert.match(await sum.innerText(), /^Worked for .+/);
   await page.locator('.reply', { hasText: 'Fixed: the screen heals itself now.' }).waitFor();
   assert.equal(await live.count(), 0, 'no live line once the turn ends');
-  assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble');
+  assert.deepEqual(await page.evaluate(() => window.__bubbled), ['Still diagnosing'], 'only the first words of a long turn show, and stay');
+  await page.locator('.reply', { hasText: 'Still diagnosing' }).waitFor();
   await shoot('lead-done');
   await page.locator('.reply', { hasText: 'Fixed: the screen heals itself now.' }).hover();
   await sum.click();
   const notes = page.locator('.run-phases.has-notes .run-note');
   await notes.first().waitFor();
-  assert.equal(await notes.count(), 5);
+  assert.equal(await notes.count(), 4);
   assert.match(await notes.first().locator('time').innerText(), /\d:\d\d/);
   await page.waitForTimeout(300);
   await shoot('lead-open');
@@ -83,13 +84,44 @@ try {
   const tsum = page.locator('.task-focus .under button').last();
   await tsum.waitFor({ state: 'attached', timeout: 40000 });
   await page.waitForTimeout(800);
-  assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble in the task');
+  assert.deepEqual(await page.evaluate(() => window.__bubbled), ['Still diagnosing'], 'only the first words show in the task too');
   await shoot('task-done');
   await page.locator('.task-focus .reply').last().hover();
   await tsum.click();
   await page.locator('.task-focus .run-note').first().waitFor();
   await page.waitForTimeout(300);
   await shoot('task-open');
+
+  // A long job: what it does first and what it found stand in the chat, the line under them is in plain words, and the
+  // end of the chat stays in view when they come.
+  await page.getByRole('textbox', { name: /^(Message this task|Add to this task)/ }).fill('fix the busy look as one long job');
+  await page.keyboard.press('Enter');
+  await page.locator('.task-focus .user-msg', { hasText: 'one long job' }).waitFor();
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const el = document.querySelector('.task-focus .scroll');
+    window.__line = []; window.__off = 0;
+    const look = () => {
+      const t = [...document.querySelectorAll('.task-focus .shimmer-row')].pop()?.getAttribute('aria-label');
+      if (t && window.__line[window.__line.length - 1] !== t) window.__line.push(t);
+      window.__off = Math.max(window.__off, el.scrollHeight - el.clientHeight - el.scrollTop);
+      window.__raf = requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.locator('.reply', { hasText: 'then draw three directions' }).waitFor({ timeout: 20000 });
+  await shoot('long-first');
+  await page.locator('.reply', { hasText: 'been through both apps' }).waitFor({ timeout: 20000 });
+  await shoot('long-found');
+  await page.locator('.task-focus .shimmer-row, .task-focus .activity').first().waitFor({ state: 'detached', timeout: 40000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.reply', { hasText: 'then draw three directions' }).count(), 1, 'the opening stays after the answer');
+  const line = await page.evaluate(() => (cancelAnimationFrame(window.__raf), window.__line));
+  assert.ok(line.length, 'the working line showed');
+  assert.ok(!line.some((t) => /cat-svg|read_file|origin/.test(t)), 'the line is in plain words: ' + line.join(' | '));
+  const off = await page.evaluate(() => window.__off);
+  assert.ok(off < 120, 'the end of the chat stayed in view, never further off than ' + off);
+  await shoot('long-done');
   console.log('progress-e2e: ok. Screenshots in ' + shots);
 } finally {
   await browser.close();

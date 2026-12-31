@@ -73,7 +73,10 @@ struct MessageList: View {
 
     var body: some View {
         content
-            .onShowing { if $0, !shown { shown = true } }
+            .onShowing {
+                older.arrivals.front = $0
+                if $0, !shown { shown = true }
+            }
     }
 
     @ViewBuilder
@@ -119,6 +122,7 @@ struct MessageList: View {
         let liveRun = indicator.runLabel == nil ? nil : messages.last { $0.role == "run" }.flatMap { $0.run?.live == true ? $0.id : nil }
         let lastReply = look.lastReply
         let first = Self.first(firstShown, in: messages)
+        let _ = older.arrivals.look(at: messages)
         ScrollViewReader { proxy in
             ScrollView {
                 // Room between messages, so the chat reads like a calm conversation rather than a log.
@@ -193,8 +197,12 @@ struct MessageList: View {
                 if CACurrentMediaTime() - older.opened < ChatWindow.settle {
                     proxy.scrollTo("end", anchor: .bottom)
                 } else {
-                    withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                    withAnimation(Motion.flow) { proxy.scrollTo("end", anchor: .bottom) }
                 }
+            }
+            // Your message makes its room as it leaves the box, on the same spring.
+            .background {
+                if let chat { SendingWatch(key: chat) { withAnimation(Motion.flow) { proxy.scrollTo("end", anchor: .bottom) } } }
             }
             // Open at the latest message, as the Mac does.
             .onAppear {
@@ -236,9 +244,10 @@ struct MessageList: View {
     }
 
     /// Kept out of SwiftUI's state, so it doesn't redraw the chat.
-    private final class OlderEdge {
+    @MainActor private final class OlderEdge {
         var loading = false
         let opened = CACurrentMediaTime()
+        let arrivals = Arrivals()
     }
 
     private static func first(_ id: String?, in messages: [Message]) -> Int {
@@ -291,6 +300,7 @@ struct MessageList: View {
         } else {
         SameRow(row: MessageRow(message: m, shows: rows.shows[m.id] ?? [], notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
+            .environment(\.grows, older.arrivals.grows(m))
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -704,13 +714,14 @@ struct MessageRow: View {
                     SnippetCard(projectId: message.projectId, file: file)
                 }
                 if !message.text.isEmpty {
-                    Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed))
+                    let words = mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed)
+                    Text(words)
                         .font(.callout)
                         .textSelection(.enabled)
                         .padding(.horizontal, feed ? 0 : 13)
                         .padding(.vertical, feed ? 0 : 7)
                         .foregroundStyle(feed ? Theme.ink : Theme.onInk)
-                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                        .modifier(OwnGround(words: message.text, shown: words, feed: feed))
                         // Same as the Mac's Copy and Quote on your own messages.
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
@@ -1120,7 +1131,7 @@ struct RunBlock: View {
     private func phaseRow(_ i: Int) -> some View {
         // The first live phase, as the Mac picks it (liveRunTitle in app/src/ui/runs.tsx).
         let label = run.live && liveLabel != nil && i == run.phases.firstIndex(where: { $0.state == "live" }) ? liveLabel : nil
-        return PhaseRow(phase: run.phases[i], label: label, open: open.contains(i)) {
+        return PhaseRow(phase: run.phases[i], label: label, since: run.live ? run.startedAt : nil, open: open.contains(i)) {
             withAnimation(.snappy) {
                 if open.contains(i) { open.remove(i) } else { open.insert(i) }
             }
@@ -1149,9 +1160,13 @@ private struct NoteLine: View {
 
 @MainActor
 private struct PhaseRow: View {
+    @Environment(\.workCat) private var cat
+    @Environment(\.workAsks) private var asks
     let phase: RunPhase
     /// Said in place of the title while this is the live phase of the run that ends the chat (RunBlock.liveLabel).
     var label: String? = nil
+    /// When the running turn started: its live phase says for how long, so long work never looks stuck.
+    var since: Double? = nil
     let open: Bool
     let toggle: () -> Void
 
@@ -1189,7 +1204,7 @@ private struct PhaseRow: View {
                 HStack(spacing: 9) {
                     Group {
                         switch phase.state {
-                        case "live": ProgressView().controlSize(.small)
+                        case "live": WorkMark(job: asks ? .ask : Job(words: title, step: phase.steps.last), cat: cat)
                         case "done": Image(systemName: "checkmark.circle")
                         default: Image(systemName: "circle.dashed")
                         }
@@ -1197,7 +1212,14 @@ private struct PhaseRow: View {
                     .frame(width: 18)
                     Text(title).multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
-                    Text(meta).font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                    if phase.state == "live", let since {
+                        TimelineView(.periodic(from: Date(timeIntervalSince1970: since / 1000), by: 60)) { now in
+                            Text(ProgressNotes.sofar(since: since, now: now.date.timeIntervalSince1970 * 1000))
+                                .font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                        }
+                    } else {
+                        Text(meta).font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                    }
                     if hasBody {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.bold))
@@ -1241,10 +1263,11 @@ private struct PhaseRow: View {
     }
 }
 
-/// An agent at work, at the bottom of its chat: dots, what it is doing now, and live retrying/slow/stalled health.
+/// An agent at work, at the bottom of its chat: what it is doing now where its reply will be (WorkPill), and live retrying/slow/stalled health.
 @MainActor
 struct WorkingLine: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.workCat) private var cat
     let label: String
     var health: RunHealth? = nil
     var agentId: String = "claude"
@@ -1285,23 +1308,7 @@ struct WorkingLine: View {
         TimelineView(.periodic(from: .now, by: special ? 1 : 60)) { ctx in
             let shown = healthText(now: ctx.date)
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    TypingDots()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Theme.raised, in: Capsule())
-                    ZStack(alignment: .leading) {
-                        Text(shown)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .id(special ? (health?.phase ?? "") : shown)
-                            .transition(.opacity)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(.easeInOut(duration: 0.3), value: shown)
-                }
+                WorkPill(words: shown, line: special ? health?.phase : nil, cat: cat, job: special ? (health?.phase == "stalled" ? .rest : .think) : nil)
                 if health?.phase == "stalled" {
                     let alt = store.readyAgents.first { $0 != agentId }
                     HStack(spacing: 8) {
@@ -1343,7 +1350,7 @@ struct WorkingLine: View {
 }
 
 /// At the top of a chat while older messages are still to come: the next page goes in once your finger lifts.
-/// The same dots bubble as an agent at work, centred.
+/// Three dots in a bubble, centred.
 struct OlderDots: View {
     var body: some View {
         TypingDots()
@@ -1944,12 +1951,39 @@ struct Composer: View {
     @Environment(\.verticalSizeClass) private var tall
     @State private var sizer = ComposerSizer()
     @State private var boxWidth = ComposerSizer.guess()
+    @State private var place = BoxPlace()
+
+    /// Where the box is on the screen, for a message to start from. Not SwiftUI state: it changes with every frame of
+    /// the keyboard and nothing is drawn from it.
+    private final class BoxPlace { var frame = CGRect.zero }
 
     /// The box's shape with these words in it.
     private func shape(_ text: String, buttons: CGFloat) -> ComposerShape {
         let lead = projectId == nil ? ComposerShape.side : RoundIcon.target + ComposerShape.gap
         return sizer.shape(.init(chat: draftKey, text: text, names: Groups.tagNames(mentions.map(\.name)), box: boxWidth,
-                                 beside: boxWidth - lead - buttons, short: tall == .compact, type: typeSize))
+                                 beside: boxWidth - lead - buttons, short: tall == .compact, type: typeSize, talking: talking))
+    }
+
+    /// Talk instead of type (Talk.swift): this box listens, or is paused in the middle of it.
+    private var talk: Talk { .shared }
+    private var talking: Bool { talk.key == draftKey }
+    private var talkBox: Talk.Box {
+        let key = draftKey, store = store, sizer = sizer
+        return Talk.Box(
+            key: key,
+            text: { store.drafts[key] ?? "" },
+            put: { new in
+                var moves = Transaction()
+                moves.boxMoves = true
+                withTransaction(moves) { store.drafts[key] = new.isEmpty ? nil : new }
+            },
+            caret: { (sizer.typeHere as? UITextView)?.selectedRange },
+            moveCaret: { moveCaret = $0 },
+            shows: { Talk.shows(sizer.typeHere) },
+            names: store.projects.map(\.name) + store.live.groups.map(\.name),
+            say: { store.say($0) },
+            owner: sizer
+        )
     }
 
     /// The quieter Stop beside Send while you type.
@@ -1998,6 +2032,8 @@ struct Composer: View {
         self.sent += 1
         let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
         let taken = files.filter { sent.contains($0.id) }
+        // A post in a group's feed is no bubble of its own kind, and with the Mac away it waits in the outbox.
+        if attached.isEmpty, store.reach == .live, !draftKey.hasPrefix("g:") { Lifts.shared.leave(out, from: place.frame) }
         let shown = store.beginSending(out, files: attached, in: draftKey)
         // On disk before the box lets go of it, so a kill mid-send doesn't lose it (P08).
         let held = store.hold(out, in: draftKey)
@@ -2033,7 +2069,8 @@ struct Composer: View {
         let ready = (typed || !attached.isEmpty) && !uploading && !sending
         let showStop = busy && onStop != nil && !typed && attached.isEmpty && !uploading && !sending
         let failed = AttachGate.failed(files)
-        let buttons = RoundIcon.target + (busy && onStop != nil && !showStop ? Self.quietStop : 0)
+        let mic = projectId != nil && talk.can
+        let buttons = RoundIcon.target + (busy && onStop != nil && !showStop ? Self.quietStop : 0) + (mic ? RoundIcon.target : 0)
         let shape = self.shape(store.drafts[draftKey] ?? "", buttons: buttons)
         let text = Binding(get: { store.drafts[draftKey] ?? "" }, set: { new in
             var change = Transaction()
@@ -2045,7 +2082,8 @@ struct Composer: View {
             if !mentions.isEmpty && !mentionModels.isEmpty {
                 ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
             }
-            if ready, onAfter != nil {
+            if let note = talk.note, note.key == draftKey { TalkNote(note: note.what) { talk.start(talkBox) }.transition(.opacity) }
+            if ready, onAfter != nil, !talking {
                 HStack {
                     Spacer(minLength: 0)
                     Button("After this") { go(.after) }
@@ -2061,6 +2099,9 @@ struct Composer: View {
         .padding(.top, 6)
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .medium), trigger: stops)
+        .task { await talk.ready() }
+        .onDisappear { talk.left(draftKey, sizer) }
+        .onChange(of: draftKey) { was, _ in talk.left(was, sizer) }
         .onChange(of: busy) { if !busy { stopping = false } }
         .confirmationDialog(AttachGate.question(max(failed, 1)), isPresented: $askingFailed, titleVisibility: .visible) {
             if let projectId, AttachGate.canRetry(files) {
@@ -2090,12 +2131,21 @@ struct Composer: View {
         }
     }
 
+    /// What the empty box says.
+    private var hint: String {
+        if stopping { return "Stopping…" }
+        guard talking else { return placeholder }
+        return talk.phase == .paused ? "Paused" : talk.phase == .opening ? "Starting…" : "Listening…"
+    }
+
     private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool, shape: ComposerShape) -> some View {
         VStack(spacing: 0) {
             PendingFilesRow(draftKey: draftKey, projectId: projectId)
             ComposerLayout(shape: shape) {
                 HStack(spacing: 0) {
-                    if let projectId {
+                    if talking {
+                        TalkCancel().transition(.identity)
+                    } else if let projectId {
                         AttachButton(
                             draftKey: draftKey,
                             projectId: projectId,
@@ -2105,7 +2155,7 @@ struct Composer: View {
                     }
                 }
                 ComposerText(
-                    placeholder: stopping ? "Stopping…" : placeholder,
+                    placeholder: hint,
                     text: text,
                     onFiles: projectId.map { project in
                         { picked in store.attach(reading: picked, to: draftKey, project: project) }
@@ -2114,14 +2164,17 @@ struct Composer: View {
                         { pasted in store.attach([Pick.pastedText(pasted)], to: draftKey, project: project) }
                     },
                     caret: mentions.isEmpty ? nil : $caret,
-                    moveCaret: mentions.isEmpty ? nil : $moveCaret,
+                    moveCaret: $moveCaret,
                     mentionNames: Groups.tagNames(mentions.map(\.name)),
                     size: shape.text,
-                    sizer: sizer
+                    sizer: sizer,
+                    quiet: talking ? talk.quiet : nil,
+                    // Typing takes over: the microphone waits, so what you say to someone else doesn't end up in it.
+                    onEditing: { if talking { talk.pause() } }
                 )
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
-                        Text(stopping ? "Stopping…" : placeholder)
+                        Text(hint)
                             .foregroundStyle(Color(uiColor: .placeholderText))
                             .lineLimit(1)
                             .padding(.top, ComposerText.inset)
@@ -2132,7 +2185,14 @@ struct Composer: View {
                     }
                 }
                 HStack(spacing: 0) {
-                    if showStop {
+                    if projectId != nil, talk.can {
+                        if talking, !talk.held {
+                            TalkControls(box: { talkBox }).transition(.identity)
+                        } else {
+                            TalkButton(box: { talkBox }).transition(.identity)
+                        }
+                    }
+                    if showStop, !talking {
                         Button(action: stop) {
                             RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.ink, tint: Theme.onInk)
                         }
@@ -2142,7 +2202,7 @@ struct Composer: View {
                         .transition(.identity)
                     } else {
                         // Still running while you type: Stop stays in reach, quieter, beside Send.
-                        if busy, onStop != nil {
+                        if busy, onStop != nil, !talking {
                             Button(action: stop) {
                                 RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.hover, tint: Theme.ink)
                                     .frame(width: Self.quietStop)
@@ -2153,7 +2213,9 @@ struct Composer: View {
                             .transition(.identity)
                         }
                         Button {
-                            go(.now)
+                            guard talking else { return go(.now) }
+                            // The last words are still on their way.
+                            Task { await talk.finish(); go(.now) }
                         } label: {
                             RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                         }
@@ -2189,7 +2251,9 @@ struct Composer: View {
                         .transition(.identity)
                     }
                 }
+                if talking { TalkBar().transition(.opacity) }
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: talk.turns)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 guard width > 0 else { return }
                 ComposerSizer.lastBox = width
@@ -2205,6 +2269,8 @@ struct Composer: View {
             // concentric with the rounded end (owner's pick, option A1, 2026-12-05).
         }
         .composerGlass()
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.frame = $0 }
+        .overlay { LiftPicture() }
     }
 }
 
@@ -2242,7 +2308,7 @@ struct RoundIcon: View {
             // A call on its way (Stopping…): the system's spinner, which sits on its frame's centre.
             ProgressView().controlSize(.small).tint(tint)
         default:
-            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic
+            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic, pause
         }
     }
 }
@@ -2385,6 +2451,19 @@ struct KeyboardUp: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 withAnimation(.snappy(duration: 0.2)) { up = false }
             }
+    }
+}
+
+/// Tells when one more of your messages is on its way in a chat, without the chat itself watching for it.
+struct SendingWatch: View {
+    @Environment(AppStore.self) private var store
+    let key: String
+    let more: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.sending(in: key).count) { old, new in if new > old { more() } }
+            .accessibilityHidden(true)
     }
 }
 

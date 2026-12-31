@@ -284,6 +284,30 @@ struct FolderList: Decodable {
 struct McpServer: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
+    /// Which of its app's accounts it is ("Prod"), once the app has several; `name` is then "Grafana Prod" and `app` "Grafana".
+    @Lenient var account: String? = nil
+    @Lenient var app: String? = nil
+    /// What makes several accounts one app: the gallery entry, or a group of your own servers.
+    @Lenient var catalogId: String? = nil
+    @Lenient var group: String? = nil
+    /// "ask" or "read" when agents are limited on it.
+    @Lenient var limit: String? = nil
+
+    var appName: String { app ?? name }
+    var appKey: String { catalogId.map { "gallery:" + $0 } ?? group.map { "group:" + $0 } ?? "one:" + id }
+    /// Beside an account in a list, only when it's limited. Same words as the Mac's.
+    var limitWord: String? { limit == "ask" ? "Asks first" : limit == "read" ? "Read only" : nil }
+
+    /// The library as apps, each with its accounts, in the order they were added (app-accounts.ts on the Mac).
+    static func byApp(_ servers: [McpServer]) -> [[McpServer]] {
+        var order: [String] = []
+        var by: [String: [McpServer]] = [:]
+        for s in servers {
+            if by[s.appKey] == nil { order.append(s.appKey) }
+            by[s.appKey, default: []].append(s)
+        }
+        return order.compactMap { by[$0] }
+    }
 }
 
 struct PullRequest: Decodable, Identifiable, Hashable {
@@ -620,6 +644,7 @@ extension NextStep {
     /// The Mac's steps without any naming a pull request of the task that is merged or closed ("Merge PR #1" after it
     /// was merged), in case the phone hears of the merge before the Mac's steps catch up. The first left leads.
     static func live(_ steps: [NextStep], prs: [PullRequest]) -> [NextStep] {
+        let steps = unique(steps)
         let gone = Set(prs.filter { $0.state == "merged" || $0.state == "closed" }.compactMap(\.number))
         if gone.isEmpty { return steps }
         let kept = steps.filter { step in
@@ -627,6 +652,12 @@ extension NextStep {
         }
         if kept.count == steps.count || kept.contains(where: { $0.recommended == true }) { return kept }
         return kept.enumerated().map { i, s in NextStep(label: s.label, line: s.line, recommended: i == 0) }
+    }
+
+    /// Each step once, the first of its words: Macs up to 0.5.0 could send one twice (uniqueSteps on the Mac).
+    static func unique(_ steps: [NextStep]) -> [NextStep] {
+        var seen = Set<String>()
+        return steps.filter { seen.insert($0.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()).inserted }
     }
 
     /// The pull request numbers a label names: "PR #1", "pull request #1", or a bare "#1".
@@ -781,6 +812,9 @@ struct MessageFields: Decodable, Hashable {
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?
+    /// With progress: words for you while long work goes on, so they show where they were said (ProgressNotes). Still a
+    /// note everywhere else: never unread or the answer. Missing on older Macs.
+    @Lenient var told: Bool? = nil
     /// For role "assistant" in a bot's chat: the step it suggests, checked by the Mac, which takes it away once it's
     /// done or you write. A [!NEXT] block in the text itself is never drawn. Missing on older Macs.
     @Lenient var next: [NextStep]?
@@ -905,6 +939,14 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
         set {
             var f = box.f
             f.progress = newValue
+            box = Box(f)
+        }
+    }
+    var told: Bool? {
+        get { box.f.told }
+        set {
+            var f = box.f
+            f.told = newValue
             box = Box(f)
         }
     }

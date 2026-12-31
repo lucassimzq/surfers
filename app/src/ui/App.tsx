@@ -12,13 +12,15 @@ import { ProfileKeeper } from './profiles';
 import { KeepPlaces } from './chat-place';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Icon, NeedMark } from './ui';
-import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip } from './side-list';
+import { Badge, Icon, NeedMark } from './ui';
+import { NeedsBelow, RowEnd, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
+import { MENU_EVENT } from './menu-bar';
 import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type SideSection } from '../shared/side';
 import { appOwner, type BotApp } from '../shared/apps';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
-import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, toast, toastGo, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { talkNames } from './talk';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
@@ -31,7 +33,7 @@ import { ComputerPane } from './pane';
 import { resetComputersForAccount } from './computers';
 import { CHAT_MIN_W, Head, PANEL_W, SidePanel, WorkButton, panelTabs, type Column, type PanelTab } from './frame';
 import type { DetailsPage } from './details';
-import { closeArtifact, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
+import { closeArtifact, dockedOf, openArtifact, openNow, restoreArtifact, useOpenArtifact, type OpenArtifact } from './artifact-window';
 import { D, EASE, reduced, settleMotion, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { latestFirst } from '../shared/order';
@@ -53,6 +55,7 @@ import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
 import { flushTaps } from './tap';
+import { playedAll } from './travel';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
@@ -319,10 +322,11 @@ export function App() {
     [sideW],
   );
   const openArt = useOpenArtifact();
-  const artMode = openArt?.mode ?? null;
+  // What stands on the right, also while an artifact opened full screen covers it.
+  const docked = dockedOf(openArt);
   useEffect(() => {
-    if (artMode === 'split') setGroupPanelOpen(false);
-  }, [artMode]);
+    if (docked) setGroupPanelOpen(false);
+  }, [docked?.key]);
   useEffect(() => {
     remember(WORK_KEY, column.work ? null : 'away');
   }, [column.work]);
@@ -743,7 +747,7 @@ export function App() {
     setGroupPanelOpen((open) => {
       if (!open) {
         setThreadId(null);
-        if (artMode === 'split') closeArtifact();
+        if (docked) closeArtifact();
       }
       return !open;
     });
@@ -768,7 +772,9 @@ export function App() {
   const columnOpen = column.details || (hasWork && (narrow ? column.peek : column.work));
   const columnTab: PanelTab = column.details || !hasWork ? 'details' : 'work';
   // An artifact or the changes stand in the column's place. It is back by itself once they close.
-  const columnAway = artMode === 'split';
+  // One docked in another crew's chat waits there, and leaves this one's column alone.
+  const dockedHere = (chat: string) => chat === 'lead:' + project?.id || !!snap?.tasks.some((t) => t.projectId === project?.id && chat === 'task:' + t.id);
+  const columnAway = !!docked && dockedHere(docked.chat);
   const showWork = () => {
     if (columnAway) closeArtifact();
     setTaskComputerFor(null);
@@ -905,9 +911,13 @@ export function App() {
       e.stopPropagation();
       keys.current(e);
     };
+    // An item of the Mac's menu bar that has no shortcut to press instead (menu-bar.ts).
+    const fromMenu = (e: Event) => (e as CustomEvent<string>).detail === 'new-project' && setModal('newproject');
     window.addEventListener('keydown', key);
     window.addEventListener('keydown', details, true);
+    window.addEventListener(MENU_EVENT, fromMenu);
     return () => {
+      window.removeEventListener(MENU_EVENT, fromMenu);
       window.removeEventListener('keydown', key);
       window.removeEventListener('keydown', details, true);
     };
@@ -945,10 +955,12 @@ export function App() {
   // An open task takes the chat's place (owner's pick 2026-12-07, after Qoder's task list on the left): one chat,
   // one header and one message box on screen, never a task in half the window beside its crew's chat. The crew's
   // name in the sidebar, Back or Esc go back to its chat. An artifact the crew's own chat opened keeps the chat.
-  const leadArtOpen = !!project && !group && artMode === 'split' && openArt?.chat === 'lead:' + project.id;
+  const leadArtOpen = !!project && !group && docked?.chat === 'lead:' + project.id;
   const focusTask = !browser && !leadArtOpen && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
+  // Back from a task the chat is simply there: what came in it before doesn't come in again.
+  useLayoutEffect(() => void (focusTask || playedAll(document.querySelector('.main'))), [focusTask]);
   // What the task made sits beside it, where the task's own computer view would be.
-  const taskArtOpen = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
+  const taskArtOpen = !!focusTask && docked?.chat === 'task:' + focusTask;
   useEffect(() => {
     if (taskArtOpen) setTaskComputerFor(null);
   }, [taskArtOpen]);
@@ -1041,6 +1053,22 @@ export function App() {
     }
     return () => window.removeEventListener('surfers-open', open);
   }, [snap, pid, activeRemoteId, switchAccount]);
+  // Talk instead of type: who it may be about, and where your words are when you went to another chat mid-sentence.
+  useEffect(() => talkNames(() => [...(snap?.projects || []), ...(snap?.groups || [])].map((x) => x.name)), [snap?.projects, snap?.groups]);
+  useEffect(() => {
+    const leftBehind = (e: Event) => {
+      const [kind, id] = (e as CustomEvent<{ key: string }>).detail.key.split(':');
+      const t = kind === 'task' ? snap?.tasks.find((x) => x.id === id) : undefined;
+      const p = snap?.projects.find((x) => x.id === (kind === 'lead' ? id : undefined));
+      const th = kind === 'thread' ? snap?.threads?.find((x) => x.id === id) : undefined;
+      const g = snap?.groups?.find((x) => x.id === (kind === 'group' ? id : th?.groupId));
+      const name = (t?.title || p?.name || g?.name) ?? '';
+      if (!name) return toast('Stopped listening. Your words are in the chat you left.');
+      toastGo(`Stopped listening. Your words are in ${name}.`, 'Go back', () => (g ? pickGroup(g, th?.id ?? null) : window.dispatchEvent(new CustomEvent('surfers-open', { detail: { projectId: t?.projectId || p!.id, taskId: t?.id } }))));
+    };
+    window.addEventListener('surfers-talk-left', leftBehind);
+    return () => window.removeEventListener('surfers-talk-left', leftBehind);
+  });
   // What the window hands down keeps one identity while only the window's own state changes (the side panel opening,
   // a dialog), so the chats, which are memoised, don't render all their messages again. Its actions call the newest ones.
   // Messages you sent that this snapshot has now leave the store, after the chat drew the saved copies in their place.
@@ -1138,7 +1166,7 @@ export function App() {
         return;
       }
       // The task takes the chat's place. An artifact the crew's own chat had open beside it goes with the chat.
-      if (id && artMode === 'split' && openArt?.chat.startsWith('lead:')) closeArtifact();
+      if (id && docked?.chat.startsWith('lead:')) closeArtifact();
       setTaskId(id);
       setTaskComputerFor(id && opts?.computer ? id : null);
       // Over the chat, the column makes way for what you opened.
@@ -1358,11 +1386,13 @@ export function App() {
       <div className="pgroup" data-project={spaceOf(p) === 'projects' ? p.name : undefined}>
         <RowTag
           className={'prow' + (fresh || needNow || marked(p, open) ? ' has-new' : '')}
+          data-press={renaming === p.id ? undefined : ''}
+          data-list-item={renaming === p.id ? undefined : ''}
           aria-current={open ? 'page' : undefined}
           data-tip={renaming === p.id ? undefined : rowTip(blockedLine(p) || replyText(p.lastLine))}
           data-tip-pos="right"
           data-needs={needNow ? p.name : undefined}
-          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => [...(fresh || needNow || marked(p, open) ? rowWhen(p.lastActivity) : []), ...projectMenu(p, open)]), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
             <ProjectAvatar project={p} size={SIDE_FACE} />
@@ -1528,7 +1558,7 @@ export function App() {
             <LatestList
               items={apps.map((a) => ({ id: appOwner(a.m) + a.m.text, a }))}
               row={({ a }) => (
-                <button className="prow app-row" data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
+                <button className="prow app-row" data-press data-list-item data-tip={(groups.find((g) => g.id === appOwner(a.m)) || projects.find((p) => p.id === appOwner(a.m)))?.name} data-tip-pos="right" onClick={() => openApp(a)}>
                   <span className="prow-av"><AppIcon title={a.m.text} icon={a.icon} size={24} /></span>
                   <span className="prow-name">{a.m.text}</span>
                 </button>
@@ -1590,7 +1620,7 @@ export function App() {
   ].filter(Boolean).join(' · ');
   // One button at one place, open or closed: right after the traffic lights. With the sidebar closed, a full screen
   // artifact or PR (drawn on the page itself, over the whole app) covers that place, so the button goes on top of it.
-  const toggleOver = sideClosed && artMode === 'full';
+  const toggleOver = sideClosed && openArt?.mode === 'full';
   const sideToggle = (
     <button
       type="button"
@@ -1601,7 +1631,7 @@ export function App() {
       onClick={() => setSideCollapsed((c) => !c)}
     >
       <Icon name="panel-left" size={16} />
-      {says.waiting > 0 ? <NeedMark className="side-need" bare /> : says.fresh > 0 ? <span className="side-nb" aria-hidden="true">{says.fresh > 99 ? '99+' : says.fresh}</span> : null}
+      {says.waiting > 0 ? <NeedMark className="side-need" bare /> : says.fresh > 0 ? <Badge n={says.fresh} over className="side-nb" /> : null}
     </button>
   );
 
@@ -1626,7 +1656,7 @@ export function App() {
           {/* Beside the traffic lights there is only the button that closes the sidebar; the rest of the row drags the window. */}
           <div className="side-bar" data-tauri-drag-region={drag('deep')} />
           {remoteNotLive && activeRemote ? (
-            <div className="side-scroll" ref={sideList}>
+            <div className="side-scroll" data-list ref={sideList}>
               {remoteStatus === 'loading' ? (
                 <div className="ra-side-load">
                   <Foam rows={4} label={`Loading ${activeRemote.label}`} />
@@ -1647,7 +1677,7 @@ export function App() {
             </div>
           ) : (
             <>
-              <div className="side-scroll" ref={sideList}>
+              <div className="side-scroll" data-list ref={sideList}>
                 {/* One per profile, so no row, rename or "Show all" carries over to the other. */}
                 <Fragment key={lastKey}>{sideAll}</Fragment>
               </div>
@@ -1657,7 +1687,8 @@ export function App() {
         </div>
         {dock}
       </nav>
-      {!sideCollapsed && <div
+      {!sideCollapsed && <button
+        type="button"
         className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
         role="separator"
         aria-orientation="vertical"
@@ -1665,7 +1696,6 @@ export function App() {
         aria-valuenow={sideW}
         aria-valuemin={SIDE_MIN_W}
         aria-valuemax={SIDE_MAX_W}
-        tabIndex={0}
         onPointerDown={startSideResize}
         onDoubleClick={() => setSideW(SIDE_DEFAULT_W)}
         onKeyDown={(e) => {
@@ -1968,14 +1998,14 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
             <button
               type="button"
               className="toast-undo"
-              data-tip={`Undo  ${shortcut('⌘Z')}`}
+              data-tip={t.act ? undefined : `Undo  ${shortcut('⌘Z')}`}
               onClick={(e) => {
                 e.stopPropagation();
                 t.undo!();
                 onDismiss(t.id);
               }}
             >
-              Undo
+              {t.act || 'Undo'}
             </button>
           )}
         </div>
@@ -2001,6 +2031,7 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string | n
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setV(e.target.value)}
+      data-ends-on-press
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
         e.stopPropagation();

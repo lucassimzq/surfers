@@ -17,7 +17,7 @@ const boxes: Box[] = [];
 
 /** Something else that wants the keyboard is open: a dialog, search, a menu, the find bar or an artifact window. */
 function overlayOpen(): boolean {
-  return !!document.querySelector('.backdrop, [aria-modal="true"], [role="menu"], .findbar, .aw:focus-within');
+  return !!document.querySelector('.backdrop, [aria-modal="true"], [role="menu"], [data-pop], .findbar, .aw:focus-within');
 }
 
 /** True when nothing that matters has the keyboard, so a message box may take it. */
@@ -64,6 +64,9 @@ export function boxOpened(el: HTMLElement, focus: () => void): () => void {
     if (i >= 0) boxes.splice(i, 1);
   };
 }
+
+/** The message box of the chat in front, for a shortcut that acts on it (⌘D). */
+export const openBox = (): HTMLElement | undefined => current()?.el;
 
 /** Puts the keyboard in the open chat's box, when nothing else should keep it. */
 export function focusOpenBox(): boolean {
