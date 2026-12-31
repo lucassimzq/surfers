@@ -2033,6 +2033,8 @@ struct Composer: View {
         }
         // Everything in the box in one movement, however the words changed (typed, sent, a draft put back).
         .animation(calm ? nil : ComposerShape.motion, value: shape)
+        // The bars go back into the microphone though the box keeps its shape under words of two lines.
+        .animation(calm ? nil : ComposerShape.motion, value: talking)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -2190,7 +2192,7 @@ struct Composer: View {
                     }
                 }
                 // Out of the microphone, which was beside Send, and back into it.
-                if talking { TalkBar(mic: boxWidth - RoundIcon.target * 2.5).transition(TalkOutOf.transition(calm)) }
+                TalkBar(out: talking ? 1 : 0, mic: boxWidth - RoundIcon.target * 2.5)
             }
             .sensoryFeedback(.impact(weight: .light), trigger: talk.turns)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in

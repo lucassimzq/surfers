@@ -204,16 +204,7 @@ final class TalkTests: XCTestCase {
             let key = BigChat.chat
             let mine = Talk.Box(key: key, text: { store.drafts[key] ?? "" }, put: { store.drafts[key] = $0 }, caret: { nil }, moveCaret: { _ in }, shows: { Talk.shows(find(w)) }, names: [], say: { store.say($0) })
             try await shot("rest")
-            func film(_ name: String) async throws {
-                guard !dir.isEmpty else { return }
-                for i in 0..<12 {
-                    let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: false) }
-                    try image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("talk-\(style == .dark ? "dark" : "light")-\(name)-\(String(format: "%02d", i)).png"))
-                    try await Task.sleep(for: .milliseconds(16))
-                }
-            }
             shared.start(mine)
-            try await film("out")
             await on(shared)
             words("Open a pull request for Surfers,", "then ask Codex to check the")
             for i in 0..<40 { level(0.15 + 0.8 * abs(sin(Float(i) * 1.3))) }
@@ -224,7 +215,7 @@ final class TalkTests: XCTestCase {
             shared.pause()
             try await shot("paused")
             shared.done()
-            try await film("in")
+            try await shot("done")
             shared.allowed = { false }
             shared.start(mine)
             try await shot("not-allowed")

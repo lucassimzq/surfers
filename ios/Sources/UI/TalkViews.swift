@@ -57,22 +57,21 @@ struct TalkCancel: View {
     }
 }
 
-/// How far the bars are out of the microphone: 0 all in it, 1 each in its place.
-private struct TalkOut: EnvironmentKey { static let defaultValue: Double = 1 }
-
-extension EnvironmentValues {
-    var talkOut: Double {
-        get { self[TalkOut.self] }
-        set { self[TalkOut.self] = newValue }
-    }
-}
-
 /// How loud it is, and for how long. Its own view: only this draws again with every sound. The bars stream out of the
 /// microphone as it starts and go back into it when you stop, the one nearest to it last out and first in.
-struct TalkBar: View {
+///
+/// Always in the box, and nothing at all while they are in the microphone: a value handed down by a transition never
+/// reached them, so they stood in their places from the first frame.
+struct TalkBar: View, Animatable {
+    /// How far they are out of the microphone: 0 all in it, 1 each in its place.
+    var out: Double
     /// From the bars' left end to the middle of the microphone.
     var mic: CGFloat = 0
-    @Environment(\.talkOut) private var out
+
+    nonisolated var animatableData: Double {
+        get { out }
+        set { out = newValue }
+    }
 
     static let step: CGFloat = 4
 
@@ -87,9 +86,13 @@ struct TalkBar: View {
     }
 
     var body: some View {
+        if out > 0.001 { bars }
+    }
+
+    private var bars: some View {
         let talk = Talk.shared
         let on = talk.phase == .on
-        HStack(spacing: 10) {
+        return HStack(spacing: 10) {
             HStack(spacing: Self.step - 2) {
                 ForEach(Array(talk.levels.enumerated()), id: \.offset) { i, v in
                     Capsule().frame(width: 2, height: max(2, 20 * CGFloat(v)))
@@ -104,27 +107,12 @@ struct TalkBar: View {
             Text(verbatim: String(format: "%d:%02d", talk.seconds / 60, talk.seconds % 60))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.ink2)
-                .opacity(max(0, out * 2 - 1))
+                // Once the bars have gone past it.
+                .opacity(max(0, out * 8 - 7))
                 .accessibilityLabel(talk.phase == .paused ? "Paused" : "Listening")
         }
         .fixedSize()
         .frame(height: RoundIcon.target)
-    }
-}
-
-/// The bars' way out of the microphone and back, for a transition.
-struct TalkOutOf: ViewModifier, Animatable {
-    var out: Double
-
-    nonisolated var animatableData: Double {
-        get { out }
-        set { out = newValue }
-    }
-
-    func body(content: Content) -> some View { content.environment(\.talkOut, out) }
-
-    static func transition(_ calm: Bool) -> AnyTransition {
-        calm ? .opacity : .modifier(active: TalkOutOf(out: 0), identity: TalkOutOf(out: 1))
     }
 }
 

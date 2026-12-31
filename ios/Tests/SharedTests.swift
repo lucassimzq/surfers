@@ -66,7 +66,16 @@ final class SharedTests: XCTestCase {
     }
 
     func testTheStoreSaysWhoYouCanShareTo() async throws {
-        let store = await start(FakeMac(try fixture()))
+        var state = try fixture()
+        // The chat's own form waits for you: no task asks it, and the yellow mark still counts it.
+        var msgs = try XCTUnwrap(state["messages"] as? [[String: Any]])
+        let i = try XCTUnwrap(msgs.firstIndex { $0["role"] as? String == "form" && $0["taskId"] == nil })
+        var form = try XCTUnwrap(msgs[i]["form"] as? [String: Any])
+        form["status"] = "open"
+        form["sentAt"] = nil
+        msgs[i]["form"] = form
+        state["messages"] = msgs
+        let store = await start(FakeMac(state))
         let g = store.glance()
         XCTAssertEqual(g.rows.map(\.id), store.sideRows.map(\.id), "your order on Home")
         XCTAssertTrue(g.rows.contains { $0.id == bot && !$0.group })
@@ -74,7 +83,7 @@ final class SharedTests: XCTestCase {
         for row in g.rows { XCTAssertFalse((row.faces ?? []).isEmpty && !row.group, row.name) }
         for id in g.rows.flatMap({ $0.faces ?? [] }) { XCTAssertTrue(Avatars.isFace(id), id) }
         XCTAssertEqual(g.needs, store.index.catchUp.filter { $0.kind == .asks }.count, "everything the yellow mark stands for")
-        XCTAssertGreaterThan(g.needs, store.needsYou.count, "this state has a form of the chat's own waiting, which isn't a task's question")
+        XCTAssertEqual(g.needs, 1, "the chat's own form counts, though no task asks it; a task's question from weeks ago doesn't, as in the sidebar")
         XCTAssertEqual(g.working, store.index.workingCount)
         XCTAssertEqual(g.ready, store.index.readyCount)
         store.saveGlance(to: base)
