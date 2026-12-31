@@ -1226,11 +1226,12 @@ struct OfflineOutboxItem: Codable, Identifiable, Hashable {
     /// The chat it stands in, as its draft's key.
     var key: String { threadId.map { "th:" + $0 } ?? groupId.map { "g:" + $0 } ?? taskId.map { "t:" + $0 } ?? "p:" + projectId }
 
-    /// Where the Mac takes it.
-    var path: String {
-        if let threadId { return "/api/threads/\(threadId)/messages" }
-        if let groupId { return "/api/groups/\(groupId)/messages" }
-        return taskId.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(projectId)/messages"
+    /// How the Mac takes it.
+    var call: (method: String, path: String) {
+        if let threadId { return ("POST", "/api/threads/\(threadId)/messages") }
+        if let groupId { return ("POST", "/api/groups/\(groupId)/messages") }
+        if let taskId { return ("POST", "/api/tasks/\(taskId)/messages") }
+        return ("POST", "/api/projects/\(projectId)/messages")
     }
 }
 

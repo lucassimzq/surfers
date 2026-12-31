@@ -1408,7 +1408,7 @@ final class AppStore {
             var body: [String: Any] = ["text": item.text, "idempotencyKey": item.id]
             if let models = item.models { body["models"] = models.mapValues(\.json) }
             do {
-                try await api.send("POST", item.path, body: body)
+                try await api.send(item.call.method, item.call.path, body: body)
                 outbox.removeAll { $0.id == item.id }
                 saveOutbox()
                 if let row { rows.append(row) }

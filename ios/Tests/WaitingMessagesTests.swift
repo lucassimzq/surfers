@@ -19,13 +19,13 @@ final class WaitingMessagesTests: XCTestCase {
 
     func testEachChatHasItsOwn() {
         var i = item()
-        XCTAssertEqual([i.key, i.path], ["p:p", "/api/projects/p/messages"])
+        XCTAssertEqual([i.key, i.call.path], ["p:p", "/api/projects/p/messages"])
         i.taskId = "t"
-        XCTAssertEqual([i.key, i.path], ["t:t", "/api/tasks/t/messages"])
+        XCTAssertEqual([i.key, i.call.path], ["t:t", "/api/tasks/t/messages"])
         i = OfflineOutboxItem(id: "a", projectId: "g", taskId: nil, text: "Hello", createdAt: 0, groupId: "g")
-        XCTAssertEqual([i.key, i.path], ["g:g", "/api/groups/g/messages"])
+        XCTAssertEqual([i.key, i.call.path], ["g:g", "/api/groups/g/messages"])
         i.threadId = "th"
-        XCTAssertEqual([i.key, i.path], ["th:th", "/api/threads/th/messages"])
+        XCTAssertEqual([i.key, i.call.path], ["th:th", "/api/threads/th/messages"])
     }
 
     /// Kept by a version before groups could wait.
