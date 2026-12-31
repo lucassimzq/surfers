@@ -130,9 +130,9 @@ final class SideTests: XCTestCase {
         XCTAssertTrue(lantern.needs)
         XCTAssertFalse(lantern.row.needs)
         XCTAssertEqual(harbour.row, SideNews(new: 1))
-        // The button counts every other chat, whatever its rows show.
+        // The button counts the things to go through in every other chat, whatever its rows show.
         XCTAssertTrue(store.newsElsewhere(than: "p_surfers").needs)
-        XCTAssertEqual(store.newsElsewhere(than: "p_lantern").new, store.index.waiting.filter { $0.key != "p_lantern" }.values.reduce(0) { $0 + $1.new })
+        XCTAssertEqual(store.newsElsewhere(than: "p_lantern").new, store.index.catchUp.count { $0.chat != "p_lantern" })
     }
 
     func testTheCornerSaysOneThing() {

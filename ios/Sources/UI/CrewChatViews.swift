@@ -94,11 +94,7 @@ struct PlainRow: View {
 
     var body: some View {
         if task.status == "needs", task.question != nil, !asking {
-            QuestionBody(task: task, onYellow: true)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.sigSoft, in: bubbleShape)
+            AskCard(task: task)
                 // The yellow box lines up with the bubbles, not with their text.
                 .padding(.horizontal, -13)
         } else {
@@ -185,7 +181,7 @@ struct WorkRow: View {
             }
             .buttonStyle(.plain)
             if task.status == "needs", task.question != nil, !asking {
-                QuestionBody(task: task, onYellow: true)
+                QuestionBody(task: task, onYellow: true, headed: false)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)
             }

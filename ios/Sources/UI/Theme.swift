@@ -4,27 +4,28 @@ import UIKit
 /// The app's colours, the same tokens as the Mac app (design/tokens.json there). Light first, dark follows the phone.
 /// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral grey badge.
 enum Theme {
-    /// The ground (Messages style, owner's pick 2026-12-08): pure white, and near-black in the dark, so crew bubbles stand out.
-    static let bg = pair(0xFFFFFF, 0x0B0B0D)
-    static let raised = pair(0xEFEFEC, 0x212327)
-    /// Crew reply bubbles: Apple Messages' grey on the ground above (the Mac's --crew). Keep the two in step.
-    static let crew = pair(0xE9E9EB, 0x26262B)
-    static let hover = pair(0xE2E2DE, 0x2B2E33)
-    static let line = pair(0xE6E6E2, 0x26282C)
+    /// The ground (Messages style, owner's pick 2026-12-08): pure white, and a soft black in the dark (the Mac's --sheet).
+    /// One family of greys with no tint, the Mac's own since 2026-12-28 and here since 2027-01-01.
+    static let bg = pair(0xFFFFFF, 0x121212)
+    static let raised = pair(0xF1F1EE, 0x1E1E1E)
+    /// Crew reply bubbles (the Mac's --crew). Keep the two in step.
+    static let crew = pair(0xF1F1EE, 0x1E1E1E)
+    static let hover = pair(0xE4E4DF, 0x282828)
+    static let line = pair(0xE7E7E3, 0x222222)
     /// The 1px edge around a task card; `line` is too faint on the chat ground.
-    static let edge = pair(0xD6D6D1, 0x3A3D43)
-    static let ink = pair(0x141518, 0xF2F3F5)
-    static let ink2 = pair(0x50545C, 0xA9ADB6)
-    static let ink3 = pair(0x666A73, 0x8A8F99)
+    static let edge = pair(0xD8D8D3, 0x2E2E2E)
+    static let ink = pair(0x1A1B1E, 0xEDEDED)
+    static let ink2 = pair(0x565960, 0xA6A6A6)
+    static let ink3 = pair(0x6B6E76, 0x8A8A8A)
     /// The quietest text: a time or a mark at rest (the Mac's --ink4). About 3.4:1 on the ground, so
     /// only for words you can do without.
-    static let ink4 = pair(0x7E828B, 0x63656E)
+    static let ink4 = pair(0x82858C, 0x6A6A6A)
     /// The sidebar's ground, behind the chat, and the open chat's row on it: one tone step each, as on the Mac.
-    static let side = pair(0xEFEFEC, 0x0B0B0D)
-    static let sideOn = pair(0xE2E2DE, 0x212327)
+    static let side = pair(0xF1F1EE, 0x0E0E0E)
+    static let sideOn = pair(0xE4E4DF, 0x1E1E1E)
     /// The circle behind an unread count (the Mac's --count): see-through, so it stays one step above what it is on.
     static let count = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Theme.ink).resolvedColor(with: $0).withAlphaComponent(0.17) : UIColor(Theme.ink).resolvedColor(with: $0).withAlphaComponent(0.11) })
-    static let onInk = pair(0xFFFFFF, 0x141518)
+    static let onInk = pair(0xFFFFFF, 0x121212)
     static let work = pair(0x2F5BFF, 0x8FA8FF)
     /// Apps: the tag and pill icon colour, and the tag's ground.
     static let app = pair(0x0B6A5D, 0x5ED6BC)
@@ -38,6 +39,8 @@ enum Theme {
     static let need = pair(0xC29700, 0xFFD60A)
     static let sigSoft = pair(0xFFF4C2, 0x3A3211)
     static let sigInk = pair(0x5C4600, 0xFFE27A)
+    /// An answer's row on the yellow card: white in the light, a step up from the yellow in the dark.
+    static let answer = pair(0xFFFFFF, 0x514A2F)
     static let add = pair(0x17753A, 0x5FD38D)
     static let del = pair(0xB42318, 0xFF8B82)
     /// Pull requests only: amber for checks running or waiting for review (yellow stays Needs you), with darker words,
@@ -53,8 +56,11 @@ enum Theme {
     enum Radius {
         /// Chips, thumbnails and boxes inside a card.
         static let small: CGFloat = 10
-        /// Buttons.
+        /// Boxes to type in, pictures, file rows.
         static let button: CGFloat = 12
+        /// Everything you press with words on it: half of the 44 a tap needs, so one line is a capsule, and more lines
+        /// keep the same corners.
+        static let round: CGFloat = 22
         /// Cards and rows.
         static let card: CGFloat = 16
         /// Panels: the message box, question cards.
@@ -115,6 +121,8 @@ struct InkButton: ButtonStyle {
     var danger = false
     /// For labels written by an agent, like answer choices: wrap onto more lines, left-aligned, instead of being cut to one.
     var wrap = false
+    /// A quiet button's own fill: white on the yellow card, where grey would look dirty.
+    var fill: Color = Theme.hover
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -122,10 +130,10 @@ struct InkButton: ButtonStyle {
             .lineLimit(wrap ? nil : 1)
             .multilineTextAlignment(wrap ? .leading : .center)
             .fixedSize(horizontal: false, vertical: wrap)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 18)
             .padding(.vertical, wrap ? 10 : 0)
-            .frame(maxWidth: wide ? .infinity : nil, minHeight: 40, alignment: wrap ? .leading : .center)
-            .background(quiet ? Theme.hover : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? Theme.hit : 40, alignment: wrap ? .leading : .center)
+            .background(quiet ? fill : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.round, style: .continuous))
             .foregroundStyle(danger ? Theme.del : quiet ? Theme.ink : Theme.onInk)
             .opacity(configuration.isPressed ? 0.7 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

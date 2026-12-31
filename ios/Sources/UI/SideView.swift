@@ -29,57 +29,61 @@ struct SideView: View {
         // An empty one isn't kept: the first list is built as soon as there is one, not under the first swipe.
         let items = side.showing || (kept.items ?? []).isEmpty ? kept.keep(listed) : kept.items ?? []
         let ids = items.map(\.id)
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(items) { row($0) }
-                    if store.loaded, items.isEmpty {
-                        Text("Your crew shows up here.")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.ink3)
-                            .padding(.horizontal, SideLook.side)
-                            .padding(.top, 12)
-                    }
-                }
-                .padding(.vertical, 8)
-                .noScrollToTop()
-                .animation(side.settled ? Motion.move(calm) : nil, value: ids)
-                .animation(Motion.move(calm), value: open)
-            }
-            .scrollIndicators(.hidden)
-            .surfRefresh { await store.refresh() }
-            .scrollDisabled(!side.open)
-            // Opened on a chat further down: it comes into view, without a slide of its own.
-            .onChange(of: side.showing) { _, on in
-                if on, let open, !seen.contains(open), ids.contains(open) { proxy.scrollTo(open, anchor: .center) }
-            }
-            .mask { SideFade() }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 10) {
-                    if let below = below(items) {
-                        Button { withAnimation(Motion.move(calm)) { proxy.scrollTo(below.id, anchor: .center) } } label: {
-                            HStack(spacing: 6) {
-                                NeedsDot()
-                                Text(below.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                                CentredSymbol("arrow.down", size: 11, weight: .bold).foregroundStyle(Theme.ink3)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .modifier(SideGlass(shape: Capsule()))
-                            .contentShape(Rectangle().inset(by: -6))
+        VStack(spacing: 0) {
+            // Over the list, not in it: it opens on the chat you are in, which can be far down.
+            if side.showing { SideCatchUp(side: side, open: open) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { row($0) }
+                        if store.loaded, items.isEmpty {
+                            Text("Your crew shows up here.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink3)
+                                .padding(.horizontal, SideLook.side)
+                                .padding(.top, 12)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(below.name) needs you, further down")
-                        .transition(calm ? .opacity : .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
                     }
-                    if store.reach != .down, let card = store.live.updateCard {
-                        UpdateCardView(card: card).padding(.horizontal, SideLook.foot)
-                    }
-                    foot
+                    .padding(.vertical, 8)
+                    .noScrollToTop()
+                    .animation(side.settled ? Motion.move(calm) : nil, value: ids)
+                    .animation(Motion.move(calm), value: open)
                 }
-                .animation(Motion.move(calm), value: below(items)?.id)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
+                .scrollIndicators(.hidden)
+                .surfRefresh { await store.refresh() }
+                .scrollDisabled(!side.open)
+                // Opened on a chat further down: it comes into view, without a slide of its own.
+                .onChange(of: side.showing) { _, on in
+                    if on, let open, !seen.contains(open), ids.contains(open) { proxy.scrollTo(open, anchor: .center) }
+                }
+                .mask { SideFade() }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 10) {
+                        if let below = below(items) {
+                            Button { withAnimation(Motion.move(calm)) { proxy.scrollTo(below.id, anchor: .center) } } label: {
+                                HStack(spacing: 6) {
+                                    NeedsDot()
+                                    Text(below.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                                    CentredSymbol("arrow.down", size: 11, weight: .bold).foregroundStyle(Theme.ink3)
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .modifier(SideGlass(shape: Capsule()))
+                                .contentShape(Rectangle().inset(by: -6))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(below.name) needs you, further down")
+                            .transition(calm ? .opacity : .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+                        }
+                        if store.reach != .down, let card = store.live.updateCard {
+                            UpdateCardView(card: card).padding(.horizontal, SideLook.foot)
+                        }
+                        foot
+                    }
+                    .animation(Motion.move(calm), value: below(items)?.id)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                }
             }
         }
         .ignoresSafeArea(.keyboard)

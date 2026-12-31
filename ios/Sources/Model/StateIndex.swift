@@ -158,6 +158,8 @@ final class StateIndex {
 
     /// What waits in each chat of the sidebar, by its id; one with nothing isn't here. For its button.
     var waiting: [String: SideNews] = [:]
+    /// The same, one thing at a time and in the order you go through them (CatchUp).
+    var catchUp: [CatchUp.Item] = []
     var needsYou: [AgentTask] = []
     var workingCount: Int = 0
     var readyCount: Int = 0
@@ -313,6 +315,7 @@ final class StateIndex {
         var groups: [String: GroupData]
         var threads: [String: ThreadData]
         var waiting: [String: SideNews] = [:]
+        var catchUp: [CatchUp.Item] = []
         var needsYou: [AgentTask]
         var workingCount: Int
         var readyCount: Int
@@ -719,6 +722,7 @@ final class StateIndex {
 
         // Project summaries
         var projectData: [String: Computed.ProjectData] = [:]
+        var catchUp: [CatchUp.Item] = []
         var appIconsByKey: [String: String] = [:]
         for p in snap.projects {
             let pOwnTasks = ownTasksByProject[p.id] ?? []
@@ -747,6 +751,9 @@ final class StateIndex {
             let itself = openFormProjects.contains(p.id) || blocked != nil
             let needs = !asking.isEmpty || itself
             let listed = plainChat ? 0 : asking.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
+            if needs || leadUnread + taskUnread > 0 {
+                catchUp += CatchUp.items(of: p, tasks: pOwnTasks, new: { taskData[$0]?.new ?? 0 }, leadUnread: leadUnread, itself: itself, lastAt: leadMsgs.last?.at ?? p.lastActivity)
+            }
             let apps = Apps.of(p.id, in: appMessagesByProject[p.id] ?? [])
             var icons: [String: String] = [:]
             for a in apps {
@@ -804,6 +811,7 @@ final class StateIndex {
                 let td = threadData[th.id]
                 unread += td?.unread ?? 0
                 let st = Groups.status(th, td?.tasks ?? [])
+                if let item = CatchUp.item(of: th, unread: td?.unread ?? 0, status: st, lastAt: td?.messages.last?.at ?? th.createdAt) { catchUp.append(item) }
                 if st == "needs" { needs = true }
                 if st == "working" { working = true }
             }
@@ -845,6 +853,7 @@ final class StateIndex {
             out.waiting[p.id] = SideNews(needs: d.needs, new: d.totalUnread)
         }
         for (id, d) in groupData where d.needs || d.unread > 0 { out.waiting[id] = SideNews(needs: d.needs, new: d.unread) }
+        out.catchUp = CatchUp.ordered(catchUp)
         out.facts = facts
         out.lookBusy = lookBusy
         out.looksKept = looksKept
@@ -893,7 +902,7 @@ final class StateIndex {
         t.gone = old.tasks.keys.contains { new.tasks[$0] == nil } || old.chatMessages.keys.contains { new.chatMessages[$0] == nil }
             || old.projects.keys.contains { new.projects[$0] == nil } || old.groups.keys.contains { new.groups[$0] == nil }
             || old.threads.keys.contains { new.threads[$0] == nil }
-        t.globals = old.waiting != new.waiting || old.needsYou != new.needsYou || old.workingCount != new.workingCount || old.readyCount != new.readyCount
+        t.globals = old.waiting != new.waiting || old.catchUp != new.catchUp || old.needsYou != new.needsYou || old.workingCount != new.workingCount || old.readyCount != new.readyCount
             || old.ownTasks != new.ownTasks || old.crew != new.crew || old.board != new.board || old.searchRev != new.searchRev || old.appMessages != new.appMessages || old.artifactCount != new.artifactCount
             || old.forms != new.forms || old.firstReady != new.firstReady || old.firstAsk != new.firstAsk
             || old.artifactVersionsById != new.artifactVersionsById || old.appIconsByKey != new.appIconsByKey
@@ -1030,6 +1039,7 @@ final class StateIndex {
         appIconsByKey = c.appIconsByKey
 
         if waiting != c.waiting { waiting = c.waiting }
+        if catchUp != c.catchUp { catchUp = c.catchUp }
         if needsYou != c.needsYou { needsYou = c.needsYou }
         if workingCount != c.workingCount { workingCount = c.workingCount }
         if readyCount != c.readyCount { readyCount = c.readyCount }
