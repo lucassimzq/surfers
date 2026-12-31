@@ -27,7 +27,8 @@ import { leadUnread } from '../shared/unread';
 import { MadeImage, SentFiles } from './attach';
 import { TaskReport, reviewsInThread } from './task-report';
 import { FormCard } from './forms';
-import { AppsPill, ArtifactCard, ArtifactsPill } from './artifact';
+import { AppsPill, ArtifactCard, ArtifactsPill, MakingCard } from './artifact';
+import { useMaking } from './making';
 import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor, closeOnLeave } from './artifact-window';
@@ -158,6 +159,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const live = useLiveBubble(chatKey, msgs);
+  // The page being made, until its finished card can take its place.
+  const making = useMaking(chatKey, msgs);
   // The "N new" line sits above the first reply you hadn't seen when you opened the chat.
   // Once you write back, you have read them, so the line goes.
   const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && m.at > newSince);
@@ -230,7 +233,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'image') return <MadeImage key={m.id} m={m} run={ctx.run} className={fresh(m.id)} />;
-    if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} />;
+    if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} waits={making.waits === m.id} onReady={making.ready} />;
     if (m.role === 'form') return m.form ? <div key={m.id} className={fresh(m.id).trim()}><FormCard ctx={ctx} m={m} /></div> : null;
     if (m.role === 'access') return m.access ? <AccessCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} /> : null;
     if (m.role === 'talk') return m.talk ? <CrewTalkCard key={m.id} ctx={ctx} m={m} className={fresh(m.id)} /> : null;
@@ -291,7 +294,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const n = prog.notes.get(m.id);
       return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', !!m.run?.live && live.on, saysTook.has(m.id)];
     }
-    if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
+    if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), making.waits === m.id];
     if (m.role === 'assistant') {
       const work = crew.rows.get(m.id);
       const branch = plain || !work ? [] : work.flatMap((t) => [t, pausedUntil(t, ctx.snap.usage), threads.sent.get(sentKey(crew.hosts.get(m.id)!, t.id))]);
@@ -336,6 +339,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
             }).flat();
           })()}
           {live.on && <LiveReply chatKey={chatKey} />}
+          {making.page && <MakingCard key={'making-' + making.page.n} page={making.page} />}
           {trailing && <TaskBranch ctx={ctx} tasks={trailing} sent={sentOf(lastYours!)} joined={live.on} />}
           {working && (
             <LiveActivity
@@ -1745,6 +1749,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const msgs = prog.hidden.size || reports.hidden.size ? all.filter((m) => !prog.hidden.has(m.id) && !reports.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
+  const making = useMaking('task:' + taskId, msgs);
   const lastReply = lastReplyId(msgs);
   const beside = usePrWorkspaceOpen('task:' + taskId);
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
@@ -1780,7 +1785,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', m.role === 'run' && !!m.run?.live && writing.on, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, making.waits === m.id, arts.hidden.has(m.id), arts.older.has(m.id), arts.version.get(m.id), ranFor.get(m.id), saysTook.has(m.id), m.id === ends?.id, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps, changes?.tip, beside, toMerge?.id]) : '', t.status, t.threadId, m.role === 'user' ? agent : '', m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', m.role === 'run' && !!m.run?.live && writing.on, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1833,7 +1838,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               ) : m.role === 'image' ? (
                 <MadeImage key={m.id} m={m} run={ctx.run} />
               ) : m.role === 'artifact' ? (
-                arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} />
+                arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={fresh(m)} waits={making.waits === m.id} onReady={making.ready} />
               ) : m.role === 'form' ? (
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
@@ -1843,6 +1848,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
             {report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
+            {making.page && <MakingCard key={'making-' + making.page.n} page={making.page} />}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <LiveActivity
                 chatKey={'task:' + taskId}

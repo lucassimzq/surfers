@@ -29,6 +29,7 @@ export const E2E = {
   corners: { covers: ['ui/frame.tsx', 'ui/details.tsx', 'ui/pane.tsx'], tour: true },
   drop: { covers: ['ui/attach.tsx'] },
   dropdowns: { covers: ['ui/menu.tsx', 'ui/remote-accounts.tsx'], tour: true },
+  frost: { covers: ['ui/making.ts', 'ui/artifact.tsx', 'server/page-writing.ts', 'server/live-text.ts', 'server/frame-server.ts'] },
   find: { covers: ['ui/find.tsx', 'shared/find.ts', 'shared/page-frame.ts'] },
   'group-squeeze': { covers: ['ui/groups.tsx', 'ui/threads.tsx'] },
   'handoff-wait': { covers: ['ui/crew-talk.tsx', 'shared/handoff-wait.ts'] },

@@ -81,6 +81,7 @@ import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
+import { PageWriting, type PageOut } from './page-writing.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
 import { outside } from './outside.js';
@@ -612,6 +613,8 @@ export class Orchestrator {
   onLive?: (ev: LiveText) => void;
   /** Replies being written, per chat (live-text.ts). */
   readonly live = new LiveTexts((ev) => this.onLive?.(ev));
+  /** Opens a page that is drawn while it is written (set by main.ts, FrameServer.stream). */
+  streamPage: (() => PageOut) | null = null;
   /** A turn whose words show in another chat than its where says (a group's coordinator writes in its thread). */
   private liveKeyOf = new WeakMap<AbortSignal, string>();
   /** Each project's memory library and the shared one. */
@@ -6368,6 +6371,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         const live = liveKey ? this.live.turn(liveKey) : NO_LIVE;
         // Words that may turn out to be only an emoji (a reaction) wait, so it never flashes as a reply.
         let start: string | undefined = '';
+        // The page it is writing for show_artifact, drawn as it comes (page-writing.ts).
+        let writing: PageWriting | null = null;
+        let page: LiveText['page'] = null;
+        const written = () => {
+          writing?.end();
+          writing = page = null;
+          live.page(null);
+        };
         try {
           res = await this.runRecorded(where, {
             ...cur,
@@ -6384,6 +6395,16 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               }
               cur.onTextDelta?.(chunk);
             },
+            onToolInput: (chunk, tool) => {
+              if (tool !== undefined) {
+                if (writing) written();
+                // Only where the card will be: a chat's own turn.
+                if (liveKey && ownToolName(tool) === 'show_artifact') writing = new PageWriting(() => this.streamPage?.() ?? null, (p) => (page = p));
+              }
+              if (!writing) return;
+              writing.feed(chunk);
+              if (page) live.page(page);
+            },
             onText: (s) => {
               toolOpen = false;
               beat();
@@ -6399,6 +6420,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               beat();
               start = '';
               live.clear();
+              if (writing) written();
               cur.onStep(s, tool);
             },
             onThinking: (s) => {
@@ -6413,6 +6435,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
             onRetry: (info) => {
               // The engine asks again from the start: what it had written so far is gone.
               live.clear();
+              if (writing) written();
               lastEventAt = Date.now();
               phase = 'retrying';
               this.setHealth(where, {
@@ -6429,6 +6452,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           });
         } finally {
           clearInterval(timer);
+          if (writing) written();
           live.end();
         }
         if (

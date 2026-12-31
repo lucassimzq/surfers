@@ -244,8 +244,7 @@ const PAGE_SCRIPT = `(function(){
  * never found by looking for <head> or <html>: a page can write those inside a comment, or after a script of its own,
  * and that script would run with no policy. The browser puts what comes first into the head by itself.
  */
-export function framedPage(html: string): string {
-  const live = readsLiveData(html);
+export function framedPage(html: string, live = readsLiveData(html)): string {
   const head = `<meta http-equiv="Content-Security-Policy" content="${live ? LIVE_PAGE_POLICY : PAGE_POLICY}"><script>${live ? NO_CALLS : ''}${PAGE_SCRIPT}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0];
   if (doctype) return doctype + head + html.slice(doctype.length);

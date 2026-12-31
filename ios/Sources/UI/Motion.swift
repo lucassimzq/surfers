@@ -23,6 +23,9 @@ enum Motion {
     /// A card becoming the page it opens (the Mac's OPEN).
     static let card = Animation.spring(duration: 0.45, bounce: 0)
 
+    /// The frost lifting off something just made (the Mac's .art-thumb.lifts).
+    static let frost = Animation.easeInOut(duration: 0.7)
+
     /// What is left of the way on that spring, 1 to 0, after so many seconds.
     static func left(_ seconds: Double) -> Double {
         let wt = 2 * Double.pi / flowSeconds * max(0, seconds)

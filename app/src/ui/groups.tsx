@@ -1275,6 +1275,9 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const msgs = withPending(lay.items, usePendingSends('thread:' + th.id, ctx.snap).pending, group.id, { groupId: group.id, threadId: th.id });
   // What the group is writing in this thread, word by word (M06), until the thread shows the message it became.
   const writing = useLiveBubble('thread:' + th.id, msgs);
+  // What is made while you look comes in from behind frost; the rest is there already.
+  const opened = useRef({ id: th.id, at: Date.now() });
+  if (opened.current.id !== th.id) opened.current = { id: th.id, at: Date.now() };
   // Held at the latest reply while you're there (new replies, the panel resizing), your place kept when you read up.
   const { box, away, jumpToBottom } = useStickToBottom(th.id, lastSentId(msgs));
   // A long thread draws its newest messages, and earlier ones as you scroll up, like a long chat (views.tsx).
@@ -1294,7 +1297,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   for (const m of msgs) if (m.role === 'assistant' && m.botId) lastOf.set(m.botId, m.id);
   const madeBy = (list: Message[] | undefined) =>
     list?.map((x) =>
-      x.role === 'artifact' ? <ArtifactCard key={x.id} m={x} version={lay.version.get(x.id)} updated={lay.older.has(x.id)} />
+      x.role === 'artifact' ? <ArtifactCard key={x.id} m={x} version={lay.version.get(x.id)} updated={lay.older.has(x.id)} fresh={x.at > opened.current.at} />
       : x.role === 'image' ? <MadeImage key={x.id} m={x} run={ctx.run} />
       : x.role === 'form' && x.form ? <FormCard key={x.id} ctx={ctx} m={x} closed={ctx.snap.tasks.find((t) => t.id === x.taskId)?.status === 'done'} />
       : null,

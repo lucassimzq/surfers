@@ -1408,6 +1408,12 @@ export interface LiveText {
   replacedBy?: string;
   clear?: boolean;
   end?: boolean;
+  /**
+   * The page the turn is writing for show_artifact, apart from its words: its card waits in the chat behind frost.
+   * url: where the page is drawn as it is written (frame-server.ts), only on the computer that writes it. null: it is
+   * written, or dropped.
+   */
+  page?: { title: string; url?: string } | null;
 }
 
 /** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
