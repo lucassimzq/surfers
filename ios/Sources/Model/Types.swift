@@ -552,9 +552,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     var reviewsInThread: Bool { (worktrees ?? []).isEmpty || hasChanges == false }
 
     /// The report at the end of its thread (Finished or Resolved, with its files): a Ready task with nothing to
-    /// merge, like one the Mac keeps Ready for the files it made or for changes you're still sending, or a Resolved
-    /// one that made files.
-    var showsReport: Bool { (status == "ready" && reviewsInThread) || (status == "done" && !(report?.files ?? []).isEmpty) }
+    /// merge, or a Resolved one, that made files, or a Ready one where something is missing. With neither it only said
+    /// that it finished, which its mark shows already.
+    var showsReport: Bool { !(report?.files ?? []).isEmpty ? status == "done" || (status == "ready" && reviewsInThread) : status == "ready" && reviewsInThread && !(report?.incomplete ?? "").isEmpty }
 
     /// What the message box says. A Resolved task's box stays open: sending reopens it on the Mac.
     /// The task without what changes on every step it takes (its line, when it last changed, when it last used its
@@ -797,10 +797,12 @@ struct MessageFields: Decodable, Hashable {
     var cardFrom: String?
     var run: Run?
     var attachments: [Attachment]?
-    /// For role "memory": a note an agent saved, changed or removed, with Edit and Undo.
-    var memory: MemoryChange?
     /// For role "data": a write to this bot/project's live JSON data store, with one-tap Undo.
     var dataChange: DataChange?
+    /// Worked out here, never sent: every change of the turn, on its first one (DataLines).
+    @Lenient var changes: [DataStep]? = nil
+    /// For role "system": a pull request's one line, which changes as it goes. text is all of it. Missing on older Macs.
+    @Lenient var pr: PrLine? = nil
     /// For role "artifact": a page, document or picture an agent showed you.
     var artifact: ArtifactInfo?
     /// For role "form": the questions an agent asked, your draft, and what you sent.
@@ -822,6 +824,7 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var next: [NextStep]?
     /// For role "run" or "assistant" in a bot chat: part of a turn that only started tasks under your message, whose
     /// cards already say so. Left out of the chat and never unread (Message.quiet on the Mac). Missing on older Macs.
+    /// For role "system": a line that said nothing you needed, left out too.
     @Lenient var quiet: Bool?
     /// For role "access": the bot asked for a folder, an app, a computer or images, and what you did about it.
     @Lenient var access: AccessAsk? = nil
@@ -930,8 +933,16 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var cardFrom: String? { box.f.cardFrom }
     var run: Run? { box.f.run }
     var attachments: [Attachment]? { box.f.attachments }
-    var memory: MemoryChange? { box.f.memory }
     var dataChange: DataChange? { box.f.dataChange }
+    var changes: [DataStep]? {
+        get { box.f.changes }
+        set {
+            var f = box.f
+            f.changes = newValue
+            box = Box(f)
+        }
+    }
+    var pr: PrLine? { box.f.pr }
     var artifact: ArtifactInfo? { box.f.artifact }
     var form: FormState? { box.f.form }
     var resume: Bool? { box.f.resume }
@@ -1271,6 +1282,21 @@ struct DataChange: Decodable, Hashable {
     var store: String?
 }
 
+/// One change to the live data, as its line opens to it. id is its message, for Undo.
+struct DataStep: Decodable, Hashable, Identifiable {
+    let id: String
+    let change: DataChange
+}
+
+/// How a pull request's line is drawn: head ("#42", or "#42 needs you.") is the bolder start of its text, more the whole
+/// reason it opens to, needs that it waits on you.
+struct PrLine: Decodable, Hashable {
+    let id: String
+    let head: String
+    var more: String?
+    var needs: Bool?
+}
+
 /// Why a project's messages are waiting for its AI.
 struct AgentBlock: Decodable, Hashable {
     let agent: String
@@ -1385,16 +1411,43 @@ struct Note: Decodable, Identifiable, Hashable {
     }
 }
 
-/// "Saved to memory", a line in the chat where an agent saved, changed or removed a note.
-struct MemoryChange: Decodable, Hashable {
+/// A note saved, changed or removed, as Memory's Recent changes lists it (GET /api/projects/:id/memory/changes).
+struct MemoryChange: Decodable, Hashable, Identifiable {
+    let id: String
     /// "saved", "updated" or "removed".
     let kind: String
     let noteId: String
     /// The words after the change (for "removed": the words it had).
     let text: String
+    /// The memory file, like "design/rules.md".
+    var path: String?
+    var shared: Bool?
     /// For "updated": the words before.
     var was: String?
     var undone: Bool?
+    /// "From Fix login, 3 Dec", or "You".
+    let from: String
+    let at: Double
+    var canUndo: Bool?
+    var canEdit: Bool?
+
+    /// "Added to design/rules.md · Fix login · 14:02", as on the Mac.
+    var line: String {
+        let done = kind == "saved" ? "Added" : kind == "updated" ? "Changed" : "Removed"
+        let link = kind == "saved" ? "to" : kind == "updated" ? "in" : "from"
+        let file = path.map { " \(link) \(shared == true ? "shared " : "")\($0)" } ?? ""
+        var who = from.hasPrefix("From ") ? String(from.dropFirst(5)) : from
+        who = who.replacingOccurrences(of: #", \d{1,2} \p{L}+\.?$"#, with: "", options: .regularExpression)
+        if who == "chat" { who = "From the chat" }
+        let when = Stamp.message(at)
+        // Same words, another place: the weekly clean-up moved it.
+        if kind == "updated", was == text, let path { return ((undone == true ? ["Undone"] : []) + ["Moved to \(shared == true ? "shared " : "")\(path)", who, when]).joined(separator: " · ") }
+        return ((undone == true ? ["Undone"] : []) + [done + file, who, when]).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct MemoryChanged: Decodable {
+    let changes: [MemoryChange]
 }
 
 struct ReviewView: Decodable {

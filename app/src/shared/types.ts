@@ -772,7 +772,7 @@ export interface Message {
   madeByName?: string;
   /** Developer mode: the recording of the turn this reply ended, for the Inspector. */
   rec?: string;
-  /** For role 'memory': a note the agent saved, changed or removed, with Edit and Undo. */
+  /** For role 'memory', which only a server from before 2026-12-31 sends: the chats leave it out. */
   memory?: MemoryChange;
   /** For role 'artifact' (text is its title): a page, document or picture an agent showed you. */
   artifact?: ArtifactInfo;
@@ -814,7 +814,7 @@ export interface Message {
   /**
    * For role 'run' or 'assistant' in a lead or bot chat: part of a turn that only started tasks hanging under your
    * message, whose cards already say so (quietTurn in shared/bot-threads.ts). Chats leave it out; it never counts as
-   * unread or notifies. Kept for the record.
+   * unread or notifies. Kept for the record. For role 'system': a line that said nothing you needed (server/quiet-lines.ts).
    */
   quiet?: true;
   /**
@@ -840,6 +840,10 @@ export interface Message {
   routine?: RoutineCardInfo;
   /** For role 'data': a write to this bot/project's live data store, with one-tap Undo. */
   dataChange?: DataChange;
+  /** In a window only, never saved: every change of the turn, on its first one (shared/data-line.ts). */
+  changes?: DataStep[];
+  /** For role 'system': a pull request's one line, which changes as it goes (shared/pr-line.ts). text is the whole line. */
+  pr?: PrLine;
   /** For role 'access': the bot asked for a folder, an app, a computer or images, and what you did about it. */
   access?: AccessAsk;
   /** For role 'talk': one crew asked another crew a question (ask_crew), and its answer. In both crews' chats. */
@@ -860,6 +864,24 @@ export interface Message {
   /** For role 'user': you scheduled it, and this is when it ran or the task it waited for. */
   scheduled?: { at?: number; after?: string };
   at: number;
+}
+
+/** A pull request's line in a task's chat: which one, and how its text is drawn. */
+export interface PrLine {
+  /** PullRequest.id, or 'old:…' for a line from before that names one no longer followed. */
+  id: string;
+  /** The start of text, drawn bolder: "#42", or "#42 needs you.". */
+  head: string;
+  /** The whole reason, which the line opens to. */
+  more?: string;
+  /** It stopped and waits on you: head is red. */
+  needs?: true;
+}
+
+/** One change to the live data, as its line opens to it. id is its message, for Undo. */
+export interface DataStep {
+  id: string;
+  change: DataChange;
 }
 
 /** Something the app sent an agent in a chat that you didn't write. */
@@ -1317,12 +1339,14 @@ export interface Note {
   /** The words an agent replaced, shown struck through for a day (WAS_FOR) so you can see what changed. */
   was?: string;
   changedAt?: number;
+  /** You said it, wrote it or put it back: only something newer from you replaces or removes it (server/memory.ts, isYours). */
+  yours?: boolean;
 }
 
 /** How long Memory shows a note's old words after an agent changed it. */
 export const WAS_FOR = 24 * 60 * 60_000;
 
-/** "Saved to memory", shown in the chat where an agent saved, changed or removed a note. */
+/** A note saved, changed or removed. Never shown in a chat (since 2026-12-31): Memory lists them under Recent changes. */
 export interface MemoryChange {
   kind: 'saved' | 'updated' | 'removed';
   noteId: string;
@@ -1336,10 +1360,31 @@ export interface MemoryChange {
   newFile?: string;
   /** For 'updated': the words before. */
   was?: string;
+  /** For 'updated': the whole note before, so Undo puts it back in its place too. Missing in changes from before 2026-12-31. */
+  before?: Note;
   /** For 'removed': the whole note, so Undo can put it back as it was. */
   removed?: Note;
   /** You pressed Undo. */
   undone?: boolean;
+}
+
+/** One line of Memory's Recent changes, kept in memory-changes.json next to the state (server/memory-log.ts). */
+export interface MemoryEntry extends MemoryChange {
+  id: string;
+  /** The crew member whose chat or task did it, or SHARED_MEMORY when you deleted a shared note. */
+  projectId: string;
+  taskId?: string;
+  /** Who did it, in words: "From Fix login, 3 Dec", or "You". */
+  from: string;
+  at: number;
+}
+
+/** A recent change as the Mac and the phone list it (GET /api/projects/:id/memory/changes). */
+export interface MemoryChangeView extends Omit<MemoryEntry, 'before' | 'removed' | 'newFile'> {
+  /** Undo would work: it wasn't undone, and the note hasn't changed again since. */
+  canUndo: boolean;
+  /** The note is still there with these words, so it can be corrected. */
+  canEdit: boolean;
 }
 
 /** The projectId of files and notes in the library every project shares. */
@@ -1739,6 +1784,8 @@ export interface AppSettings {
   notify?: NotifyPrefs;
   /** Fix failing CI automatically on pull requests crew opened (autofix). Missing means on. */
   prAutofix?: boolean;
+  /** The weekly clean-up of memory. Missing: on. */
+  memoryTidy?: boolean;
   /** Keep this computer awake while plugged in so remote devices (work PC, iPhone) can always reach it. */
   keepAwake?: boolean;
   /** Your own API's endpoints (keys in the Keychain). */

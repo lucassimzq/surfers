@@ -139,8 +139,37 @@ final class ModelTests: XCTestCase {
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         XCTAssertEqual(snap.notes[0].unseen, true)
         XCTAssertNil(snap.notes[0].recentlyReplaced) // changed long ago
-        XCTAssertEqual(snap.messages[0].memory?.kind, "updated")
-        XCTAssertEqual(snap.messages[0].memory?.was, "Use npm")
+        // A memory line, from a Mac that still sends them, is in no chat.
+        XCTAssertNil(StateIndex.compute(snap).chatMessages["p:p"])
+    }
+
+    /// A turn's data changes are one line on the first of them, a pull request's line reads with its parts, and lines the
+    /// Mac no longer writes are in no chat.
+    func testQuieterChats() throws {
+        func data(_ id: String, _ what: String, _ undone: Bool = false) -> String {
+            #"{"id":"\#(id)","projectId":"p","taskId":"t","role":"data","text":"","at":1,"dataChange":{"entryId":"e","collection":"\#(what)","summary":"s","rev":1,"undone":\#(undone)}}"#
+        }
+        let rows = [
+            #"{"id":"old","projectId":"p","taskId":"t","role":"system","text":"Interjected mid-turn.","quiet":true,"at":1}"#,
+            ##"{"id":"pr","projectId":"p","taskId":"t","role":"system","text":"#42 needs you. Tests fail.","pr":{"id":"r","head":"#42 needs you.","more":"Tests fail. Twice.","needs":true},"at":1}"##,
+            data("a", "launch"), #"{"id":"s","projectId":"p","taskId":"t","role":"assistant","text":"Next.","at":1}"#, data("b", "launch"),
+            #"{"id":"u","projectId":"p","taskId":"t","role":"user","text":"More","at":1}"#, data("c", "posts", true),
+        ]
+        let task = #"{"id":"t","projectId":"p","title":"T","brief":"b","model":"m","effort":"medium","status":"ready","busy":false,"line":"","branch":"b","createdAt":1,"updatedAt":1,"steps":[],"worktrees":[]}"#
+        let json = #"{"projects":[],"tasks":[\#(task)],"prs":[],"notes":[],"messages":[\#(rows.joined(separator: ","))]}"#
+        let chat = try XCTUnwrap(StateIndex.compute(JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))).chatMessages["t:t"])
+        XCTAssertEqual(chat.map(\.id), ["pr", "a", "s", "u", "c"])
+        XCTAssertEqual(chat[0].pr?.more, "Tests fail. Twice.")
+        XCTAssertEqual(chat[1].changes?.map(\.id), ["a", "b"])
+        XCTAssertEqual(DataLines.title(chat[1].changes ?? []), "Updated launch, 2 changes")
+        XCTAssertEqual(DataLines.title(chat[4].changes ?? []), "Undid 1 change to posts")
+    }
+
+    func testReadsRecentMemoryChanges() throws {
+        let json = #"{"changes":[{"id":"mc_1","projectId":"p","kind":"updated","noteId":"n_1","text":"Use pnpm","was":"Use npm","path":"tools.md","from":"From Fix login, 3 Dec","at":1,"canUndo":true,"canEdit":true},{"id":"mc_2","projectId":"shared","kind":"removed","noteId":"n_2","text":"Old","path":"you.md","shared":true,"undone":true,"from":"You","at":1,"canUndo":false,"canEdit":false}]}"#
+        let list = try JSONDecoder().decode(MemoryChanged.self, from: Data(json.utf8)).changes
+        XCTAssertTrue(list[0].line.hasPrefix("Changed in tools.md · Fix login · "), list[0].line)
+        XCTAssertTrue(list[1].line.hasPrefix("Undone · Removed from shared you.md · You · "), list[1].line)
     }
 
     func testGroupAppsBelongToTheGroupAndCrewAppsAreShared() throws {

@@ -48,7 +48,7 @@ private struct CatShotsGrid: View {
             .screenBackground()
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    NamePill(title: "Good deals", status: nil, dot: true, lead: { AvatarView(id: "tuxedo", size: 28) }, action: {})
+                    NamePill(title: "Good deals", status: nil, lead: { AvatarView(id: "tuxedo", size: 28) }, action: {})
                 }
                 .ownBackground()
                 // Every breed inside real toolbar glass too: iOS 27 recolours separate shapes in there.

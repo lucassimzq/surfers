@@ -797,10 +797,8 @@ struct MessageRow: View {
             }
         case "run":
             if let run = message.run { RunBlock(run: run, notes: notes, jobs: jobs.compactMap { $0.app?.job }, liveLabel: runLabel) }
-        case "memory":
-            if message.memory != nil { MemoryLine(message: message) }
         case "data":
-            if message.dataChange != nil { DataLine(message: message) }
+            if let changes = message.changes { DataLine(message: message, changes: changes) }
         case "artifact":
             ArtifactCard(message: message, version: store.index.artifactVersion(of: message))
         case "form":
@@ -816,6 +814,8 @@ struct MessageRow: View {
                 HandoffWaitCard(message: message, block: wait)
             } else if let app = message.app {
                 AppLine(message: message, app: app)
+            } else if let pr = message.pr {
+                PrLineRow(text: message.text, pr: pr)
             } else if HairlineNote.shows(message) {
                 HairlineNote(text: message.text)
             } else if let onContinue {
@@ -2412,70 +2412,83 @@ enum Stamp {
     }
 }
 
-/// "Saved to memory: …" where an agent saved, changed or removed a note, with Edit and Undo. Same as the Mac.
-@MainActor
-struct MemoryLine: View {
-    @Environment(AppStore.self) private var store
-    let message: Message
-    @State private var editing: Note?
-
-    var body: some View {
-        if let c = message.memory {
-            let note = store.live.notes.first { $0.id == c.noteId }
-            let head = c.undone == true
-                ? (c.kind == "saved" ? "Undone, not in memory" : c.kind == "updated" ? "Undone, memory says" : "Undone, back in memory")
-                : (c.kind == "saved" ? "Saved to memory" : c.kind == "updated" ? "Updated memory" : "Removed from memory")
-            let words = c.undone == true && c.kind == "updated" ? (c.was ?? c.text) : c.text
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "bookmark").font(.caption).foregroundStyle(Theme.ink3)
-                    (Text(head + ": ").foregroundStyle(Theme.ink2) + Text(words).fontWeight(c.undone == true ? .regular : .semibold).foregroundStyle(c.undone == true ? Theme.ink2 : Theme.ink))
-                        .font(.footnote)
-                }
-                if c.undone != true {
-                    HStack(spacing: 14) {
-                        if c.kind != "removed", let note { Button("Edit") { editing = note } }
-                        if c.kind != "updated" || note != nil {
-                            Button("Undo") { Task { @MainActor in await store.undoMemory(message) } }
-                        }
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Theme.ink2)
-                    .buttonStyle(.plain)
-                    .padding(.leading, 20)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .sheet(item: $editing) { note in NoteEditSheet(note: note) }
-        }
-    }
-}
-
-/// "Updated expenses: +1 row · Ramen ($14.50) [Undo]" when an agent writes to the live store. Same as the Mac.
+/// "Updated launch, 2 changes": what a turn wrote to the live store, on one line. It opens to each change with its Undo.
+/// Same as the Mac.
 @MainActor
 struct DataLine: View {
     @Environment(AppStore.self) private var store
     let message: Message
+    let changes: [DataStep]
 
     var body: some View {
-        if let c = message.dataChange {
-            let undone = c.undone == true
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Theme.ink3)
-                    (Text((undone ? "Undone " : "Updated ") + c.collection + ": ").foregroundStyle(Theme.ink2)
-                        + Text(c.summary).fontWeight(undone ? .regular : .semibold).foregroundStyle(undone ? Theme.ink2 : Theme.ink))
-                        .font(.footnote)
+        QuietRow(title: DataLines.title(changes)) {
+            RowSymbol("square.stack.3d.up")
+        } detail: {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(changes) { step in
+                    let undone = step.change.undone == true
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(step.change.summary).foregroundStyle(undone ? Theme.ink3 : Theme.ink2)
+                        Spacer(minLength: 0)
+                        if undone {
+                            Text("Undone").foregroundStyle(Theme.ink3)
+                        } else {
+                            Button { Task { @MainActor in await store.undoData(step, projectId: message.projectId) } } label: {
+                                Text("Undo").fontWeight(.medium).foregroundStyle(Theme.ink2)
+                                    .frame(minWidth: Theme.hit, minHeight: Theme.hit, alignment: .trailing)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Undo \(step.change.summary)")
+                        }
+                    }
+                    .font(.footnote)
+                    .frame(minHeight: Theme.hit)
                 }
-                if !undone {
-                    Button("Undo") { Task { @MainActor in await store.undoData(message) } }
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Theme.ink2)
-                        .buttonStyle(.plain)
-                        .padding(.leading, 20)
+            }
+        }
+    }
+}
+
+/// A pull request's one line, which changes as it goes: "#42 Merged". A long reason opens under it. Same as the Mac.
+@MainActor
+struct PrLineRow: View {
+    let text: String
+    let pr: PrLine
+    @State private var open = false
+
+    private var words: Text {
+        Text(pr.head).fontWeight(.medium).foregroundStyle(pr.needs == true ? Theme.del : Theme.ink)
+            + Text(String(text.dropFirst(pr.head.count))).foregroundStyle(Theme.ink2)
+    }
+
+    var body: some View {
+        if let more = pr.more {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        words.multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.ink3)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .font(.footnote)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(open ? "Hides the whole reason" : "Shows the whole reason")
+                if open {
+                    Text(ReplyText.inline(more)).font(.footnote).foregroundStyle(Theme.ink2).textSelection(.enabled).padding(.vertical, 4).quietDetail()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            words.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

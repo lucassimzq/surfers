@@ -90,7 +90,6 @@ final class StateIndex {
         var blocked: AgentBlock?
         /// A task of its (in its own chat or a group thread) that handed you its sandbox screen, for a sign-in.
         var handoff: AgentTask?
-        var unseenNotes: Int = 0
         var apps: [Apps.BotApp] = []
         var appIcons: [String: String] = [:]
     }
@@ -266,7 +265,6 @@ final class StateIndex {
             var row = SideNews()
             var blocked: AgentBlock?
             var handoff: AgentTask? = nil
-            var unseenNotes: Int
             var apps: [Apps.BotApp]
             var appIcons: [String: String]
         }
@@ -501,9 +499,14 @@ final class StateIndex {
             f.rev = snap.rev
             var chatArtifactCounts: [String: [String: Int]] = [:]
             var madeTitles: [String: Set<String>] = [:]
+            var withData: Set<String> = []
             var lastTask = "", lastTaskKey = "", lastProject = "", lastProjectKey = ""
             for m in snap.messages {
                 f.said &+= m.searchKey
+                // What went into memory isn't chat: only a Mac from before 2026-12-31 still sends it.
+                if m.role == "memory" { continue }
+                // Lines the Mac no longer writes, kept for the record.
+                if m.role == "system" && m.quiet == true { continue }
                 if m.role == "form" { f.forms[m.id] = m }
                 if m.role == "artifact" {
                     f.artifactCount += 1
@@ -530,6 +533,7 @@ final class StateIndex {
                     if tid != lastTask { lastTask = tid; lastTaskKey = "t:" + tid }
                     let key = lastTaskKey
                     f.chatMessages[key, default: []].append(m)
+                    if m.role == "data" { withData.insert(key) }
                     if m.role == "artifact" {
                         let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
                         chatArtifactCounts[key, default: [:]][m.text] = v
@@ -549,6 +553,7 @@ final class StateIndex {
                         if m.projectId != lastProject { lastProject = m.projectId; lastProjectKey = "p:" + m.projectId }
                         let key = lastProjectKey
                         f.chatMessages[key, default: []].append(m)
+                        if m.role == "data" { withData.insert(key) }
                         if m.role == "artifact" {
                             let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
                             chatArtifactCounts[key, default: [:]][m.text] = v
@@ -567,6 +572,8 @@ final class StateIndex {
                     f.appMessagesByProject[m.projectId, default: []].append(m)
                 }
             }
+            // What a turn changed in the live data is one line.
+            for key in withData { f.chatMessages[key] = DataLines.fold(f.chatMessages[key] ?? []) }
             for (tid, titles) in madeTitles { f.made[tid, default: TaskMade()].artifacts = titles.count }
 
             // A bot's chat works like a group: work hangs under the message of yours that asked for it, so its card leaves the list.
@@ -710,12 +717,6 @@ final class StateIndex {
             chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, tasks: crewTasks, shape: shape, from: before)
         }
 
-        // Unseen notes by project (matches MemorySummary)
-        var unseenNotesByProject: [String: Int] = [:]
-        for n in snap.notes where n.unseen == true {
-            unseenNotesByProject[n.projectId, default: 0] += 1
-        }
-
         // Project summaries
         var projectData: [String: Computed.ProjectData] = [:]
         var appIconsByKey: [String: String] = [:]
@@ -762,7 +763,6 @@ final class StateIndex {
                 row: SideNews(needs: itself, new: leadUnread + taskUnread - listed),
                 blocked: blocked,
                 handoff: pAllTasks.first { $0.question?.kind == "computer" },
-                unseenNotes: unseenNotesByProject[p.id] ?? 0,
                 apps: apps,
                 appIcons: icons
             )
@@ -981,7 +981,6 @@ final class StateIndex {
             if slice.row != data.row { slice.row = data.row }
             if slice.blocked != data.blocked { slice.blocked = data.blocked }
             if slice.handoff != data.handoff { slice.handoff = data.handoff }
-            if slice.unseenNotes != data.unseenNotes { slice.unseenNotes = data.unseenNotes }
             if slice.apps != data.apps { slice.apps = data.apps }
             if slice.appIcons != data.appIcons { slice.appIcons = data.appIcons }
         }

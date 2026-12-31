@@ -38,6 +38,9 @@ final class TaskLifecycleTests: XCTestCase {
         // A code task with changes to merge keeps its Review, not the report.
         let code = try task(#","worktrees":[{"path":"/w/app","folderName":"app"}],"hasChanges":true"#, status: "ready")
         XCTAssertFalse(code.showsReport)
+        // Ready with nothing made only says it finished, which its mark shows; something missing is said.
+        XCTAssertFalse(try task(#","hasChanges":false,"report":{"files":[],"notes":2}"#, status: "ready").showsReport)
+        XCTAssertTrue(try task(#","hasChanges":false,"report":{"files":[],"notes":0,"incomplete":"The phone was locked."}"#, status: "ready").showsReport)
         // Resolved with nothing made: no report.
         XCTAssertFalse(try task().showsReport)
     }

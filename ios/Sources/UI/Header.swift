@@ -18,8 +18,6 @@ struct NamePill<Lead: View>: View {
     var status: String?
     /// The task's own mark, over its plain status: an old or a stopped one looks like it (TaskSections).
     var mark: TaskMark?
-    /// A quiet blue dot when the project has new memory notes waiting inside the pill.
-    var dot = false
     /// The back button beside it is wider than usual (it shows a count): the pill gives up that room.
     var crowded = false
     /// The chat it names, with the sidebar's button beside it: that one shows what waits elsewhere, and is wider then.
@@ -88,12 +86,6 @@ struct NamePill<Lead: View>: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let mark { StatusIcon(mark: mark) } else if let status { StatusIcon(status: status) }
-            if dot {
-                Circle()
-                    .fill(Theme.work)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            }
             // It opens something (the board, or settings and memory): the chevron says so.
             if action != nil {
                 Image(systemName: "chevron.down")

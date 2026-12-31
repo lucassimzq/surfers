@@ -201,7 +201,7 @@ describe('prompt control: queue, interject, stop, delivery state, and bug fixes'
 
     st = await api('GET', '/api/state');
     const msgs = st.messages.filter((m: any) => m.taskId === t.id);
-    expect(msgs.some((m: any) => m.role === 'system' && m.text === 'Interjected mid-turn.')).toBe(true);
+    expect(msgs.some((m: any) => m.role === 'system')).toBe(false);
     expect(st.tasks.find((x: any) => x.id === t.id).question).toBeUndefined();
   });
 

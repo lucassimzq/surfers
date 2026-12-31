@@ -19,7 +19,7 @@ import { ModelPicker } from './views';
 import { usageLabel } from '../shared/token-use';
 import { UsagePage, usageOf } from './token-usage';
 import { lazyScreen } from './lazy-screen';
-import { memoryTree, memoryUnseen } from '../shared/memory';
+import { memoryTree } from '../shared/memory';
 import { snapNow } from './snap-now';
 import { skillsOf, skillsUnseen } from '../shared/skills';
 import { RepoAttachPicker } from './dialogs';
@@ -246,7 +246,7 @@ export function ProjectSettings({
         />
         {row('folders', 'Folders', !project.folders.length ? 'None' : project.folders.length === 1 ? project.folders[0].name : `${project.folders.length} folders`)}
         {repos && row('prs', 'Pull requests', openPrs ? `${openPrs} open` : 'None open')}
-        {row('memory', 'Memory', memoryLabel(ctx, project), memoryUnseen(ctx.snap, project.id))}
+        {row('memory', 'Memory', memoryLabel(ctx, project))}
         {row('routines', 'Routines', !routines.length ? 'None' : routinesOn === routines.length ? String(routines.length) : `${routinesOn} of ${routines.length} on`)}
         {row('computer', 'Computer', computer)}
         {use ? row('usage', 'Usage', usageLabel(use.tokens)) : (

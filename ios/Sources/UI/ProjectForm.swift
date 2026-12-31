@@ -215,14 +215,6 @@ struct ProjectSettings: View {
                         HStack(spacing: 8) {
                             Text("Memory")
                             Spacer(minLength: 8)
-                            if mem.unseen > 0 {
-                                Text("\(mem.unseen) new")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Theme.onInk)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Theme.ink, in: Capsule())
-                            }
                             Text(mem.countText)
                                 .foregroundStyle(Theme.ink3)
                                 .lineLimit(1)

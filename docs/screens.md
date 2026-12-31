@@ -56,7 +56,8 @@ A library of short files (decided 2026-11-21, mock "Memory library mock"). The M
 
 | Element | Behavior |
 |---|---|
-| Tree, left | Groups **This project** and **Shared by all projects**. Folders fold. A file an agent saved into shows a blue New until you open it. **+ New** on a group makes a file there: type a path like `design/rules.md` |
+| Recent changes | First row of the tree and of the panel's list: what was added, changed or removed, newest first, with the file, who did it and when. **Edit** corrects the note in place, **Undo** takes the change back (the newest change of a note first). Your own deletes are here too. The chats never show any of this |
+| Tree, left | Groups **This project** and **Shared by all projects**. Folders fold. Nothing is marked New: Recent changes says what is. **+ New** on a group makes a file there: type a path like `design/rules.md` |
 | Right-click a file | Open, Rename…, Move to shared library (or to this project), Copy as Markdown, Delete… (asks first; the toast has Undo) |
 | Right-click a folder | New file here…, Rename…, Move to the other library, Delete… (asks first, Undo) |
 | File, right | Library and path in `ink3`, the title and the one-line summary (click either to change it), a quiet line "Sessions see this summary and open the file when it bears on their work.", then the notes as cards with their source. There is no setting for when a file loads: agents decide |

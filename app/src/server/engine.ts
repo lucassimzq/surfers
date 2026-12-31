@@ -273,6 +273,9 @@ export function stepFor(name: string, input: Record<string, any>): string | null
   switch (ownToolName(name)) {
     case 'set_plan':
     case 'update_checklist':
+    // Memory looks after itself: a note saved or removed is no step, and shows on the Memory screen only.
+    case 'remember':
+    case 'forget':
       return null;
     case 'close_task':
       return 'Closed a task';
@@ -280,14 +283,10 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Asked you a question';
     case 'ask_form':
       return 'Asked you to fill in a form';
-    case 'remember':
-      return input.path ? 'Saved to memory ' + memRef(input) : input.replaces ? 'Changed a note in memory' : 'Saved a note to memory';
     case 'read_memory':
       return 'Read memory ' + memRef(input);
     case 'search_memory':
       return 'Searched memory for “' + String(input.words || '').slice(0, 40) + '”';
-    case 'forget':
-      return 'Removed a note from memory';
     case 'finish':
       return 'Wrapped up';
     case 'start_task':
@@ -600,7 +599,7 @@ export class FakeEngine implements Engine {
 
   async run(req: TurnRequest): Promise<TurnResult> {
     const res = await this.turn(req);
-    if (res.sessionId && !res.error && (req.agent || 'claude') === 'claude' && !req.tools.some((t) => t.name === 'propose_memory_files')) {
+    if (res.sessionId && !res.error && (req.agent || 'claude') === 'claude' && !req.tools.some((t) => t.name === 'propose_memory_files' || t.name === 'tidy_memory')) {
       const task = req.role === 'task';
       const was = this.used.get(res.sessionId) || { total: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, cost: 0 }, turns: 0 };
       const add = { input: 14, cacheWrite: task ? 96_000 : 21_000, cacheRead: task ? 4_100_000 : 310_000, output: task ? 21_000 : 1_900 };
@@ -648,6 +647,11 @@ export class FakeEngine implements Engine {
       req.onStep('Read the notes', 'Read');
       await wait(900);
       await say(req, 'Read them. This is the fake engine, so that is the end of the note.');
+      return { sessionId };
+    }
+    // The weekly clean-up of memory: nothing to do.
+    if (req.tools.some((t) => t.name === 'tidy_memory')) {
+      await tool('tidy_memory').run({ changes: [] });
       return { sessionId };
     }
     // "Sort into files" on Memory: groups the notes by a few words they use.
@@ -774,7 +778,7 @@ export class FakeEngine implements Engine {
       }
       const keep = req.prompt.match(/^\s*remember\s+(?:that\s+)?(.+)/i);
       if (keep) {
-        await say(req, textOf(await fakeRemember(req, tool, cap(keep[1].trim()))));
+        await say(req, await fakeRemember(tool, cap(keep[1].trim())));
         return { sessionId };
       }
       // "read memory design/rules.md": opens a memory file, shown as a quiet step.
@@ -876,7 +880,7 @@ export class FakeEngine implements Engine {
     }
     const keepIt = req.prompt.match(/^\s*remember\s+(?:that\s+)?(.+)/i);
     if (keepIt && req.tools.some((t) => t.name === 'remember')) {
-      await say(req, textOf(await fakeRemember(req, tool, cap(keepIt[1].trim()))));
+      await say(req, await fakeRemember(tool, cap(keepIt[1].trim())));
       return { sessionId };
     }
     if (/\b(find|source|search)\b[^.]*\bjobs?\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'data_write')) {
@@ -1364,10 +1368,14 @@ function fakeMemoryPath(text: string): { path: string; summary: string } {
   return { path: 'notes.md', summary: 'Other things worth knowing about this project.' };
 }
 
-function fakeRemember(req: TurnRequest, tool: (n: string) => ToolSpec, text: string) {
-  const at = fakeMemoryPath(text);
-  req.onStep(stepFor('remember', at) || '', 'mcp__surfers__remember');
-  return tool('remember').run({ text, ...at });
+/** Saves it as an agent does: quietly, then a confirmation in its own words, or word that it didn't work. */
+async function fakeRemember(tool: (n: string) => ToolSpec, text: string): Promise<string> {
+  try {
+    await tool('remember').run({ text, ...fakeMemoryPath(text), asked: true });
+    return `Got it, I'll remember that: ${text}`;
+  } catch {
+    return 'I couldn’t save that.';
+  }
 }
 
 /** The fake "Sort into files": notes about the owner go to a shared file, the rest by topic. */

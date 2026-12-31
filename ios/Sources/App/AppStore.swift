@@ -1814,15 +1814,22 @@ final class AppStore {
         try? await api.send("POST", "/api/projects/\(projectId)/memory/seen")
     }
 
-    /// Undo on a "Saved to memory" line.
-    func undoMemory(_ message: Message) async {
-        await run { try await $0.send("POST", "/api/messages/\(message.id)/undo-memory") }
+    /// What was added to, changed in and removed from memory, newest first. Nil when it couldn't be read.
+    func memoryChanges(projectId: String) async -> [MemoryChange]? {
+        guard let api else { return nil }
+        let got: MemoryChanged? = try? await api.get("/api/projects/\(projectId)/memory/changes")
+        return got?.changes
+    }
+
+    /// Undo in Recent changes.
+    func undoMemory(_ change: MemoryChange) async {
+        await run { try await $0.send("POST", "/api/memory/changes/\(change.id)/undo") }
     }
 
     /// Undo on a live-data update line in chat.
-    func undoData(_ message: Message) async {
-        let ok = await run { try await $0.send("POST", "/api/messages/\(message.id)/undo-data") }
-        if ok { dataSignal[message.dataChange?.store ?? message.projectId, default: 0] += 1 }
+    func undoData(_ step: DataStep, projectId: String) async {
+        let ok = await run { try await $0.send("POST", "/api/messages/\(step.id)/undo-data") }
+        if ok { dataSignal[step.change.store ?? projectId, default: 0] += 1 }
     }
 
     // MARK: Live-data artifacts (window.surfers.data)

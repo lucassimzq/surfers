@@ -1,5 +1,6 @@
 import type { Message } from '../shared/types';
 import { drawReactions } from '../shared/reactions';
+import { foldData } from '../shared/data-line';
 
 /**
  * Every message sorted by where it shows, built once per snapshot. A long chat shows a hundred task cards and the
@@ -41,13 +42,17 @@ export function msgIndex(messages: Message[]): MsgIndex {
   if (ix) return (last = ix);
   ix = { task: new Map(), lead: new Map(), thread: new Map(), apps: [] };
   for (const m of messages) {
+    // What went into memory isn't chat (owner, 2026-12-31). Only a server from before then still sends these.
+    if (m.role === 'memory') continue;
+    // Lines the app no longer writes (server/quiet-lines.ts): kept for the record.
+    if (m.role === 'system' && m.quiet) continue;
     if (m.taskId) add(ix.task, m.taskId, m);
     else add(ix.lead, m.projectId, m);
     if (m.threadId) add(ix.thread, m.threadId, m);
     if (m.role === 'artifact' && m.artifact?.app) ix.apps.push(m);
   }
-  // An agent's emoji shows on your message, not as a message of its own.
-  for (const map of [ix.task, ix.lead, ix.thread]) for (const [key, list] of map) map.set(key, drawReactions(list));
+  // An agent's emoji shows on your message, not as a message of its own; a turn's data changes are one line.
+  for (const map of [ix.task, ix.lead, ix.thread]) for (const [key, list] of map) map.set(key, foldData(drawReactions(list)));
   if (last) {
     keepSame(ix.task, last.task);
     keepSame(ix.lead, last.lead);

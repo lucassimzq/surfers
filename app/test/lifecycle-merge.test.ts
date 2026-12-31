@@ -106,7 +106,7 @@ describe('Settled after a merge, whatever branch the task is on', { timeout: 20_
     expect(s.prs[0]).toMatchObject({ taskId: first.id, alsoTasks: [t.id] });
     // One row in the project's list, and the same pull request in each task's list.
     for (const id of [t.id, first.id]) expect(s.prs.filter((r: PullRequest) => prOfTask(r, id)).map((r: PullRequest) => r.number)).toEqual([7]);
-    expect(s.messages.some((m: Message) => m.taskId === t.id && m.text.startsWith('Found pull request #7 for ' + theirs))).toBe(true);
+    expect(s.messages.some((m: Message) => m.taskId === t.id && m.text === '#7 Opened')).toBe(true);
     expect(t.nextSteps?.[0].label).toBe('Merge PR #7');
 
     setPr7({ merged: true, state: 'closed' });

@@ -42,6 +42,8 @@ export const E2E = {
   talk: { covers: ['ui/talk.ts', 'ui/talk-bar.tsx', 'ui/editor.tsx', 'shared/said.ts'] },
   'talk-while': { covers: ['ui/app-sent.tsx', 'ui/ui.tsx', 'shared/live.ts', 'server/live-chats.ts'] },
   'job-reports': { covers: ['ui/app-sent.tsx', 'ui/runs.tsx', 'shared/app-sent.ts'] },
+  'quiet-lines': { covers: ['shared/pr-line.ts', 'shared/data-line.ts', 'server/quiet-lines.ts', 'ui/app-sent.tsx', 'ui/task-report.tsx', 'ui/msg-index.ts'] },
+  memory: { covers: ['ui/memory.tsx', 'shared/memory.ts', 'server/memory.ts', 'server/memory-log.ts', 'server/memory-tidy.ts', 'ui/details.tsx'] },
   'local-models': { covers: ['ui/image-makers.tsx'] },
   'long-chat-scroll': { covers: ['ui/scrollbars.ts', 'ui/msg-index.ts'] },
   'md-artifact': { covers: ['ui/markdown.ts', 'ui/artifact.tsx', 'ui/file-viewer.tsx', 'ui/review-syntax*.ts', 'shared/syntax.ts'] },

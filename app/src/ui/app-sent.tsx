@@ -68,7 +68,7 @@ export function JobReports({ jobs }: { jobs: JobReport[] }) {
 }
 
 /** One quiet row that opens, drawn like the activity row so the two line up. */
-function Row({ title, id, className = '', children }: { title: string; id?: string; className?: string; children: ReactNode }) {
+export function Row({ title, id, className = '', children }: { title: ReactNode; id?: string; className?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={'run' + className} data-msg={id}>

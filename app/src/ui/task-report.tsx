@@ -12,14 +12,14 @@ import { SHOW_IN_FINDER } from './platform';
 export const reviewsInThread = (t: Task) => t.worktrees.length === 0 || t.hasChanges === false;
 
 /**
- * The end of a finished task's thread: the files it wrote and its notes. No buttons: it is Done by itself when there
- * is nothing to merge, and anything more is a message to it (its Next card, or the message box).
+ * The end of a finished task's thread: the files it wrote, and what is missing. What it kept in memory isn't said here.
+ * No buttons: it is Done by itself when there is nothing to merge, and anything more is a message to it (its Next card,
+ * or the message box).
  */
 export function TaskReport({ ctx, task: t }: { ctx: Ctx; task: Task }) {
   const r = t.report;
   const ready = t.status === 'ready';
   const files = r?.files || [];
-  const notes = r?.notes ?? 0;
   // Files the app can show open in the viewer over the window; the rest open in the Mac's own app.
   const [viewing, setViewing] = useState<number | null>(null);
   const outside = (p: string) => void ctx.run(() => openOutside(t.id, p));
@@ -33,7 +33,7 @@ export function TaskReport({ ctx, task: t }: { ctx: Ctx; task: Task }) {
       {r?.incomplete && (
         <span className="report-warn" role="note"><Icon name="warn" size={15} sw={1.6} /><span>{r.incomplete} Write to it to have it try again.</span></span>
       )}
-      {(files.length > 0 || notes > 0) && (
+      {files.length > 0 && (
         <span className="report-outs">
           {files.map((f, i) => (
             <span
@@ -55,13 +55,6 @@ export function TaskReport({ ctx, task: t }: { ctx: Ctx; task: Task }) {
               )}
             </span>
           ))}
-          {notes > 0 && (
-            <span className="report-out">
-              <span className="report-ico"><Icon name="memory" size={14} /></span>
-              <span className="report-txt"><b>{notes} {notes === 1 ? 'note' : 'notes'} for memory</b><span>Saved to memory. Edit or delete them there</span></span>
-              <button className="btn small quiet" onClick={() => ctx.openMemory()}>View</button>
-            </span>
-          )}
         </span>
       )}
       {viewing !== null && files[viewing] && (

@@ -257,7 +257,6 @@ struct TaskView: View {
     private func report(_ task: AgentTask) -> some View {
         let r = task.report
         let files = r?.files ?? []
-        let notes = task.status == "ready" ? (r?.notes ?? 0) : 0
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(task.status == "ready" ? "Finished" : "Resolved").font(.subheadline.weight(.semibold))
@@ -275,10 +274,6 @@ struct TaskView: View {
             }
             if !files.isEmpty {
                 TaskFilesList(files: files) { i in viewing = FileOpen(taskId: task.id, index: i) }
-            }
-            if notes > 0 {
-                Text(notes == 1 ? "1 note for memory, waiting in Memory" : "\(notes) notes for memory, waiting in Memory")
-                    .font(.footnote).foregroundStyle(Theme.ink2)
             }
             if task.status == "ready", (r?.addedToRepo ?? 0) > 0 {
                 // The files are on its branch too, so you can still open a pull request or merge them. Same on the Mac.

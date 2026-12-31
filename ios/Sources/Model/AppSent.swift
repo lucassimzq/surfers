@@ -113,3 +113,42 @@ extension QueuedPrompt {
         return app.kind != "job" && (kind != "next" || paused == true)
     }
 }
+
+/// One line for what a turn changed in the live data: "Updated launch, 2 changes". It opens to each change with its
+/// Undo. Same rules as the Mac's app/src/shared/data-line.ts.
+enum DataLines {
+    /// One chat's messages with each turn's changes on the first of them (Message.changes). A new turn starts at your
+    /// message, one the app sent, or the next activity row.
+    static func fold(_ list: [Message]) -> [Message] {
+        var out: [Message] = []
+        out.reserveCapacity(list.count)
+        var open: Int?
+        var steps: [Int: [DataStep]] = [:]
+        for m in list {
+            if m.role == "user" || m.role == "run" || m.app != nil { open = nil }
+            guard m.role == "data" else { out.append(m); continue }
+            guard let change = m.dataChange else { continue }
+            let step = DataStep(id: m.id, change: change)
+            if let at = open {
+                steps[at, default: []].append(step)
+            } else {
+                open = out.count
+                steps[out.count] = [step]
+                out.append(m)
+            }
+        }
+        for (at, all) in steps { out[at].changes = all }
+        return out
+    }
+
+    /// "Updated launch, 2 changes", or "Undid 2 changes to launch" once every one was taken back.
+    static func title(_ changes: [DataStep]) -> String {
+        let on = changes.filter { $0.change.undone != true }
+        let said = on.isEmpty ? changes : on
+        var names: [String] = []
+        for c in said where !names.contains(c.change.collection) { names.append(c.change.collection) }
+        let what = names.count < 3 ? names.joined(separator: " and ") : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        let n = said.count == 1 ? "1 change" : "\(said.count) changes"
+        return on.isEmpty ? "Undid \(n) to \(what)" : "Updated \(what), \(n)"
+    }
+}

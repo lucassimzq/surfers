@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, AppSent, JobReport, CardSent, CrewNews, DiffText, DiffTexts, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, AppSent, JobReport, CardSent, CrewNews, DiffText, DiffTexts, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { RoutineManager } from './routines.js';
 import { QueueManager, sentAs, shownText, type SendOpts } from './queue-manager.js';
 import { JOB_TAIL_CHARS, JOB_TAIL_LINES, isSaid, jobLine, jobTime, saidBy, steers } from '../shared/app-sent.js';
@@ -55,8 +55,14 @@ import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
-import { MemoryLibrary } from './memory.js';
+import { MemoryLibrary, noteKey, SECRET_NOTE, unsavedLine, type UnsavedNote } from './memory.js';
+import { quietOldLines } from './quiet-lines.js';
+import { prLineOf, prSays } from '../shared/pr-line.js';
+import { entriesOf, MemoryLog } from './memory-log.js';
+import { applyTidy, dueTidy, TIDY_EVERY, TIDY_RETRY, TIDY_SYSTEM, tidyPrompt, tidyTool } from './memory-tidy.js';
+import { looksSecret } from './looks-secret.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
+import { SHARED_MEMORY } from '../shared/types.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { consumeRestartIntent } from './daemon.js';
 import { canBeNote, makesNotes } from '../shared/progress.js';
@@ -168,6 +174,9 @@ const ALLOW_FOR_TASK = 'Allow for this task';
 /** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
 const TOLD = ' The chat\'s updates card already shows the owner this; the detail is in the task, so don\'t repeat it unless they ask.';
 /** A task\'s news as the lead hears it: one line, never a whole summary (owner, 2026-12-21: the lead carries high-level information only). */
+/** A note a task leaves when it finishes. */
+type FinishNote = { text: string; path?: string; summary?: string; replaces?: string };
+
 const brief = (text: string | undefined, max = 240): string => {
   const line = replyText(text || '');
   return line.length > max ? line.slice(0, max - 1).trimEnd() + '…' : line;
@@ -286,7 +295,9 @@ export class Orchestrator {
     this.files = new Attachments(store.dir);
     this.dataStores = new DataStores(store.dir);
     this.usageLog = new UsageLedger(store.dir, store.data.messages);
-    this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed());
+    this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed(), new MemoryLog(store.dir));
+    this.takeMemoryLines();
+    if (quietOldLines(store.data)) store.changed();
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
     this.routines = new RoutineManager(store);
@@ -310,6 +321,7 @@ export class Orchestrator {
       queueTurn: (t, fn) => this.queueTurn(t, fn),
       taskTurn: (t, prompt) => this.taskTurn(t, prompt),
       waitOnOwner: (t, line) => this.waitOnOwner(t, line),
+      prLine: (pr, create) => this.prLine(pr, create),
     });
     this.prCards = new PrCards({
       get data() { return store.data; },
@@ -1551,7 +1563,7 @@ export class Orchestrator {
       this.pauseQueued(p.id, undefined);
       this.addMessage({ projectId: p.id, role: 'system', text: 'Stopped.' });
     } else if (halted === 'interjected') {
-      this.addMessage({ projectId: p.id, role: 'system', text: 'Interjected mid-turn.' });
+      // Your message is in the chat and answered next: nothing to say about it.
     } else if (signIn) {
       // Sign-in expired: your message waits, and the card offers Sign in, then Try again (never sent by itself).
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
@@ -1602,6 +1614,7 @@ export class Orchestrator {
       // Turn ended normally: drain any non-paused 'next' queued follow-ups as one combined turn.
       this.drainLeadQueue(p);
     }
+    this.tellUnsaved(p);
     p.leadBusy = this.leadTurnQueued(p);
     p.leadStep = '';
     this.store.changed();
@@ -2577,7 +2590,7 @@ export class Orchestrator {
       this.setQuestion(t, { kind: 'error', text: 'You stopped this task.', options: ['Continue'] });
       p.pending.push(`Task "${t.title}" (${t.id}) was stopped by the owner.`);
     } else if (halted === 'interjected') {
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Interjected mid-turn.' });
+      // Your message is in the chat and answered next: nothing to say about it.
     } else if (res.error && (res.signIn || isSignInError(res.error))) {
       // Sign-in expired: Needs you, with Sign in on the card; Continue picks up on the same session once you're back.
       this.agents?.signInFailed(agent);
@@ -2653,6 +2666,7 @@ export class Orchestrator {
     // The plan moves on now that the status has settled (its reply went up above).
     if (t.threadId && !halted) this.settleThread(t.threadId);
     this.plainTold.delete(t.id);
+    this.tellUnsaved(p, t);
     this.store.changed();
   }
 
@@ -2888,6 +2902,7 @@ export class Orchestrator {
         const now = await api.refresh(folder, pr.number).catch(() => undefined);
         if (now && now.state !== 'open') {
           Object.assign(pr, { state: now.state, updatedAt: Date.now() });
+          this.prLine(pr, true);
           out.push(`${pr.url} is already ${now.state}.`);
           continue;
         }
@@ -2895,7 +2910,7 @@ export class Orchestrator {
           await api.mergePr(folder, pr.number, method);
           Object.assign(pr, { state: 'merged', updatedAt: Date.now() });
           out.push('Merged ' + pr.url + '.');
-          this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Merged pull request #${pr.number}.` });
+          this.prLine(pr, true);
         } catch (e) {
           out.push(`Couldn't merge ${pr.url}: ${(e as Error).message}`);
         }
@@ -2990,10 +3005,15 @@ export class Orchestrator {
         shape: {
           summary: z.string().describe(t.worktrees.length ? '1–2 plain sentences: what changed and test status' : '1–2 plain sentences: what you found or made'),
           notes: z
-            .array(z.object({ text: z.string().describe('One short plain sentence'), path: z.string().optional().describe('Memory file path from index, e.g. git/rules.md') }))
+            .array(z.object({
+              text: z.string().describe('One short plain sentence that makes sense on its own later'),
+              path: z.string().optional().describe('Memory file path from index, e.g. git/rules.md'),
+              summary: z.string().optional().describe('Only when path is a new file: one line on what it holds and when to open it'),
+              replaces: z.string().optional().describe('Id of a memory note this one corrects or makes out of date'),
+            }))
             .max(3)
             .optional()
-            .describe('Up to 3 lasting project facts for future tasks, not ones memory already has'),
+            .describe('Lasting facts a later task would get wrong without them, 3 at most; most tasks have none. Not what this task did, not what is only true for now (a failing check, a pull request’s state), not what the code or memory already says, never a password or key'),
           incomplete: z.string().optional().describe('If something failed or is missing: one plain sentence'),
           ...(t.worktrees.length
             ? {
@@ -3423,7 +3443,6 @@ export class Orchestrator {
       return;
     }
     const of = this.checkIns.tryCount;
-    this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Checking on its background work (${n} of ${of}).` });
     t.line = 'Checking on its background work…';
     this.store.changed();
     this.queueTurn(t, () => this.taskTurn(t, checkInPrompt(labels, n, of)));
@@ -3466,7 +3485,7 @@ export class Orchestrator {
     return t.worktrees.some((w) => !w.inPlace && !w.removed && !w.merged) ? this.appStep(t, 'Wrapping up', work) : work();
   }
 
-  private async markReady(t: Task, summary: string, notes: (string | { text?: string; path?: string })[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
+  private async markReady(t: Task, summary: string, notes: (string | Partial<FinishNote>)[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
     // When it finished before: the owner's messages since then are change notes on that work.
     const before = t.readyAt;
     let files = 0;
@@ -3522,7 +3541,7 @@ export class Orchestrator {
     t.readyAt = Date.now();
     t.question = undefined;
     t.updatedAt = Date.now();
-    const kept = notes.map((x) => (typeof x === 'string' ? { text: x } : { text: String(x?.text || ''), path: x?.path })).filter((x) => x.text.trim());
+    const kept = notes.map((x): FinishNote => (typeof x === 'string' ? { text: x } : { text: String(x?.text || ''), path: x?.path, summary: x?.summary, replaces: x?.replaces })).filter((x) => x.text.trim());
     t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}) };
     const idea = this.ideaOf(t, steps);
     if (idea) t.nextIdea = idea;
@@ -3531,13 +3550,15 @@ export class Orchestrator {
     const p = this.store.project(t.projectId);
     const told = this.crewNews(t, 'done', t.summary || incomplete || '');
     for (const n of kept) {
-      // Kept by themselves, marked New in Memory, in the file the task named (made if new). The same words twice aren't saved again.
-      if (this.memory.same(t.projectId, n.text)) continue;
+      // Kept by themselves, marked New in Memory, in the file the task named (made if new). The same words twice aren't
+      // saved again, and a secret never is.
+      if (this.memory.same(t.projectId, n.text) || looksSecret(n.text)) continue;
       const path = cleanPath(n.path) || undefined;
       try {
-        this.memory.save(p, { text: n.text, path, summary: path ? titleFromPath(path) : undefined, source: 'From ' + t.title + ', ' + day(), unseen: true, fold: true });
+        const summary = path ? (n.summary && !looksSecret(n.summary) ? n.summary : titleFromPath(path)) : undefined;
+        this.memory.save(p, { text: n.text, path, summary, replaces: n.replaces, source: 'From ' + t.title + ', ' + day(), taskId: t.id, unseen: true, fold: true });
       } catch {
-        this.memory.save(p, { text: n.text, source: 'From ' + t.title + ', ' + day(), unseen: true });
+        this.memory.save(p, { text: n.text, source: 'From ' + t.title + ', ' + day(), taskId: t.id, unseen: true });
       }
     }
     if (done && (t.routineId || resolve || this.saidDone(t))) {
@@ -3584,6 +3605,24 @@ export class Orchestrator {
       if (list.length) repos.push(w);
     }
     return { prs: open, repos };
+  }
+
+  /** A pull request's one line in each of its tasks' chats, as it stands now (shared/pr-line.ts). create: also where it has none. */
+  private prLine(pr: PullRequest, create = false): void {
+    for (const t of this.data.tasks) {
+      if (!prOfTask(pr, t.id)) continue;
+      const repos = new Set([...t.worktrees.map((w) => w.folderName), ...this.prsOf(t).map((r) => r.folderName)]);
+      const words = prSays(pr, repos.size > 1);
+      const line = prLineOf(pr.id, words);
+      const had = this.data.messages.filter((m) => m.pr?.id === pr.id && m.taskId === t.id && !m.quiet).pop();
+      if (had ? had.text === line.text && had.pr!.more === line.pr!.more : !create) continue;
+      if (had && !words.problem) {
+        Object.assign(had, line);
+        continue;
+      }
+      if (had) had.quiet = true;
+      this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', ...line });
+    }
   }
 
   /** The pull requests a task tracks: the ones it opened or found, and ones it pushed to that another task opened. */
@@ -4006,7 +4045,7 @@ export class Orchestrator {
 
   sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: SendOpts): void {
     const t = this.store.task(taskId);
-    if (t.archived) this.store.restoreArchived(taskId);
+    if (t.archived) this.restoreArchived(taskId);
     const files = this.files.resolve(t.projectId, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
@@ -4610,7 +4649,7 @@ export class Orchestrator {
     if (made.length) {
       t.line = made.length === 1 ? 'Pull request opened.' : made.length + ' pull requests opened.';
       p.pending.push(`Pull requests opened for "${t.title}": ${made.map((m) => m.url).join(', ')}`);
-      this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: t.line });
+      for (const pr of made) this.prLine(pr, true);
     }
     this.store.changed();
     if (made.some((x) => x.number) || pushed.length) this.checkPrsSoon();
@@ -5247,6 +5286,7 @@ export class Orchestrator {
       }
       await this.evaluateAutoMerge(pr);
       await this.considerAutofix(pr);
+      this.prLine(pr);
       await this.refreshPrSteps(pr);
       return;
     }
@@ -5256,7 +5296,6 @@ export class Orchestrator {
     Object.assign(pr, fields, { updatedAt: Date.now() });
     if (fields.mergeable === undefined) delete pr.mergeable;
     if (news) {
-      this.addMessage({ projectId: p.id, taskId: pr.taskId, role: 'system', text: news });
       p.pending.push(`"${pr.title}" ${news}`);
     }
     // Fire event-driven GitHub Loop routines when PR checks or review state transition.
@@ -5267,7 +5306,6 @@ export class Orchestrator {
     }
     // Every task tracking it: the one that opened it, and any that pushed to its branch.
     for (const t of settle ? this.data.tasks.filter((x) => prOfTask(pr, x.id)) : []) {
-      if (news && t.id !== pr.taskId) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: news });
       if (t.status === 'done') continue;
       const how = await this.doneBy(t);
       if (how) this.settleBy(t, how);
@@ -5275,6 +5313,8 @@ export class Orchestrator {
         if (news) t.line = news;
       }
     }
+    // Passing is no news of its own (it said so up to 14 times in one task): the line only follows it.
+    this.prLine(pr, !!news && !(pr.state === 'open' && pr.checks === 'pass'));
     this.store.changed();
     if (pr.state === 'open') await this.evaluateAutoMerge(pr);
     await this.considerAutofix(pr);
@@ -5303,6 +5343,7 @@ export class Orchestrator {
     this.store.project(projectId);
     if (!text.trim()) throw new HttpError(400, 'Type a note first');
     if (fileId) return this.memory.addNote(fileId, text, source);
+    if (looksSecret(text)) throw new HttpError(400, SECRET_NOTE);
     if (this.memory.same(projectId, text)) throw new HttpError(409, 'That’s already in memory');
     const n: Note = { id: newId('n'), projectId, text: text.trim(), source, status: 'kept', at: Date.now() };
     this.data.notes.push(n);
@@ -5314,6 +5355,7 @@ export class Orchestrator {
   editNote(id: string, text: string, move?: { projectId: string; fileId: string | null }): Note {
     const n = this.data.notes.find((x) => x.id === id);
     if (!n) throw new HttpError(404, 'That note was deleted');
+    if (looksSecret(text)) throw new HttpError(400, SECRET_NOTE);
     if (move) this.memory.moveNote(move.projectId, id, move.fileId);
     if (!text.trim()) {
       if (move) return n;
@@ -5324,6 +5366,8 @@ export class Orchestrator {
     n.text = text.trim();
     n.status = 'kept';
     n.unseen = false;
+    // Your words now: an agent leaves them alone until you say something newer.
+    n.yours = true;
     delete n.was;
     delete n.changedAt;
     this.store.changed();
@@ -5338,43 +5382,107 @@ export class Orchestrator {
     if (changed) this.store.changed();
   }
 
-  /** Undo on a "Saved to memory" line: takes the save, change or removal back. */
-  undoMemory(messageId: string): void {
-    const m = this.data.messages.find((x) => x.id === messageId);
-    const c = m?.memory;
-    if (!m || !c) throw new HttpError(404, 'Nothing to undo');
-    if (c.undone) return;
-    const n = this.data.notes.find((x) => x.id === c.noteId);
-    if (c.kind === 'saved') {
-      this.data.notes = this.data.notes.filter((x) => x.id !== c.noteId);
-      // A file the agent made for this note goes too, if nothing else went into it since.
-      if (c.newFile && (this.data.memoryFiles || []).some((f) => f.id === c.newFile) && !this.memory.notesOf(c.newFile).length) this.memory.deleteFile(c.newFile);
-    } else if (c.kind === 'updated') {
-      if (!n) throw new HttpError(409, 'That note was deleted since');
-      n.text = c.was || n.text;
-      delete n.was;
-      delete n.changedAt;
-      n.unseen = false;
-    } else if (!n && c.removed) {
-      const back = { ...c.removed, unseen: false };
-      // Its file was deleted since: it comes back among the project's older notes.
-      if (back.fileId && !(this.data.memoryFiles || []).some((f) => f.id === back.fileId)) Object.assign(back, { fileId: undefined, projectId: m.projectId });
-      this.data.notes.push(back);
-    }
-    c.undone = true;
-    this.store.changed();
+  /** Memory lines of chats saved before 2026-12-31 move to Recent changes (memory-log.ts). */
+  private takeMemoryLines(): boolean {
+    const { lines, touched } = this.store.takeMemoryLines();
+    this.memory.log.add(...entriesOf(lines, this.data.tasks));
+    if (touched) this.store.changed();
+    return touched;
   }
 
-  /** read_memory, search_memory, remember and forget, for leads, bots and tasks. Each change shows as a line in that chat. */
+  /** A put-away task's messages, back in its chat. */
+  private restoreArchived(taskId: string): void {
+    this.store.restoreArchived(taskId);
+    this.takeMemoryLines();
+    if (quietOldLines(this.data)) this.store.changed();
+  }
+
+  /** What the owner asked to have remembered or forgotten this turn and wasn't, by chat ('lead:<id>', 'task:<id>'). */
+  private unsaved = new Map<string, UnsavedNote[]>();
+
+  /** read_memory, search_memory, remember and forget, for leads, bots and tasks. */
   private memoryTools(p: Project, t?: Task): ToolSpec[] {
-    const where = { projectId: p.id, ...(t ? { taskId: t.id } : {}) };
-    return this.memory.tools(p, t, (memory: MemoryChange) => this.addMessage({ ...where, role: 'memory', text: '', memory }));
+    const key = t ? 'task:' + t.id : 'lead:' + p.id;
+    return this.memory.tools(p, t, {
+      unsaved: (u) => this.unsaved.set(key, [...(this.unsaved.get(key) || []).filter((x) => x.kind !== u.kind || x.text !== u.text), u]),
+      // It went through on another try: the same words, or for forget (told by id) any note.
+      saved: (u) => this.unsaved.set(key, (this.unsaved.get(key) || []).filter((x) => x.kind !== u.kind || (u.kind === 'remember' && noteKey(x.text) !== noteKey(u.text)))),
+    });
+  }
+
+  /** The turn is over: says what the owner asked memory for and didn't get, where they read that chat. */
+  private tellUnsaved(p: Project, t?: Task): void {
+    const key = t ? 'task:' + t.id : 'lead:' + p.id;
+    const list = this.unsaved.get(key);
+    this.unsaved.delete(key);
+    if (!list?.length) return;
+    const g = t && this.groupOf(t);
+    const where = g && t.threadId ? { projectId: g.id, groupId: g.id, threadId: t.threadId } : t && chatShape(p) !== 'plain' ? { projectId: p.id, taskId: t.id } : { projectId: p.id };
+    for (const u of list) this.addMessage({ ...where, role: 'system', text: unsavedLine(u) });
   }
 
   /** read_skill, save_skill and delete_skill for reusable SKILL.md playbooks. */
   private skillTools(p: Project, t?: Task): ToolSpec[] {
     const where = { projectId: p.id, ...(t ? { taskId: t.id } : {}) };
     return this.skills.tools(p, (note) => this.addMessage({ ...where, role: 'system', text: note }));
+  }
+
+  private tidying = false;
+
+  /**
+   * The weekly clean-up of memory (memory-tidy.ts), one library at a time, looked at every hour. Quiet: it waits while
+   * that crew works or its AI is out of usage, and a failed one tries again the next day. Off in Memory, Recent changes.
+   */
+  async tidyMemory(now = Date.now()): Promise<number> {
+    if (this.tidying || this.data.settings?.memoryTidy === false || this.isDraining?.() || !this.data.projects.length) return 0;
+    // The shared library is read on the AI of whoever talked with you last.
+    const latest = [...this.data.projects].sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0))[0];
+    const runs = (owner: string) => this.data.projects.find((p) => p.id === owner) || latest;
+    const free = (p: Project) => !p.leadBusy && !this.usage?.limited(p.agent || 'claude');
+    const job = dueTidy(this.memory, [...this.data.projects.map((p) => p.id), SHARED_MEMORY].filter((o) => free(runs(o))), now);
+    if (!job) return 0;
+    const p = runs(job.owner);
+    this.tidying = true;
+    const abort = new AbortController();
+    const tooLong = setTimeout(() => abort.abort(), 15 * 60_000);
+    tooLong.unref();
+    try {
+      if (!(await this.canRun(p))) return 0;
+      const agent: AgentId = p.agent || 'claude';
+      let changes: unknown;
+      const res = await this.engine.run({
+        role: 'lead',
+        oneOff: true,
+        agent,
+        agentKey: await this.agents?.key(agent),
+        prompt: tidyPrompt(this.memory, job),
+        cwd: this.leadHome(p),
+        extraDirs: [],
+        model: p.model,
+        effort: 'low',
+        system: TIDY_SYSTEM,
+        tools: [tidyTool((c) => (changes = c))],
+        disallowedTools: [],
+        apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
+        canUseTool: async () => ({ allow: false, message: 'Only hand over the changes, with tidy_memory.' }),
+        mayStart: (own) => this.mayStart(p, own),
+        onText: () => {},
+        onStep: () => {},
+        onTokens: (sessionId, total) => this.usageLog.add(Date.now(), agent, p.id, undefined, turnUse(undefined, sessionId, total)),
+        signal: abort.signal,
+      });
+      if (!Array.isArray(changes)) throw new Error(res.error || 'it handed nothing back');
+      const n = applyTidy(this.memory, p, job, changes, 'Weekly clean-up');
+      this.memory.log.tidyDone(job.owner, now + TIDY_EVERY, job.files.map((f) => f.id));
+      return n;
+    } catch (e) {
+      console.error('[memory clean-up]', (e as Error).message);
+      this.memory.log.tidyDone(job.owner, now + TIDY_RETRY);
+      return 0;
+    } finally {
+      clearTimeout(tooLong);
+      this.tidying = false;
+    }
   }
 
   /** "Sort into files" on Memory: an agent groups the older notes into files. Its grouping waits for the owner. */
@@ -5439,8 +5547,7 @@ export class Orchestrator {
   }
 
   dropNote(id: string): void {
-    this.data.notes = this.data.notes.filter((x) => x.id !== id);
-    this.store.changed();
+    this.memory.removeByYou(id);
   }
 
   // ---------- images ----------
@@ -5708,7 +5815,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** You opened this task or its review. */
   seenTask(id: string): void {
     const t = this.store.task(id);
-    if (t.archived) this.store.restoreArchived(id);
+    if (t.archived) this.restoreArchived(id);
     t.seenAt = Date.now();
     this.store.changed();
   }
