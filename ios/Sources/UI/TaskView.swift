@@ -599,7 +599,7 @@ struct BackToLead: View {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.body.weight(.semibold))
                 // The arrow has air of its own on the right: 4pt less, so the face sits as far from it as from the count.
-                if let project { HeaderCat(project: project, size: 24).modifier(OpeningCat()).padding(.leading, -4) }
+                if let project { OpeningCat(face: HeaderCat(project: project, size: 24)).padding(.leading, -4) }
                 // What's new elsewhere in the project, after the face and not on top of it. One mark, so the title
                 // keeps its room: the count, or the yellow dot when nothing is new but another task needs you.
                 if count > 0 { UnreadBadge(count: count) } else if needs { NeedsDot() }

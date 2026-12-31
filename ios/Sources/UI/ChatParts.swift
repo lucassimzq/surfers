@@ -207,6 +207,9 @@ struct MessageList: View {
             }
             // Open at the latest message, as the Mac does.
             .onAppear {
+                // Drawn, it stays drawn. A chat of one or two messages draws without waiting, and its third one used to
+                // send it back to its shapes for a moment, with a new message box and the keyboard gone.
+                if !ready { ready = true }
                 if firstShown == nil, !messages.isEmpty { firstShown = messages[ChatWindow.split(messages)].id }
                 // Opened from Search: to the message picked, marked for a moment. Otherwise to the latest.
                 if let id = store.focusMessage, let at = messages.firstIndex(where: { $0.id == id }) {
@@ -2449,7 +2452,8 @@ struct SendingWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: store.sending(in: key).count) { old, new in if new > old { more() } }
+            // One that waits for the computer counts too, and is the same one when it goes.
+            .onChange(of: store.sending(in: key).count + store.waiting(in: key).count) { old, new in if new > old { more() } }
             .accessibilityHidden(true)
     }
 }
@@ -2516,7 +2520,7 @@ struct WaitingBubble: View {
                 .foregroundStyle(Theme.ink2)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 7)
-                .overlay { shape.strokeBorder(Theme.ink4, lineWidth: 1.5) }
+                .overlay { shape.strokeBorder(Theme.ink4, lineWidth: 1) }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)

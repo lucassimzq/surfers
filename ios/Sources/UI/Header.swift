@@ -79,7 +79,7 @@ struct NamePill<Lead: View>: View {
 
     private var named: some View {
         HStack(spacing: 7) {
-            if Lead.self != EmptyView.self { lead.modifier(OpeningCat()) }
+            if Lead.self != EmptyView.self { OpeningCat(face: lead) }
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
