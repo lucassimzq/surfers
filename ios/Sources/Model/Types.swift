@@ -1212,10 +1212,26 @@ struct QueuedPrompt: Decodable, Identifiable, Hashable {
 /// A message composed while the Mac was offline. Stored locally on the iPhone and auto-flushed on wake with idempotencyKey.
 struct OfflineOutboxItem: Codable, Identifiable, Hashable {
     let id: String
+    /// The crew member's chat, or the group's.
     let projectId: String
     var taskId: String?
     var text: String
     let createdAt: Double
+    /// In a group: the thread it answers, or nil for a new post.
+    var threadId: String? = nil
+    var groupId: String? = nil
+    /// The models you picked for the crew it mentions.
+    var models: [String: ModelPick]? = nil
+
+    /// The chat it stands in, as its draft's key.
+    var key: String { threadId.map { "th:" + $0 } ?? groupId.map { "g:" + $0 } ?? taskId.map { "t:" + $0 } ?? "p:" + projectId }
+
+    /// Where the Mac takes it.
+    var path: String {
+        if let threadId { return "/api/threads/\(threadId)/messages" }
+        if let groupId { return "/api/groups/\(groupId)/messages" }
+        return taskId.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(projectId)/messages"
+    }
 }
 
 /// An app-managed background shell job running or finished for a task.

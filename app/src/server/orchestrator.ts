@@ -5964,7 +5964,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   deleteGroup(id: string, opts?: { deleteCrew?: string[]; keepHidden?: boolean }): Promise<void> { return this.groups.deleteGroup(id, opts); }
   seenGroup(id: string): void { this.groups.seenGroup(id); }
   seenThread(id: string): void { this.groups.seenThread(id); }
-  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown): Thread { return this.groups.postInGroup(groupId, text, attachments, models); }
+  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown, key?: string): Thread {
+    const was = key && this.seenIdempotencyKey(key) ? this.data.messages.find((m) => m.idempotencyKey === key) : undefined;
+    const thread = was && this.threadList.find((t) => t.id === was.threadId);
+    return thread || this.groups.postInGroup(groupId, text, attachments, models, key);
+  }
   postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown, key?: string): Message {
     const was = key && this.seenIdempotencyKey(key) ? this.data.messages.find((m) => m.idempotencyKey === key) : undefined;
     return was || this.groups.postInThread(threadId, text, attachments, models, key);

@@ -47,7 +47,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
-        UILaunchScreen: {}
+        # The logo on the chat's own ground. The app's first picture is the same one, and the logo then goes to the
+        # cat at the top of your chat (Sources/UI/Opening.swift).
+        UILaunchScreen:
+          UIColorName: LaunchGround
+          UIImageName: LaunchLogo
+          UIImageRespectsSafeAreaInsets: false
         # Take photo in a chat's "+" menu.
         NSCameraUsageDescription: Take a photo to attach to your message.
         # Talk instead of type. The words are made on the phone, so there is no speech recognition permission to ask.

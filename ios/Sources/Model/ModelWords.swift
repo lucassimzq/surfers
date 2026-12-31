@@ -9,7 +9,7 @@ import Foundation
  */
 
 /// A model a bot can run: one of a connected AI's models, or the AI's own default (model "").
-struct ModelPick: Hashable {
+struct ModelPick: Hashable, Codable {
     let agent: String
     let model: String
     var effort: String? = nil

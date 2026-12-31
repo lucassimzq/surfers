@@ -9,6 +9,10 @@ import UIKit
 struct RootView: View {
     @Environment(AppStore.self) private var store
 
+    @State private var opening = true
+
+    init() { Opening.shared.begin() }
+
     private enum Stage { case signIn, waiting, refused, notify, setUpMac, home }
 
     private var stage: Stage {
@@ -37,6 +41,8 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: stage)
+        // The logo iOS showed while the app started, on its way to your chat (Opening.swift).
+        .overlay { if opening { OpeningLayer(home: stage == .home) { opening = false } } }
         .modifier(ApproveHost())
         // The Mac's QR code, through the relay's page. Only surfers://join: sign-in callbacks on the same scheme belong
         // to the sign-in sheet. Already signed in, the link is ignored.

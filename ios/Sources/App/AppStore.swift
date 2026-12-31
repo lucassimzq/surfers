@@ -87,6 +87,8 @@ final class AppStore {
     var modelTaps: [String: [String: ModelPick]] = [:]
     /// Messages composed while the Mac was offline. Persisted locally and auto-flushed in FIFO order when the Mac wakes.
     var outbox: [OfflineOutboxItem] = []
+    /// Those on their way to the Mac right now: the chat shows them as sent (Sending), no longer as waiting.
+    private(set) var outboxGoing: Set<String> = []
     @ObservationIgnored private var flushingOutbox = false
     private static let outboxKey = "surfers.offlineOutbox"
     /// A message Search picked: the chat that shows it scrolls there and marks it for a moment, then clears this.
@@ -1248,7 +1250,8 @@ final class AppStore {
 
     /// A message the box let go of before the Mac had it, kept on disk until the send ends: if iOS kills the app
     /// meanwhile, it isn't lost. Next launch it goes in the outbox, with the same idempotency key so the Mac takes it
-    /// once even if the first try got there; in a group or thread, where there is no outbox, it goes back in the box.
+    /// once even if the first try got there; in a group or thread, where an older Mac could take it twice, it goes back
+    /// in the box.
     struct InFlight: Codable, Equatable {
         let id: String
         let draftKey: String
@@ -1331,14 +1334,21 @@ final class AppStore {
     }
 
     func outboxItems(projectId: String, taskId: String? = nil) -> [OfflineOutboxItem] {
-        outbox.filter { $0.projectId == projectId && $0.taskId == taskId }
+        outbox.filter { $0.projectId == projectId && $0.taskId == taskId && $0.groupId == nil }
+    }
+
+    /// What waits for the Mac in one chat ("p:", "t:", "th:" or "g:" key), in the order it goes.
+    func waiting(in key: String) -> [OfflineOutboxItem] {
+        guard !outbox.isEmpty else { return [] }
+        return outbox.filter { $0.key == key && !outboxGoing.contains($0.id) }
     }
 
     /// `id`: the send's idempotency key when it was already tried, so the Mac takes it once.
-    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString) {
+    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString, threadId: String? = nil, groupId: String? = nil, models: [String: ModelPick] = [:]) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !outbox.contains(where: { $0.id == id }) else { return }
-        outbox.append(OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000))
+        let item = OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000, threadId: threadId, groupId: groupId, models: models.isEmpty ? nil : models)
+        Motion.flows { outbox.append(item) }
         saveOutbox()
     }
 
@@ -1384,18 +1394,30 @@ final class AppStore {
         guard !flushingOutbox, reach == .live, let api, !outbox.isEmpty else { return }
         flushingOutbox = true
         defer { flushingOutbox = false }
+        var rows: [String] = []
         for item in outbox {
-            let path = item.taskId.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(item.projectId)/messages"
+            // Its outline fills in: from here on it is a message on its way, like any other.
+            var row: String?
+            Motion.flows {
+                outboxGoing.insert(item.id)
+                row = beginSending(item.text, files: [], in: item.key)
+            }
+            defer { outboxGoing.remove(item.id) }
+            var body: [String: Any] = ["text": item.text, "idempotencyKey": item.id]
+            if let models = item.models { body["models"] = models.mapValues(\.json) }
             do {
-                try await api.send("POST", path, body: ["text": item.text, "idempotencyKey": item.id])
+                try await api.send("POST", item.path, body: body)
                 outbox.removeAll { $0.id == item.id }
                 saveOutbox()
+                if let row { rows.append(row) }
             } catch {
                 // Stop on offline/network error so order is preserved; retry next time the Mac wakes.
+                if let row { Motion.flows { notSent(row) } }
                 break
             }
         }
         await load()
+        sending.removeAll { rows.contains($0.id) }
     }
 
     /// Schedules a prompt on the Mac: at a time, after another task finishes, or saved paused.
@@ -1739,8 +1761,13 @@ final class AppStore {
 
     /// Posts in a group: every message starts a thread. Returns the new thread's id, to open it.
     func post(in group: ChatGroup, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:]) async -> String? {
+        let key = sendKeys.removeValue(forKey: "g:" + group.id) ?? UUID().uuidString
+        if reach != .live, files.isEmpty {
+            enqueueOffline(projectId: group.id, taskId: nil, text: text, id: key, groupId: group.id, models: models)
+            return ""
+        }
         var made: GroupThread?
-        var body: [String: Any] = ["text": text, "attachments": files.map(\.json)]
+        var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if !models.isEmpty { body["models"] = models.mapValues(\.json) }
         await run { made = try await $0.call("POST", "/api/groups/\(group.id)/messages", body: body) }
         if made != nil { await load() }
@@ -1749,10 +1776,21 @@ final class AppStore {
 
     @discardableResult
     func reply(in thread: GroupThread, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:], idempotencyKey: String? = nil) async -> Bool {
-        var body: [String: Any] = ["text": text, "attachments": files.map(\.json)]
-        if let idempotencyKey { body["idempotencyKey"] = idempotencyKey }
+        let key = idempotencyKey ?? sendKeys.removeValue(forKey: "th:" + thread.id) ?? UUID().uuidString
+        func wait() -> Bool {
+            enqueueOffline(projectId: thread.groupId, taskId: nil, text: text, id: key, threadId: thread.id, groupId: thread.groupId, models: models)
+            return true
+        }
+        if reach != .live, files.isEmpty { return wait() }
+        var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if !models.isEmpty { body["models"] = models.mapValues(\.json) }
-        return await run { try await $0.send("POST", "/api/threads/\(thread.id)/messages", body: body) }
+        let ok = await run { try await $0.send("POST", "/api/threads/\(thread.id)/messages", body: body) }
+        // The connection went during the send: the Mac takes a thread's message once, by its key.
+        if !ok, reach != .live, files.isEmpty {
+            notice = nil
+            return wait()
+        }
+        return ok
     }
 
     /// The taps to send with a draft: only for the bots its text @mentions, since the row shows only those.

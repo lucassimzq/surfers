@@ -15,7 +15,8 @@ struct SideButton: View {
 
     var body: some View {
         // It stays while the name at the top says who it is (Arrival): two things changing at once read as a jump.
-        let news = store.newsElsewhere(than: chat)
+        // Opening the app, the mark comes last: after the chat, and after the logo has landed on its cat.
+        let news = Opening.shared.on ? SideNews() : store.newsElsewhere(than: chat)
         HStack(spacing: 0) {
             Menu {
                 RecentRows(open: chat)
