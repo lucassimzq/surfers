@@ -11,6 +11,7 @@ export const MENU_KEYS: Record<string, Keys> = {
   new: { key: 'n', code: 'KeyN' },
   'new-group': { key: 'n', code: 'KeyN', shift: true },
   attach: { key: 'u', code: 'KeyU' },
+  talk: { key: 'd', code: 'KeyD' },
   find: { key: 'f', code: 'KeyF' },
   search: { key: 'k', code: 'KeyK' },
   side: { key: '\\', code: 'Backslash' },

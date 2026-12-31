@@ -9,6 +9,7 @@ import { api } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
 import { AccountsSection, GitAccounts } from './dialogs';
+import { askTalk, deleteNames, getNames, stopNames, talkSettings, useTalk } from './talk';
 import { Cap, Info, PickRow, RowName, SetRow, SwitchRow } from './set-row';
 import { ImageMakersSettings } from './image-makers';
 import { UsageSettings } from './usage-settings';
@@ -171,6 +172,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       )}
+      <TalkSettings />
       {!remote && (
         <div>
           <Cap>Surfers</Cap>
@@ -179,6 +181,42 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
         </div>
       )}
     </>
+  );
+}
+
+/** Talk instead of type (talk.ts). Kept on this Mac, and only there where it can listen. */
+function TalkSettings() {
+  const t = useTalk();
+  useEffect(() => askTalk(), []);
+  if (!t.can) return null;
+  const { have, pct } = t.names;
+  const getting = pct !== undefined;
+  const fix = talkSettings.fix();
+  return (
+    <div data-talk-settings>
+      <Cap info="Press the microphone in the message box, or ⌘D. Hold either to talk only while you hold. What you say turns into words on this Mac: no sound is saved, and none leaves it.">Talk instead of type</Cap>
+      <div className="group">
+        <PickRow
+          title="Language you speak"
+          value={talkSettings.lang() || t.lang}
+          options={t.langs.map((l) => ({ id: l.id, label: l.name }))}
+          onPick={talkSettings.setLang}
+        />
+        {have ? (
+          <>
+            <SwitchRow title="Get names right when I stop" info="A second look at what you said, with your crew, projects and names from the chat in mind. It takes about a second." on={fix} onSet={async (v) => (talkSettings.setFix(v), true)} />
+            <SetRow title="File for names" help="574 MB on this Mac">
+              <button className="btn quiet small" onClick={() => confirmFirst({ title: 'Delete the file for names?', body: 'You can still talk. Names like Tauri and Redis come out wrong more often. Get it again any time.', action: 'Delete', run: async () => deleteNames() })}>Delete</button>
+            </SetRow>
+          </>
+        ) : (
+          <SetRow title="Get names right when I stop" help={getting ? `Downloading, ${pct}% of 574 MB` : 'Needs a 574 MB file, once. It stays on this Mac.'} info="A second look at what you said, with your crew, projects and names from the chat in mind. It takes about a second.">
+            {getting ? <button className="btn quiet small" onClick={stopNames}>Stop</button> : <button className="btn quiet small" onClick={getNames}>Get it</button>}
+          </SetRow>
+        )}
+        <SwitchRow title="Send when I say “send it”" info="Only when they are the last words and you go quiet. They don’t go in the message." on={talkSettings.voice()} onSet={async (v) => (talkSettings.setVoice(v), true)} />
+      </div>
+    </div>
   );
 }
 

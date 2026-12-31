@@ -1,0 +1,8 @@
+{
+  "identifier": "talk",
+  "description": "Talk instead of type: the window's own page asks the shell to listen, on a Mac (src/talk.rs). Pages in frames can't reach this.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-talk"]
+}

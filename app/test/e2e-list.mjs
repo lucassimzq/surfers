@@ -39,6 +39,7 @@ export const E2E = {
   'join-wait': { covers: ['ui/sign-in.tsx', 'ui/devices-settings.tsx', 'shared/join-wait.ts', 'server/relay-link.ts'], needs: 'relay' },
   lifecycle: { covers: ['ui/task-cards.tsx', 'ui/task-prs.tsx', 'ui/task-report.tsx', 'shared/next-steps.ts', 'shared/task-meta.ts'] },
   'live-reply': { covers: ['ui/working.tsx', 'ui/live-text.ts', 'ui/state-apply.ts'] },
+  talk: { covers: ['ui/talk.ts', 'ui/talk-bar.tsx', 'ui/editor.tsx', 'shared/said.ts'] },
   'talk-while': { covers: ['ui/app-sent.tsx', 'ui/ui.tsx', 'shared/live.ts', 'server/live-chats.ts'] },
   'job-reports': { covers: ['ui/app-sent.tsx', 'ui/runs.tsx', 'shared/app-sent.ts'] },
   'local-models': { covers: ['ui/image-makers.tsx'] },

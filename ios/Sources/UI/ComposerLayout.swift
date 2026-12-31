@@ -47,6 +47,8 @@ final class ComposerSizer {
         var short: Bool
         /// Text size: the same words are taller and wrap sooner.
         var type: DynamicTypeSize
+        /// It listens: its controls have the row under the words, however few those are.
+        var talking = false
     }
 
     /// The last box's width, so a chat that opens with a long draft is right from its first frame.
@@ -75,7 +77,7 @@ final class ComposerSizer {
         twin.attributedText = ComposerText.painted(ask.text, names: ask.names)
         let line = UIFont.preferredFont(forTextStyle: .body).lineHeight
         let one = line * 1.5 + ComposerText.inset * 2
-        let wide = !ask.text.isEmpty && height(max(1, ask.beside - (wasWide ? ComposerShape.slack : 0))) > one
+        let wide = ask.talking || !ask.text.isEmpty && height(max(1, ask.beside - (wasWide ? ComposerShape.slack : 0))) > one
         let width = max(1, wide ? ask.box - ComposerShape.side * 2 : ask.beside)
         let most = ceil(line * ComposerShape.most(line: line, short: ask.short)) + ComposerText.inset * 2
         shape = ComposerShape(wide: wide, text: CGSize(width: width, height: min(height(width), most)))
@@ -88,7 +90,7 @@ final class ComposerSizer {
     }
 }
 
-/// Places "+", the words and Send, always the same three views, so the keyboard, the caret and an open menu stay as
+/// Places "+", the words and Send (and between the buttons, while it listens, how loud it is), always the same views, so the keyboard, the caret and an open menu stay as
 /// they are while the box changes shape. The buttons keep their place in the box's bottom corners.
 struct ComposerLayout: Layout {
     let shape: ComposerShape
@@ -108,6 +110,12 @@ struct ComposerLayout: Layout {
         let x = shape.wide || lead.width == 0 ? ComposerShape.side : lead.width + ComposerShape.gap
         let y = shape.wide ? 0 : (b.height - shape.text.height) / 2
         subviews[1].place(at: CGPoint(x: b.minX + x, y: b.minY + y), anchor: .topLeading, proposal: ProposedViewSize(shape.text))
+        if subviews.count > 3 {
+            let from = b.minX + lead.width, room = b.width - lead.width - trail.width
+            // Too little room with very large text: out of the way, not over the buttons.
+            let size = subviews[3].sizeThatFits(.unspecified)
+            subviews[3].place(at: CGPoint(x: size.width <= room ? from : b.minX - 1000, y: middle), anchor: .leading, proposal: .unspecified)
+        }
     }
 }
 

@@ -61,7 +61,7 @@ final class AppStore {
         say(Notice(text: text, undo: undo))
     }
 
-    private func say(_ notice: Notice?) {
+    func say(_ notice: Notice?) {
         shown = notice
         guard let notice else { return }
         if notice.kind == .error { UINotificationFeedbackGenerator().notificationOccurred(.error) }

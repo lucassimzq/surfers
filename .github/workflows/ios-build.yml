@@ -8,6 +8,8 @@ on:
   pull_request:
     paths:
       - 'ios/**'
+      - 'app/src-tauri/talk/Listen.swift'
+      - 'app/test/fixtures/said.json'
       - '.github/workflows/ios-build.yml'
 
 permissions:

@@ -19,6 +19,10 @@ import { lastSent, rememberSent } from './last-sent';
 import { getActiveRemote, scoped } from './active-remote';
 import { cmd, keys } from './platform';
 import { POP, holdKeyboard } from './pops';
+import { useEscape } from './escape';
+import { cancel as cancelTalk, knownNames, left, sendFrom, talkIn, touched, useTalk, type TalkBox } from './talk';
+import { CancelTalk, MicButton, TalkBar, TalkButtons, TalkNote } from './talk-bar';
+import { fit } from '../shared/said';
 import { mentionsIn } from '../shared/groups';
 import { REACTIONS } from '../shared/reactions';
 import { api } from './api';
@@ -1040,6 +1044,8 @@ function measureComposerExpand(
   room: Room,
 ): boolean {
   const rowW = rowEl?.clientWidth || 0;
+  // No room for the model and the microphone both (a wide sidebar and a thread open): ⌘D still listens.
+  rowEl?.toggleAttribute('data-tight', rowW > 0 && rowW < 260);
   if ((!text && !hasFiles) || room.chat !== chat || room.row !== rowW) Object.assign(room, { chat, row: rowW, least: Infinity });
   if (rowW > 0) room.least = Math.min(room.least, rowW - (hasPlus ? 34 : 0) - buttonsWidth(rightSlotEl) - 16);
   if (text.includes('\n')) return true;
@@ -1163,6 +1169,13 @@ export function Composer({
     else pickMention(l[Math.min(h, l.length - 1)]);
     return true;
   };
+  // Talk instead of type (talk.ts). What it does belongs to this draft, also once the box shows another.
+  const talk = useTalk();
+  const talking = talk.key === draftKey && talk.phase !== 'off' ? talk.phase : null;
+  const tb = useMemo(() => ({ key: draftKey } as TalkBox), [draftKey]);
+  const here = useRef(tb);
+  here.current = tb;
+  const saidText = useRef(new Map<number, string>());
   const setText = (f: string | ((t: string) => string)) => setDraft(draftKey, (d) => ({ ...d, text: typeof f === 'function' ? f(d.text) : f }));
   const ref = useRef<RichBoxHandle>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -1190,7 +1203,7 @@ export function Composer({
   const menuRef = useRef(false);
   menuRef.current = !!plusAt || modelOpen || !!tagOpen || (!!mq && mlist.length > 0);
   const room = useRef<Room>({ chat: '', row: 0, least: Infinity });
-  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, files.length > 0, expanded, draftKey, room.current);
+  const isExpanded = () => !!talking || measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, files.length > 0, expanded, draftKey, room.current);
   // After anything that can change the box's size, before the paint: pick the layout, then move to it (box-motion.ts).
   // Another chat's draft, the first draw and Reduce motion are there at once.
   const under = [...hints, ...named.map((b) => b.id + b.model)].join('\n');
@@ -1208,7 +1221,7 @@ export function Composer({
     }
     motion.current.sync(!l.snap && !reduced());
     l.snap = false;
-  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under]);
+  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under, talking, talk.can]);
   // The box changed size without a draw: an empty line in the text, or (at once) the window or a panel changing its
   // width, the editor or a font arriving.
   const reshape = useRef((_animate: boolean) => {});
@@ -1278,7 +1291,12 @@ export function Composer({
   const ready = files.filter((f) => f.state === 'ready');
   const canSend = !disabled && !uploading && (!!text.trim() || ready.length > 0);
   const send = async (withoutFailed = false, later = false) => {
-    if (!canSend) return;
+    // As it stands now: the last words you said may have come in since this was drawn.
+    const before = getDraft(draftKey);
+    const { files } = before;
+    const t = before.text.trim();
+    const ready = files.filter((f) => f.state === 'ready');
+    if (disabled || files.some((f) => f.state === 'uploading') || (!t && !ready.length)) return;
     // A file that didn't attach would be left out without a word: ask first.
     const failed = files.filter((f) => f.state === 'failed');
     if (failed.length && !withoutFailed) {
@@ -1296,10 +1314,8 @@ export function Composer({
         run: async () => void send(true, later),
       });
     }
-    const before = getDraft(draftKey);
-    const t = text.trim();
     if (t) rememberSent(draftKey, t);
-    liftFrom(t ? box.current : null);
+    liftFrom(t && here.current === tb ? box.current : null);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     // The bubble of what you send draws your pictures from their local copies, there from its first frame.
     for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);
@@ -1311,6 +1327,41 @@ export function Composer({
       throw e;
     }
   };
+  const editor = () => (here.current === tb ? ref.current?.said : undefined);
+  /** The words of one press, in a draft that isn't on screen any more. */
+  const swapSaid = (id: number, words: string) => {
+    const was = saidText.current.get(id);
+    const d = getDraft(draftKey).text;
+    const i = was ? d.lastIndexOf(was) : -1;
+    if (!was || i < 0) return;
+    const now = fit(d.slice(0, i), words, d.slice(i + was.length), knownNames());
+    saidText.current.set(id, now);
+    setText(d.slice(0, i) + now + d.slice(i + was.length));
+  };
+  const keepSaid = (id: number, words: string | null | undefined) => void (words != null && saidText.current.set(id, words));
+  Object.assign(tb, {
+    el: () => (here.current === tb ? box.current : null),
+    begin: (id) => editor()?.begin(id),
+    write: (id, words, sure) => keepSaid(id, editor()?.write(id, words, sure, knownNames())),
+    finish: (id, words) => (editor() ? keepSaid(id, editor()!.finish(id, words, knownNames())) : swapSaid(id, words)),
+    better: (id, words, atOnce) => (editor() ? editor()!.better(id, words, knownNames(), atOnce) : swapSaid(id, words)),
+    cancel: (origin, edited) => {
+      const was = getDraft(draftKey).text;
+      if (edited) editor()?.remove();
+      else editor()?.forget(), setText(origin);
+      if (was === getDraft(draftKey).text) return null;
+      requestAnimationFrame(() => here.current === tb && ref.current?.focusEnd());
+      return was;
+    },
+    forget: () => editor()?.forget(),
+    text: () => getDraft(draftKey).text,
+    put: setText,
+    send: () => void send(),
+  } satisfies Omit<TalkBox, 'key'>);
+  // A box without a + (a note) has no room for the controls, so ⌘D leaves it alone.
+  useLayoutEffect(() => (hasPlus ? talkIn(tb) : undefined), [tb, hasPlus]);
+  useLayoutEffect(() => () => (left(tb), ref.current?.said.forget()), [tb]);
+  useEscape(!!talking, () => cancelTalk());
   const pickFiles = () => picker.current?.click();
   // ⌘U attaches, from this box or anywhere in its column while the box has the keyboard.
   useEffect(() => {
@@ -1353,7 +1404,9 @@ export function Composer({
       }}
       onChange={setText}
       onReshape={() => reshape.current(true)}
-      onSend={() => void send()}
+      onSend={() => sendFrom(tb)}
+      hint={talking ? { opening: 'Starting…', on: 'Listening…', paused: 'Paused' }[talking] : undefined}
+      onTouched={() => touched(tb)}
       mentionNames={mentions?.map((b) => b.name)}
       onMention={mentions ? (q) => (setMq(q), q?.query !== mq?.query && setMhi(0)) : undefined}
       onMentionKey={onMentionKey}
@@ -1513,7 +1566,7 @@ export function Composer({
       )}
     </div>
   );
-  const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
+  const showStop = !!busy && !!onStop && !disabled && !uploading && !talking && !text.trim() && ready.length === 0;
   // The arrow and Stop take each other's place with a small pop, only when one follows the other in front of you.
   const face = useRef({ chat: draftKey, stop: showStop, turned: false });
   if (face.current.chat !== draftKey) face.current = { chat: draftKey, stop: showStop, turned: false };
@@ -1527,15 +1580,15 @@ export function Composer({
   ) : (
     <>
       {/* Still running while you type: Stop stays in reach, quieter, beside Send (as on the iPhone). */}
-      {!!busy && !!onStop && !disabled && (
+      {!!busy && !!onStop && !disabled && !talking && (
         <button type="button" className="send is-stop quiet" aria-label="Stop" data-tip="Stop" onClick={onStop}>
           <Icon name="stop" size={20} />
         </button>
       )}
-      {onLater && canSend && (
+      {onLater && canSend && !talking && (
         <button type="button" className="btn small quiet send-later" data-tip="Send when the work is done" onClick={() => void send(false, true)}>After this</button>
       )}
-      <button className={'send' + turned} aria-label={busy && !live ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
+      <button className={'send' + turned} aria-label={busy && !live ? 'Queue next' : 'Send'} aria-busy={talk.sending === draftKey || undefined} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => sendFrom(tb)}>
         <Icon name="up" size={16} sw={1.9} />
       </button>
     </>
@@ -1553,6 +1606,7 @@ export function Composer({
   return (
     <>
       {next?.limit?.(() => (setPlusAt(null), setModelOpen(true)))}
+      {talk.note?.key === draftKey && <TalkNote note={talk.note} box={tb} />}
       <div
         ref={box}
         className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
@@ -1581,12 +1635,14 @@ export function Composer({
             }}
           />
           <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-            {plus && <div className="composer-plus">{plus}</div>}
+            {plus && <div className="composer-plus">{talking ? <CancelTalk /> : plus}</div>}
             <div ref={inputSlotRef} className="composer-input">{input}</div>
             <div ref={sendSlotRef} className="composer-send">
-              {modelControl}
+              {talking ? <TalkButtons box={tb} phase={talking} /> : modelControl}
+              {!talking && talk.can && hasPlus && <MicButton box={tb} disabled={disabled} />}
               {sendButton}
             </div>
+            {talking && <TalkBar phase={talking} />}
           </div>
           {hints.length > 0 && (
             <div className="composer-to" aria-live="polite">

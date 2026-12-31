@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The microphone, for Talk instead of type: on the app (macOS asks for it in the app's name) and on the program inside it
+     that listens (see scripts/sign-macos.sh). Without it macOS refuses the microphone to a notarized app without asking. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>

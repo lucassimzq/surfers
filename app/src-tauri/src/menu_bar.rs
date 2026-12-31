@@ -20,7 +20,7 @@ const FILE: &[Row] = &[
     None,
     Some(("close", "Close", "Cmd+W")),
 ];
-const EDIT: &[Row] = &[None, Some(("find", "Find in This Chat…", "Cmd+F")), Some(("search", "Search…", "Cmd+K"))];
+const EDIT: &[Row] = &[None, Some(("talk", "Talk", "Cmd+D")), Some(("find", "Find in This Chat…", "Cmd+F")), Some(("search", "Search…", "Cmd+K"))];
 const VIEW: &[Row] = &[
     Some(("side", "Show or Hide Sidebar", "Cmd+Backslash")),
     Some(("work", "Show or Hide Work", "Alt+Cmd+1")),
