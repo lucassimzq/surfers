@@ -65,6 +65,9 @@ export function boxOpened(el: HTMLElement, focus: () => void): () => void {
   };
 }
 
+/** The message box of the chat in front, for a shortcut that acts on it (⌘D). */
+export const openBox = (): HTMLElement | undefined => current()?.el;
+
 /** Puts the keyboard in the open chat's box, when nothing else should keep it. */
 export function focusOpenBox(): boolean {
   const b = current();

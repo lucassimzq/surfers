@@ -17,6 +17,7 @@ import { watchPops } from './pops';
 import { watchLists } from './lists';
 import { watchPageKeys } from './page-keys';
 import { startMenuBar } from './menu-bar';
+import { startTalk } from './talk';
 import { startMac } from './mac';
 
 // Styles that only fit a Mac window (room for the traffic lights) are undone under this class elsewhere.
@@ -34,6 +35,7 @@ watchPops();
 watchLists();
 watchPageKeys();
 startMenuBar();
+startTalk();
 startMac();
 
 createRoot(document.getElementById('root')!).render(

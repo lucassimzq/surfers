@@ -32,8 +32,11 @@ echo "Signed $COUNT native files in the server's packages" >&2
 # fetch later (signed by someone else, or not at all) still load.
 # Node sits in its own helper app (see node-helper.sh); signing the helper signs Node and seals its Info.plist.
 sign --entitlements "$DIR/node.entitlements" "$APP/Contents/Frameworks/Surfers Helper.app" >/dev/null
+# What listens when you talk instead of type, and its library. The microphone is allowed on it and on the app.
+sign "$APP/Contents/Frameworks/whisper.framework" >/dev/null
+sign --entitlements "$DIR/talk.entitlements" "$APP/Contents/Helpers/surfers-talk" >/dev/null
 # The shell, which seals the bundle (Info.plist, resources and everything signed above).
-sign "$APP" >/dev/null
+sign --entitlements "$DIR/talk.entitlements" "$APP" >/dev/null
 
 codesign --verify --deep --strict "$APP"
 echo "Signed: $APP" >&2

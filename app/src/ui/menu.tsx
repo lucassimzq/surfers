@@ -101,7 +101,8 @@ export function closeMenus() {
 
 // ---------- toasts ----------
 
-export type ToastOpts = { error?: boolean; undo?: () => void; gone?: () => void };
+/** `act`: the button does something other than undo, and says so. */
+export type ToastOpts = { error?: boolean; undo?: () => void; act?: string; gone?: () => void };
 type Toaster = { show: (text: string, o?: ToastOpts) => number; close: (id: number) => void };
 let toaster: Toaster = { show: () => 0, close: () => undefined };
 /** The app's root hands over its toasts here, so any screen can show one. */
@@ -110,6 +111,10 @@ export function setToaster(t: Toaster) {
 }
 export function toast(text: string) {
   toaster.show(text);
+}
+/** Something happened to a chat you are not in: one button takes you there. */
+export function toastGo(text: string, act: string, go: () => void) {
+  toaster.show(text, { undo: go, act });
 }
 /** A failure: red, stays until closed, and its words can be selected and copied. */
 export function toastError(text: string) {

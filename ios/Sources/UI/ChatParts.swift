@@ -1954,7 +1954,29 @@ struct Composer: View {
     private func shape(_ text: String, buttons: CGFloat) -> ComposerShape {
         let lead = projectId == nil ? ComposerShape.side : RoundIcon.target + ComposerShape.gap
         return sizer.shape(.init(chat: draftKey, text: text, names: Groups.tagNames(mentions.map(\.name)), box: boxWidth,
-                                 beside: boxWidth - lead - buttons, short: tall == .compact, type: typeSize))
+                                 beside: boxWidth - lead - buttons, short: tall == .compact, type: typeSize, talking: talking))
+    }
+
+    /// Talk instead of type (Talk.swift): this box listens, or is paused in the middle of it.
+    private var talk: Talk { .shared }
+    private var talking: Bool { talk.key == draftKey }
+    private var talkBox: Talk.Box {
+        let key = draftKey, store = store, sizer = sizer
+        return Talk.Box(
+            key: key,
+            text: { store.drafts[key] ?? "" },
+            put: { new in
+                var moves = Transaction()
+                moves.boxMoves = true
+                withTransaction(moves) { store.drafts[key] = new.isEmpty ? nil : new }
+            },
+            caret: { (sizer.typeHere as? UITextView)?.selectedRange },
+            moveCaret: { moveCaret = $0 },
+            shows: { Talk.shows(sizer.typeHere) },
+            names: store.projects.map(\.name) + store.live.groups.map(\.name),
+            say: { store.say($0) },
+            owner: sizer
+        )
     }
 
     /// The quieter Stop beside Send while you type.
@@ -2040,7 +2062,8 @@ struct Composer: View {
         let ready = (typed || !attached.isEmpty) && !uploading && !sending
         let showStop = busy && onStop != nil && !typed && attached.isEmpty && !uploading && !sending
         let failed = AttachGate.failed(files)
-        let buttons = RoundIcon.target + (busy && onStop != nil && !showStop ? Self.quietStop : 0)
+        let mic = projectId != nil && talk.can
+        let buttons = RoundIcon.target + (busy && onStop != nil && !showStop ? Self.quietStop : 0) + (mic ? RoundIcon.target : 0)
         let shape = self.shape(store.drafts[draftKey] ?? "", buttons: buttons)
         let text = Binding(get: { store.drafts[draftKey] ?? "" }, set: { new in
             var change = Transaction()
@@ -2052,7 +2075,8 @@ struct Composer: View {
             if !mentions.isEmpty && !mentionModels.isEmpty {
                 ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
             }
-            if ready, onAfter != nil {
+            if let note = talk.note, note.key == draftKey { TalkNote(note: note.what) { talk.start(talkBox) }.transition(.opacity) }
+            if ready, onAfter != nil, !talking {
                 HStack {
                     Spacer(minLength: 0)
                     Button("After this") { go(.after) }
@@ -2068,6 +2092,9 @@ struct Composer: View {
         .padding(.top, 6)
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .medium), trigger: stops)
+        .task { await talk.ready() }
+        .onDisappear { talk.left(draftKey, sizer) }
+        .onChange(of: draftKey) { was, _ in talk.left(was, sizer) }
         .onChange(of: busy) { if !busy { stopping = false } }
         .confirmationDialog(AttachGate.question(max(failed, 1)), isPresented: $askingFailed, titleVisibility: .visible) {
             if let projectId, AttachGate.canRetry(files) {
@@ -2097,12 +2124,21 @@ struct Composer: View {
         }
     }
 
+    /// What the empty box says.
+    private var hint: String {
+        if stopping { return "Stopping…" }
+        guard talking else { return placeholder }
+        return talk.phase == .paused ? "Paused" : talk.phase == .opening ? "Starting…" : "Listening…"
+    }
+
     private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool, shape: ComposerShape) -> some View {
         VStack(spacing: 0) {
             PendingFilesRow(draftKey: draftKey, projectId: projectId)
             ComposerLayout(shape: shape) {
                 HStack(spacing: 0) {
-                    if let projectId {
+                    if talking {
+                        TalkCancel().transition(.identity)
+                    } else if let projectId {
                         AttachButton(
                             draftKey: draftKey,
                             projectId: projectId,
@@ -2112,7 +2148,7 @@ struct Composer: View {
                     }
                 }
                 ComposerText(
-                    placeholder: stopping ? "Stopping…" : placeholder,
+                    placeholder: hint,
                     text: text,
                     onFiles: projectId.map { project in
                         { picked in store.attach(reading: picked, to: draftKey, project: project) }
@@ -2121,14 +2157,17 @@ struct Composer: View {
                         { pasted in store.attach([Pick.pastedText(pasted)], to: draftKey, project: project) }
                     },
                     caret: mentions.isEmpty ? nil : $caret,
-                    moveCaret: mentions.isEmpty ? nil : $moveCaret,
+                    moveCaret: $moveCaret,
                     mentionNames: Groups.tagNames(mentions.map(\.name)),
                     size: shape.text,
-                    sizer: sizer
+                    sizer: sizer,
+                    quiet: talking ? talk.quiet : nil,
+                    // Typing takes over: the microphone waits, so what you say to someone else doesn't end up in it.
+                    onEditing: { if talking { talk.pause() } }
                 )
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
-                        Text(stopping ? "Stopping…" : placeholder)
+                        Text(hint)
                             .foregroundStyle(Color(uiColor: .placeholderText))
                             .lineLimit(1)
                             .padding(.top, ComposerText.inset)
@@ -2139,7 +2178,14 @@ struct Composer: View {
                     }
                 }
                 HStack(spacing: 0) {
-                    if showStop {
+                    if projectId != nil, talk.can {
+                        if talking, !talk.held {
+                            TalkControls(box: { talkBox }).transition(.identity)
+                        } else {
+                            TalkButton(box: { talkBox }).transition(.identity)
+                        }
+                    }
+                    if showStop, !talking {
                         Button(action: stop) {
                             RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.ink, tint: Theme.onInk)
                         }
@@ -2149,7 +2195,7 @@ struct Composer: View {
                         .transition(.identity)
                     } else {
                         // Still running while you type: Stop stays in reach, quieter, beside Send.
-                        if busy, onStop != nil {
+                        if busy, onStop != nil, !talking {
                             Button(action: stop) {
                                 RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.hover, tint: Theme.ink)
                                     .frame(width: Self.quietStop)
@@ -2160,7 +2206,9 @@ struct Composer: View {
                             .transition(.identity)
                         }
                         Button {
-                            go(.now)
+                            guard talking else { return go(.now) }
+                            // The last words are still on their way.
+                            Task { await talk.finish(); go(.now) }
                         } label: {
                             RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                         }
@@ -2196,7 +2244,9 @@ struct Composer: View {
                         .transition(.identity)
                     }
                 }
+                if talking { TalkBar().transition(.opacity) }
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: talk.turns)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 guard width > 0 else { return }
                 ComposerSizer.lastBox = width
@@ -2251,7 +2301,7 @@ struct RoundIcon: View {
             // A call on its way (Stopping…): the system's spinner, which sits on its frame's centre.
             ProgressView().controlSize(.small).tint(tint)
         default:
-            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic
+            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic, pause
         }
     }
 }

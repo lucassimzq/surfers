@@ -17,6 +17,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # Talk instead of type: the listening is one file, shared with the Mac's helper.
+      - path: ../app/src-tauri/talk/Listen.swift
+        group: Shared
     dependencies:
       - target: NotifyExtension
       - target: ShareExtension
@@ -47,6 +50,8 @@ targets:
         UILaunchScreen: {}
         # Take photo in a chat's "+" menu.
         NSCameraUsageDescription: Take a photo to attach to your message.
+        # Talk instead of type. The words are made on the phone, so there is no speech recognition permission to ask.
+        NSMicrophoneUsageDescription: What you say turns into words on this iPhone. No sound is saved or sent.
         # Pacifico (OFL, Sources/Fonts/Pacifico-OFL.txt): the "Surfers" in the welcome motto.
         UIAppFonts:
           - Pacifico-Regular.ttf

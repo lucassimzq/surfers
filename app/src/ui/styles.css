@@ -535,6 +535,25 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .model-chip.tone-close .mchip-ring .ar { stroke: var(--wait); }
 .model-chip.tone-limit .mchip-ring .ar { stroke: var(--del); }
 .composer .model-pop { position: absolute; right: 0; left: auto; top: auto; bottom: calc(100% + 8px); width: min(380px, 100%); max-height: min(560px, 70vh); overflow-y: auto; z-index: 10; transform-origin: bottom right; animation: rise-up var(--d2) var(--e-out); }
+/* Talk instead of type (talk-bar.tsx): while the box listens, how loud it is and for how long, in the row under the words. */
+.talkbar { grid-column: 2; grid-row: 2; align-self: center; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; min-width: 0; height: var(--ctl-s); overflow: hidden; color: var(--ink); font-size: 13px; line-height: var(--ctl-s); white-space: nowrap; animation: talk-in var(--d3) var(--e-out); }
+.talkbar b { font-weight: 500; }
+.talk-t { margin-left: -4px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+@keyframes talk-in { from { opacity: 0; } }
+.composer-row[data-tight] .mic { display: none; }
+/* Words that don't fit in a narrow box drop out of sight whole, the time first; the level always shows. */
+.wave { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: var(--ctl-s); overflow: hidden; }
+.wave i { flex: none; width: 2px; height: 20px; border-radius: 999px; background: currentColor; transform: scaleY(.1); }
+.wave.rest { color: var(--ink4); }
+.rich .said-live { color: var(--ink3); }
+.rich .said-out { opacity: 0; transition: opacity var(--d1) var(--e-io); }
+.rich .said-in { animation: talk-in var(--d2) var(--e-out); }
+.send[aria-busy] { opacity: .6; }
+.talk-note { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px 16px; border-radius: 22px; background: var(--raised); color: var(--ink2); font-size: 14px; animation: talk-in var(--d3) var(--e-out); }
+.talk-note > span:first-child { flex: 1; min-width: 0; padding-right: 8px; }
+.talk-note b { color: var(--ink); font-weight: 500; }
+.talk-pct { flex: none; width: 96px; height: 4px; margin-right: 8px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.talk-pct i { display: block; height: 100%; background: var(--ink2); }
 /* Quiet strip above the composer shown only when this chat's AI has reached its plan limit. */
 .composer-limit { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 13px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-size: 13px; color: var(--ink2); }
 .composer-limit b { color: var(--ink); font-weight: 500; }

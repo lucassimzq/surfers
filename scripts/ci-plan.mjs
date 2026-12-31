@@ -36,9 +36,10 @@ const MAC_WORDS = /darwin|osascript|launchctl|keychain|codesign|\/usr\/s?bin\/|\
 const MAC_WORDS_IN = /^app\/src\/(server|node|shared)\//;
 
 /** The Mac and Windows apps themselves: the shell, how they are packed, and Node inside them. */
-const SHELLS = [/^app\/src-tauri\//, /^scripts\/(fetch-node\.sh|windows-smoke\.mjs|build-id\.mjs|set-version\.mjs)$/];
+const SHELLS = [/^app\/src-tauri\//, /^scripts\/(fetch-(node|whisper)\.sh|windows-smoke\.mjs|build-id\.mjs|set-version\.mjs)$/];
 const IMAGE = [/^scripts\/(Dockerfile\.node|install-node\.sh)$/, /^app\/src\/(node|server|shared)\//];
-const IOS = [/^ios\//];
+// Listen.swift is one file in both apps (ios/project.yml).
+const IOS = [/^ios\//, /^app\/src-tauri\/talk\/Listen\.swift$/];
 
 /**
  * Everything the rules above were written for. A file outside it runs everything, and so do these on purpose: ci.yml and
@@ -47,7 +48,7 @@ const IOS = [/^ios\//];
 const KNOWN = [
   /^app\/(src|src-tauri|scripts)\//, /^app\/test\/(?!setup\.ts$)/, /^app\/(README\.md|\.gitignore|tsconfig[\w.]*\.json)$/,
   /^(ios|relay|docs|design)\//, /^[\w-]+\.md$/, /^(LICENSE|NOTICE|Makefile|\.gitignore)$/,
-  /^scripts\/(app-quit\.sh|build-id\.mjs|check\.mjs|ci-after\.mjs|ci-test-summary\.mjs|Dockerfile\.node|fetch-node\.sh|install-node\.sh|ios-check\.mjs|ios-gate\.mjs|pull-latest\.sh|release\.sh|set-version\.mjs|style-scale-check\.mjs|windows-node\.ps1|windows-smoke\.mjs)$/,
+  /^scripts\/(app-quit\.sh|build-id\.mjs|check\.mjs|ci-after\.mjs|ci-test-summary\.mjs|Dockerfile\.node|fetch-(node|whisper)\.sh|install-node\.sh|ios-check\.mjs|ios-gate\.mjs|pull-latest\.sh|release\.sh|set-version\.mjs|style-scale-check\.mjs|windows-node\.ps1|windows-smoke\.mjs)$/,
   /^\.github\/workflows\/(?!ci\.yml$)[\w-]+\.yml$/, /^\.github\/dependabot\.yml$/,
 ];
 

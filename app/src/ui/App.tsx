@@ -19,7 +19,8 @@ import { allApps, foldedRaw, foldedSections, sideSections, type SideItem, type S
 import { appOwner, type BotApp } from '../shared/apps';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
-import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { MenuHost, closeMenus, confirmFirst, onMenu, openMenuUnder, setToaster, toast, toastGo, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { talkNames } from './talk';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
@@ -1052,6 +1053,22 @@ export function App() {
     }
     return () => window.removeEventListener('surfers-open', open);
   }, [snap, pid, activeRemoteId, switchAccount]);
+  // Talk instead of type: who it may be about, and where your words are when you went to another chat mid-sentence.
+  useEffect(() => talkNames(() => [...(snap?.projects || []), ...(snap?.groups || [])].map((x) => x.name)), [snap?.projects, snap?.groups]);
+  useEffect(() => {
+    const leftBehind = (e: Event) => {
+      const [kind, id] = (e as CustomEvent<{ key: string }>).detail.key.split(':');
+      const t = kind === 'task' ? snap?.tasks.find((x) => x.id === id) : undefined;
+      const p = snap?.projects.find((x) => x.id === (kind === 'lead' ? id : undefined));
+      const th = kind === 'thread' ? snap?.threads?.find((x) => x.id === id) : undefined;
+      const g = snap?.groups?.find((x) => x.id === (kind === 'group' ? id : th?.groupId));
+      const name = (t?.title || p?.name || g?.name) ?? '';
+      if (!name) return toast('Stopped listening. Your words are in the chat you left.');
+      toastGo(`Stopped listening. Your words are in ${name}.`, 'Go back', () => (g ? pickGroup(g, th?.id ?? null) : window.dispatchEvent(new CustomEvent('surfers-open', { detail: { projectId: t?.projectId || p!.id, taskId: t?.id } }))));
+    };
+    window.addEventListener('surfers-talk-left', leftBehind);
+    return () => window.removeEventListener('surfers-talk-left', leftBehind);
+  });
   // What the window hands down keeps one identity while only the window's own state changes (the side panel opening,
   // a dialog), so the chats, which are memoised, don't render all their messages again. Its actions call the newest ones.
   // Messages you sent that this snapshot has now leave the store, after the chat drew the saved copies in their place.
@@ -1981,14 +1998,14 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
             <button
               type="button"
               className="toast-undo"
-              data-tip={`Undo  ${shortcut('⌘Z')}`}
+              data-tip={t.act ? undefined : `Undo  ${shortcut('⌘Z')}`}
               onClick={(e) => {
                 e.stopPropagation();
                 t.undo!();
                 onDismiss(t.id);
               }}
             >
-              Undo
+              {t.act || 'Undo'}
             </button>
           )}
         </div>

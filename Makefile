@@ -23,6 +23,9 @@ BUILD_ARCH := $(if $(filter 1,$(UNIVERSAL)),universal,$(MAC_ARCH))
 NODE_BIN := $(APP)/src-tauri/binaries/node-$(TRIPLE)
 # The bundle script runs from app/src-tauri, so it gets the path made absolute.
 export BUNDLE_NODE := $(abspath $(NODE_BIN))
+# The library that gets names right in Talk instead of type (app/src-tauri/talk).
+WHISPER := $(APP)/src-tauri/binaries/whisper.version
+export BUNDLE_WHISPER := $(abspath $(APP)/src-tauri/binaries)
 APP_BUNDLE := $(APP)/src-tauri/target/release/Surfers.app
 # Surfers Dev, what `make app-dev` builds and opens: apart from the Surfers you use (name, id, data folder, port, Keychain,
 # logs; app/src/server/channel.ts), so both can be open and nothing here can close, replace or change the real one.
@@ -39,7 +42,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e work-e2e places-e2e grow-e2e frost-e2e work-mark-e2e task-branch-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e artifact-close-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e native-feel-e2e settings-e2e accounts-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e spacing-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: talk-e2e my-browser-e2e work-e2e places-e2e grow-e2e frost-e2e work-mark-e2e task-branch-e2e relay-dev relay-e2e join-wait-e2e profile-switch-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev dev-app dev-data app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e box-room-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e artifact-close-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e native-feel-e2e settings-e2e accounts-e2e side-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e spacing-e2e reactions-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e third-party-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -65,16 +68,17 @@ define check-bundle
 	@test -x "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
 	@test ! -e "$(1)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
 	@test -z "$$(find "$(1)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
-	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(1)/Contents/MacOS/$$(basename "$(1)" .app)" "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node"; do \
+	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(1)/Contents/MacOS/$$(basename "$(1)" .app)" "$(1)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" "$(1)/Contents/Helpers/surfers-talk"; do \
 		a=$$(lipo -archs "$$f"); case "$$a" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "Not universal ($$a): $$f"; exit 1;; esac; done; fi
+	@test -x "$(1)/Contents/Helpers/surfers-talk" && test -e "$(1)/Contents/Frameworks/whisper.framework/whisper" || { echo "The part that listens (surfers-talk) is missing from the app bundle"; exit 1; }
 	@echo "Built: $(1)$(if $(filter 1,$(UNIVERSAL)), (universal: Apple chips and Intel),)"
 endef
 
-app: mac-tools sidecar $(NODE_BIN) ## Build the real Surfers.app only, for a release (to try changes: make app-dev)
+app: mac-tools sidecar $(NODE_BIN) $(WHISPER) ## Build the real Surfers.app only, for a release (to try changes: make app-dev)
 	SURFERS_BUILD_CHANNEL= $(APP)/src-tauri/scripts/build.sh release
 	$(call check-bundle,$(APP_BUNDLE))
 
-dev-app: mac-tools sidecar $(NODE_BIN) ## Build Surfers Dev only (no pull, no open)
+dev-app: mac-tools sidecar $(NODE_BIN) $(WHISPER) ## Build Surfers Dev only (no pull, no open)
 	SURFERS_BUILD_CHANNEL=$(DEV_CHANNEL) $(APP)/src-tauri/scripts/build.sh release
 	$(call check-bundle,$(DEV_BUNDLE))
 
@@ -345,6 +349,9 @@ frost-e2e: build ## A page your crew makes takes shape behind frost and clears w
 work-mark-e2e: build ## What an agent is doing, as a shape in its cat's fur, every frame on the fake engine: a lead turn, a task, reduced motion; WebKit, BROWSER=chrome for Chrome, SHOTS=<dir> for pictures (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/work-mark-e2e.mjs
 
+talk-e2e: build ## Talk instead of type, with a stand-in for the Mac shell (no microphone is opened): live words, the second look, pause, cancel, sending, hold, switching chats, first-use lines, alignment (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/talk-e2e.mjs
+
 grow-e2e: build ## What you press becomes what opens, every frame on the fake engine: an artifact out of its card and back, turned round halfway, menus out of their button, reduced motion; WebKit, BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/grow-e2e.mjs
 
@@ -476,6 +483,9 @@ $(SIDECAR)/node_modules/.installed: $(APP)/package-lock.json
 	cp $(APP)/package.json $(APP)/package-lock.json $(SIDECAR)/
 	cd $(SIDECAR) && npm ci --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
 	@touch $@
+
+$(WHISPER): scripts/fetch-whisper.sh
+	sh scripts/fetch-whisper.sh $(APP)/src-tauri/binaries
 
 $(APP)/src-tauri/binaries/node-aarch64-apple-darwin:
 	sh scripts/fetch-node.sh $(NODE_VERSION) arm64 $@

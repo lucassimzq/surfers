@@ -34,6 +34,8 @@ mod lights;
 mod menu_bar;
 #[cfg(target_os = "macos")]
 mod notify;
+#[cfg(target_os = "macos")]
+mod talk;
 /// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
 #[cfg(windows)]
 mod win;
@@ -77,6 +79,8 @@ fn main() {
         .manage(update::Updates::default());
     #[cfg(target_os = "macos")]
     let builder = builder.manage(daemon::DaemonState(Mutex::new(None))).menu(menu_bar::build).on_menu_event(menu_bar::chosen);
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(talk::Talk::default()).invoke_handler(tauri::generate_handler![talk::talk]);
     let app = builder
         .setup(|app| {
             update::clean_old(app.handle());
@@ -106,6 +110,9 @@ fn main() {
             // What you chose in System Settings and a page can't see for itself, for each page the window loads.
             #[cfg(target_os = "macos")]
             let builder = builder.on_page_load(|window, page| {
+                if page.event() == tauri::webview::PageLoadEvent::Started {
+                    talk::leave(window.app_handle());
+                }
                 if page.event() == tauri::webview::PageLoadEvent::Finished {
                     feel::tell_settings(&window);
                 }
