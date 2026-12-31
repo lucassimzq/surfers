@@ -4,7 +4,8 @@ import XCTest
 /// Catch up's rules with no view: what goes into it and in what order, what a card shows, and one time through.
 @MainActor
 final class CatchUpTests: XCTestCase {
-    private let now: Double = 100 * 86_400_000
+    /// Today: a question left alone for two months no longer counts as waiting (TaskSections.needsNow).
+    private let now = Date().timeIntervalSince1970 * 1000
 
     private func bot(_ id: String, git: Bool = true, more: String = "") throws -> Project {
         let folders = git ? #"[{"path":"/code/\#(id)","name":"\#(id)","isGit":true}]"# : "[]"
@@ -19,11 +20,12 @@ final class CatchUpTests: XCTestCase {
         try JSONDecoder().decode(Message.self, from: Data(#"{"id":"\#(id)","projectId":"dev","role":"\#(role)","text":"\#(text)","at":\#(at)\#(more)}"#.utf8))
     }
 
+    private var readied: String { #","readyAt":\#(now - 30_000)"# }
     private let question = #","question":{"id":"q","kind":"question","text":"Which?","options":["A","B"]}"#
 
     func testWhatWaitsForYouComesFirstThenReadyThenSaid() throws {
         let items = CatchUp.items(of: try bot("dev"), tasks: [
-            try job("talk", "working", ago: 1_000), try job("ready", "ready", ago: 30_000), try job("ask", "needs", ago: 50_000, more: question),
+            try job("talk", "working", ago: 1_000), try job("ready", "ready", ago: 30_000, more: readied), try job("ask", "needs", ago: 50_000, more: question),
             try job("seen", "ready", ago: 40_000), try job("ask2", "needs", ago: 9_000, more: question),
         ], new: { $0 == "seen" ? 0 : 1 }, leadUnread: 2, itself: false, lastAt: now)
         XCTAssertEqual(CatchUp.ordered(items).map(\.id), ["t:ask2", "t:ask", "t:ready", "p:dev", "t:talk"])
@@ -37,12 +39,12 @@ final class CatchUpTests: XCTestCase {
 
     /// A chat with no repo has no tasks to open: only its questions stand on their own, the rest is a reply in the chat.
     func testAPlainChatsWorkIsAReplyInTheChat() throws {
-        let items = CatchUp.items(of: try bot("dev", git: false), tasks: [try job("ready", "ready"), try job("ask", "needs", more: question)], new: { _ in 1 }, leadUnread: 1, itself: false, lastAt: now)
+        let items = CatchUp.items(of: try bot("dev", git: false), tasks: [try job("ready", "ready", more: readied), try job("ask", "needs", more: question)], new: { _ in 1 }, leadUnread: 1, itself: false, lastAt: now)
         XCTAssertEqual(items.map(\.id), ["t:ask", "p:dev"])
     }
 
     func testACrewThatIsOnlyInAGroupHasNothingOfItsOwn() throws {
-        XCTAssertTrue(CatchUp.items(of: try bot("dev", more: #","hiddenFromSidebar":true"#), tasks: [try job("ready", "ready")], new: { _ in 1 }, leadUnread: 1, itself: false, lastAt: now).isEmpty)
+        XCTAssertTrue(CatchUp.items(of: try bot("dev", more: #","hiddenFromSidebar":true"#), tasks: [try job("ready", "ready", more: readied)], new: { _ in 1 }, leadUnread: 1, itself: false, lastAt: now).isEmpty)
     }
 
     func testAThreadIsThereWhileItIsNewOrWaits() {
@@ -54,7 +56,7 @@ final class CatchUpTests: XCTestCase {
 
     /// The number beside the two lines is how many cards there are to go through, without the chat you are in.
     func testTheNumberIsTheNumberOfCards() throws {
-        let items = CatchUp.items(of: try bot("dev"), tasks: [try job("ready", "ready")], new: { _ in 7 }, leadUnread: 3, itself: false, lastAt: now)
+        let items = CatchUp.items(of: try bot("dev"), tasks: [try job("ready", "ready", more: readied)], new: { _ in 7 }, leadUnread: 3, itself: false, lastAt: now)
         XCTAssertEqual(CatchUp.news(items, than: "other"), SideNews(new: 2))
         XCTAssertFalse(CatchUp.news(items, than: "dev").shows)
         let ask = CatchUp.items(of: try bot("dev"), tasks: [try job("ask", "needs", more: question)], new: { _ in 0 }, leadUnread: 0, itself: false, lastAt: now)

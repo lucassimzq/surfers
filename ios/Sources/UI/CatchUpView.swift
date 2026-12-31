@@ -62,6 +62,7 @@ private struct CatchUpSheet: View {
         GeometryReader { g in
             let safe = g.safeAreaInsets
             let screen = CGSize(width: g.size.width + safe.leading + safe.trailing, height: g.size.height + safe.top + safe.bottom)
+            // The whole screen: with the keyboard up, `safe.bottom` is the keyboard, so the sheet stays and its foot rises.
             // Just under the status bar, as a sheet of the system's own.
             let top = max(safe.top - 6, 24)
             let sheet = CGRect(x: 0, y: top, width: screen.width, height: screen.height - top)
@@ -86,8 +87,6 @@ private struct CatchUpSheet: View {
             .frame(width: screen.width, height: screen.height)
             .offset(x: -safe.leading, y: -safe.top)
         }
-        // The message box's own keyboard lifts the foot (content), not the whole sheet.
-        .ignoresSafeArea(.keyboard)
         // One thing around all of it: on a loose group the trait lands on each part, and VoiceOver then hears only one.
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
