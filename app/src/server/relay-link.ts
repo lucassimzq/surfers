@@ -150,7 +150,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['PATCH', /^\/api\/memory\/files\/[\w-]+$/],
   ['DELETE', /^\/api\/memory\/files\/[\w-]+$/],
   ['POST', /^\/api\/memory\/files\/[\w-]+\/(seen|notes)$/],
-  ['POST', /^\/api\/memory\/restore$/],
+  ['POST', /^\/api\/memory\/(restore|tidy)$/],
   ['POST', /^\/api\/memory\/changes\/[\w-]+\/undo$/],
   // Sandboxes that exist: see, rename, start, stop. Their screens are answered in RelayLink.answer (screen-relay.ts).
   ['GET', /^\/api\/computers$/],

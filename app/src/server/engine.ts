@@ -599,7 +599,7 @@ export class FakeEngine implements Engine {
 
   async run(req: TurnRequest): Promise<TurnResult> {
     const res = await this.turn(req);
-    if (res.sessionId && !res.error && (req.agent || 'claude') === 'claude' && !req.tools.some((t) => t.name === 'propose_memory_files')) {
+    if (res.sessionId && !res.error && (req.agent || 'claude') === 'claude' && !req.tools.some((t) => t.name === 'propose_memory_files' || t.name === 'tidy_memory')) {
       const task = req.role === 'task';
       const was = this.used.get(res.sessionId) || { total: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, cost: 0 }, turns: 0 };
       const add = { input: 14, cacheWrite: task ? 96_000 : 21_000, cacheRead: task ? 4_100_000 : 310_000, output: task ? 21_000 : 1_900 };
@@ -647,6 +647,11 @@ export class FakeEngine implements Engine {
       req.onStep('Read the notes', 'Read');
       await wait(900);
       await say(req, 'Read them. This is the fake engine, so that is the end of the note.');
+      return { sessionId };
+    }
+    // The weekly clean-up of memory: nothing to do.
+    if (req.tools.some((t) => t.name === 'tidy_memory')) {
+      await tool('tidy_memory').run({ changes: [] });
       return { sessionId };
     }
     // "Sort into files" on Memory: groups the notes by a few words they use.

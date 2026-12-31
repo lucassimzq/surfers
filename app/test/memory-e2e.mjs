@@ -81,6 +81,13 @@ try {
   assert.deepEqual(await changes.locator('div > span:first-child').allInnerTexts(), ['Every branch starts with a type', 'The button colour is ink'], 'newest first');
   assert.match(await changes.first().locator('small').innerText(), /^Added to git\/rules\.md · From the chat · /);
   await shoot('recent');
+  // The weekly clean-up can be turned off here, and on again.
+  const tidy = page.locator('[data-tidy]');
+  await tidy.getByRole('button', { name: 'Turn off' }).click();
+  await page.locator('[data-tidy="off"]').waitFor();
+  assert.equal((await call('GET', '/api/state')).settings.memoryTidy, false);
+  await tidy.getByRole('button', { name: 'Turn on' }).click();
+  await page.locator('[data-tidy="on"]').waitFor();
 
   // Correct one, then take the other back.
   await changes.first().getByRole('button', { name: 'Edit' }).click();

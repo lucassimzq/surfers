@@ -7,6 +7,7 @@ import { FakeEngine, stepFor, type TurnRequest, type TurnResult } from '../src/s
 import { FileSecrets } from '../src/server/secrets';
 import { isYours, MemoryLibrary, otherSubject } from '../src/server/memory';
 import { MemoryLog, takeMemoryLines } from '../src/server/memory-log';
+import { applyTidy, dueTidy, TIDY_EVERY, TIDY_MIN_NOTES, tidyPrompt } from '../src/server/memory-tidy';
 import { looksSecret } from '../src/server/looks-secret';
 import { PHONE_ROUTES } from '../src/server/relay-link';
 import { cleanPath, memoryTree, titleFromPath } from '../src/shared/memory';
@@ -292,6 +293,7 @@ describe('memory over the API', () => {
     expect(ok('POST', '/api/memory/restore')).toBe(true);
     expect(ok('GET', '/api/projects/p_1/memory/changes')).toBe(true);
     expect(ok('POST', '/api/memory/changes/mc_1/undo')).toBe(true);
+    expect(ok('POST', '/api/memory/tidy')).toBe(true);
     expect(ok('POST', '/api/projects/p_1/memory/export')).toBe(false);
   });
 
@@ -540,6 +542,116 @@ describe('memory looks after itself', () => {
     app.orch.memory.undo('m_old');
     expect(app.store.data.notes).toEqual([]);
     expect(app.orch.memory.changes('p1')).toHaveLength(1);
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('the weekly clean-up', () => {
+  let d: Snapshot;
+  let lib: MemoryLibrary;
+  const add = (path: string, words: string, source = 'From A task, 1 Dec') => {
+    const f = d.memoryFiles?.find((x) => x.path === path) || lib.createFile('p1', { path, summary: path + ' notes' });
+    return lib.addNote(f.id, words, source);
+  };
+  beforeEach(() => {
+    d = snap();
+    lib = new MemoryLibrary(() => d, () => {});
+    for (let i = 0; i < 30; i++) add('misc.md', `Filler fact number ${i} about module m${i}.`);
+  });
+  const tidy = (changes: object[]) => applyTidy(lib, d.projects[0], dueTidy(lib, ['p1'])!, changes, 'Weekly clean-up');
+
+  it('removes a note only when one that stays says it, and never what you said', () => {
+    const old = add('server.md', 'Staging runs on port 4000.');
+    const now = add('server.md', 'Staging moved to port 5000.');
+    const mine = add('server.md', 'Never restart staging by day.', 'From you');
+    expect(tidy([{ kind: 'remove', id: old.id }, { kind: 'remove', id: mine.id, because: now.id }, { kind: 'rewrite', id: mine.id, text: 'Restart staging any time.' }])).toBe(0);
+    // Two that name each other as the reason would both be lost.
+    expect(tidy([{ kind: 'remove', id: old.id, because: now.id }, { kind: 'remove', id: now.id, because: old.id }])).toBe(0);
+    expect(tidy([{ kind: 'remove', id: `[${old.id}]`, because: now.id }])).toBe(1);
+    expect(lib.note(old.id)).toBeUndefined();
+    expect(lib.note(mine.id)!.text).toBe('Never restart staging by day.');
+    const [last] = lib.changes('p1');
+    expect(last).toMatchObject({ kind: 'removed', from: 'Weekly clean-up', canUndo: true });
+    lib.undo(last.id);
+    expect(lib.note(old.id)).toMatchObject({ text: 'Staging runs on port 4000.', yours: true });
+  });
+
+  it('merges two into one, moves one, and undoes a move', () => {
+    const a = add('server.md', 'Staging runs on port 5000.');
+    const b = add('server.md', 'Staging on port 5000 restarts at night.');
+    const lost = add('server.md', 'Buttons are round.');
+    const ui = add('ui.md', 'Menus are flat.');
+    expect(tidy([{ kind: 'remove', id: a.id, because: b.id }, { kind: 'rewrite', id: b.id, text: 'Staging runs on port 5000 and restarts at night.' }, { kind: 'move', id: lost.id, path: 'ui.md' }])).toBe(3);
+    expect(lib.note(b.id)!.text).toBe('Staging runs on port 5000 and restarts at night.');
+    expect(lib.note(lost.id)).toMatchObject({ fileId: ui.fileId });
+    expect(lib.note(lost.id)!.was).toBeUndefined();
+    const move = lib.log.all().find((e) => e.noteId === lost.id)!;
+    lib.undo(move.id);
+    expect(lib.note(lost.id)!.fileId).not.toBe(ui.fileId);
+  });
+
+  it('leaves out a note that changed meanwhile, a secret, other words altogether and too much at once', () => {
+    const a = add('server.md', 'Staging runs on port 4000.');
+    const job = dueTidy(lib, ['p1'])!;
+    a.text = 'Staging runs on port 6000.';
+    const n = d.notes[0];
+    expect(applyTidy(lib, d.projects[0], job, [{ kind: 'rewrite', id: a.id, text: 'Staging runs on port 5000.' }, { kind: 'rewrite', id: n.id, text: n.text + ' The password is hunter2!' }, { kind: 'rewrite', id: d.notes[1].id, text: 'Cats sleep all day.' }], 'x')).toBe(0);
+    expect(applyTidy(lib, d.projects[0], job, d.notes.slice(1, 30).map((x) => ({ kind: 'remove', id: x.id, because: n.id })), 'x')).toBeLessThanOrEqual(6);
+    expect(applyTidy(lib, d.projects[0], job, 'nonsense', 'x')).toBe(0);
+  });
+
+  it('reads only what changed since the last time, once a week, and says which notes are yours', () => {
+    const now = Date.now();
+    const job = dueTidy(lib, ['p1'], now)!;
+    lib.log.tidyDone('p1', now + TIDY_EVERY, job.files.map((f) => f.id), now + 1);
+    expect(dueTidy(lib, ['p1'], now + TIDY_EVERY - 1)).toBeUndefined();
+    expect(dueTidy(lib, ['p1'], now + TIDY_EVERY)).toBeUndefined();
+    const mine = add('server.md', 'Never restart staging by day.', 'From you');
+    mine.at = now + 5;
+    const next = dueTidy(lib, ['p1'], now + TIDY_EVERY)!;
+    expect(next.files.map((f) => f.path)).toEqual(['server.md']);
+    expect(tidyPrompt(lib, next)).toMatch(/\[n_\w+\] \d{4}-\d\d-\d\d owner: Never restart/);
+    expect(tidyPrompt(lib, next)).toContain('- misc.md: misc.md notes');
+    d.notes = d.notes.slice(0, TIDY_MIN_NOTES - 1);
+    expect(dueTidy(lib, ['p1'], now + 9 * TIDY_EVERY)).toBeUndefined();
+  });
+
+  it('runs on its own quiet turn, counts its tokens, tries again after a failure, and can be off', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-tidy-'));
+    let hand: ((notes: { id: string; text: string }[]) => object[]) | null = null;
+    class Tidier extends FakeEngine {
+      turns = 0;
+      async run(req: TurnRequest): Promise<TurnResult> {
+        const t = req.tools.find((x) => x.name === 'tidy_memory');
+        if (!t) return super.run(req);
+        this.turns++;
+        expect(req.tools).toHaveLength(1);
+        req.onTokens?.('s1', { input: 1000, cacheWrite: 0, cacheRead: 0, output: 50 });
+        if (!hand) return { sessionId: 's1', error: 'offline' };
+        await t.run({ changes: hand([...req.prompt.matchAll(/^- \[(\w+)\] [^:]+: (.+)$/gm)].map((m) => ({ id: m[1], text: m[2] }))) });
+        return { sessionId: 's1' };
+      }
+    }
+    const engine = new Tidier();
+    const app = await startApp({ dataDir: dir, port: 0, engine, secrets: new FileSecrets(dir), token: 'tok' });
+    app.store.data.projects.push({ id: 'p1', name: 'Site', folders: [], pending: [], model: '', effort: 'medium', kind: 'bot', createdAt: 1 } as unknown as Project);
+    const f = app.orch.memory.createFile('p1', { path: 'server.md', summary: 'Server.' });
+    for (let i = 0; i < 20; i++) app.orch.memory.addNote(f.id, `Fact ${i} about module m${i}.`, 'From A task, 1 Dec');
+    const now = Date.now();
+    app.store.data.settings = { ...app.store.data.settings, memoryTidy: false };
+    expect(await app.orch.tidyMemory(now)).toBe(0);
+    expect(engine.turns).toBe(0);
+    app.store.data.settings.memoryTidy = true;
+    expect(await app.orch.tidyMemory(now)).toBe(0);
+    expect(engine.turns).toBe(1);
+    // It failed: not again within the hour, but the next day.
+    await app.orch.tidyMemory(now + 3600_000);
+    expect(engine.turns).toBe(1);
+    hand = (n) => [{ kind: 'remove', id: n[0].id, because: n[1].id }];
+    expect(await app.orch.tidyMemory(now + 86400_000)).toBe(1);
+    expect(app.store.data.notes).toHaveLength(19);
+    expect(app.store.data.messages).toEqual([]);
     await app.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });

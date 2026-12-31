@@ -1762,6 +1762,8 @@ export interface AppSettings {
   notify?: NotifyPrefs;
   /** Fix failing CI automatically on pull requests crew opened (autofix). Missing means on. */
   prAutofix?: boolean;
+  /** The weekly clean-up of memory. Missing: on. */
+  memoryTidy?: boolean;
   /** Keep this computer awake while plugged in so remote devices (work PC, iPhone) can always reach it. */
   keepAwake?: boolean;
   /** Your own API's endpoints (keys in the Keychain). */

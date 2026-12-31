@@ -1411,6 +1411,8 @@ struct MemoryChange: Decodable, Hashable, Identifiable {
         who = who.replacingOccurrences(of: #", \d{1,2} \p{L}+\.?$"#, with: "", options: .regularExpression)
         if who == "chat" { who = "From the chat" }
         let when = Stamp.message(at)
+        // Same words, another place: the weekly clean-up moved it.
+        if kind == "updated", was == text, let path { return ((undone == true ? ["Undone"] : []) + ["Moved to \(shared == true ? "shared " : "")\(path)", who, when]).joined(separator: " · ") }
         return ((undone == true ? ["Undone"] : []) + [done + file, who, when]).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

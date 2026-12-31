@@ -17,6 +17,9 @@ export const MEMORY_LOG_MAX = 1000;
 
 export class MemoryLog {
   private list: MemoryEntry[] = [];
+  /** The weekly clean-up (memory-tidy.ts): when each file was last read by it, and when each library is next due. */
+  private tidied: Record<string, number> = {};
+  private next: Record<string, number> = {};
   private file?: string;
 
   /** Without a folder it is kept in memory only (tests). */
@@ -25,6 +28,8 @@ export class MemoryLog {
     this.file = path.join(dir, 'memory-changes.json');
     try {
       const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (j?.tidied && typeof j.tidied === 'object') this.tidied = j.tidied;
+      if (j?.next && typeof j.next === 'object') this.next = j.next;
       if (Array.isArray(j?.changes)) this.list = j.changes.filter((e: MemoryEntry) => e && typeof e.id === 'string' && typeof e.noteId === 'string');
     } catch {
       // No file yet.
@@ -51,7 +56,23 @@ export class MemoryLog {
     this.save();
   }
 
+  tidiedAt(fileId: string): number {
+    return this.tidied[fileId] || 0;
+  }
+
+  tidyNext(owner: string): number {
+    return this.next[owner] || 0;
+  }
+
+  /** A clean-up of a library ended (`fileIds`: what it read), or failed (none): not again before `next`. */
+  tidyDone(owner: string, next: number, fileIds: string[] = [], at = Date.now()): void {
+    this.next[owner] = next;
+    for (const id of fileIds) this.tidied[id] = at;
+    this.save();
+  }
+
   dropProject(projectId: string): void {
+    delete this.next[projectId];
     const kept = this.list.filter((e) => e.projectId !== projectId);
     if (kept.length === this.list.length) return;
     this.list = kept;
@@ -62,7 +83,7 @@ export class MemoryLog {
     if (!this.file) return;
     try {
       const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ changes: this.list }), { mode: 0o600 });
+      fs.writeFileSync(tmp, JSON.stringify({ changes: this.list, tidied: this.tidied, next: this.next }), { mode: 0o600 });
       renameOver(tmp, this.file);
     } catch (e) {
       console.error('[memory] could not save the recent changes', e);

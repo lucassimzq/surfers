@@ -566,12 +566,15 @@ const DONE = { saved: 'Added', updated: 'Changed', removed: 'Removed' } as const
 /** Changes shown at first, and how many more each press adds. */
 const PAGE = 30;
 
+const whenOf = (at: number) => (sameDay(at, Date.now()) ? timeOf(at) : `${dayMonthOf(at)}, ${timeOf(at)}`);
+
 /** "Added to design/rules.md · Fix login · 14:02", or with the day when it wasn't today. */
 function changeLine(c: MemoryChangeView): string {
+  // Same words, another place: the clean-up moved it.
+  if (c.kind === 'updated' && c.was === c.text) return [`Moved to ${c.shared ? 'shared ' : ''}${c.path}`, c.from, whenOf(c.at)].join(' · ');
   const file = c.path ? `${c.kind === 'saved' ? ' to' : c.kind === 'removed' ? ' from' : ' in'} ${c.shared ? 'shared ' : ''}${c.path}` : '';
   const who = c.from.replace(/^From /, '').replace(/, \d{1,2} \p{L}+\.?$/u, '');
-  const when = sameDay(c.at, Date.now()) ? timeOf(c.at) : `${dayMonthOf(c.at)}, ${timeOf(c.at)}`;
-  return [DONE[c.kind] + file, who === 'chat' ? 'From the chat' : who, when].filter(Boolean).join(' · ');
+  return [DONE[c.kind] + file, who === 'chat' ? 'From the chat' : who, whenOf(c.at)].filter(Boolean).join(' · ');
 }
 
 /** What was added to, changed in and removed from memory, newest first, each with Undo and Edit. */
@@ -581,6 +584,7 @@ function Recent({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [shown, setShown] = useState(PAGE);
   const [editing, setEditing] = useState('');
   const [busy, setBusy] = useState('');
+  const tidies = ctx.snap.settings?.memoryTidy !== false;
   const load = () =>
     api<{ changes: MemoryChangeView[] }>('GET', `/api/projects/${project.id}/memory/changes`).then(
       (r) => (setList(r.changes), setFailed('')),
@@ -600,6 +604,10 @@ function Recent({ ctx, project }: { ctx: Ctx; project: Project }) {
       <div className="mem-where">{project.name}</div>
       <h2 className="mem-title">Recent changes</h2>
       <p className="mem-sum">Memory looks after itself. This is what went in, changed or came out, in case one is wrong.</p>
+      <p className="mem-quiet mem-hint" data-tidy={tidies ? 'on' : 'off'}>
+        {tidies ? 'Once a week your AI takes out repeats and outdated notes. What you said yourself stays.' : 'The weekly clean-up is off, so repeats and outdated notes stay.'}{' '}
+        <button className="linkbtn" onClick={() => void ctx.run(() => api('POST', '/api/memory/tidy', { on: !tidies }))}>{tidies ? 'Turn off' : 'Turn on'}</button>
+      </p>
       {failed && !list ? (
         <p className="muted mem-none" role="alert">Couldn’t load the changes: {failed} <button className="linkbtn" onClick={() => void load()}>Try again</button></p>
       ) : !list ? null : !list.length ? (
@@ -613,7 +621,7 @@ function Recent({ ctx, project }: { ctx: Ctx; project: Project }) {
               <div key={c.id} className={'note mem-change' + (c.undone ? ' undone' : '')} data-change={c.kind}>
                 <div>
                   <span>{c.text}</span>
-                  {c.was && <span className="note-was">Was <s>{c.was}</s></span>}
+                  {c.was && c.was !== c.text && <span className="note-was">Was <s>{c.was}</s></span>}
                   <small>{c.undone ? 'Undone · ' : ''}{changeLine(c)}</small>
                 </div>
                 {(c.canEdit || c.canUndo) && (

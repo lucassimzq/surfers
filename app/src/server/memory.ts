@@ -145,6 +145,17 @@ export class MemoryLibrary {
     return f;
   }
 
+  note(id: string): Note | undefined {
+    return this.data().notes.find((n) => n.id === id);
+  }
+
+  /** How much of the words of one text another still has, 0 to 1. */
+  sharedWords(old: string, text: string): number {
+    const was = wordsOf(old);
+    const now = wordsOf(text);
+    return was.size ? [...was].filter((w) => now.has(w)).length / was.size : 0;
+  }
+
   notesOf(fileId: string): Note[] {
     return this.data().notes.filter((n) => n.fileId === fileId);
   }
@@ -417,10 +428,10 @@ export class MemoryLibrary {
   /** You deleted a note on the Memory screen. It can be put back from Recent changes. */
   removeByYou(id: string): void {
     const n = this.data().notes.find((x) => x.id === id);
-    if (n) this.remove(n, { projectId: n.projectId }, 'You');
+    if (n) this.removeNote(n, { projectId: n.projectId }, 'You');
   }
 
-  private remove(n: Note, at: { projectId: string; taskId?: string }, from: string): void {
+  removeNote(n: Note, at: { projectId: string; taskId?: string }, from: string): void {
     const d = this.data();
     this.record(at, from, { kind: 'removed', noteId: n.id, text: n.text, removed: { ...n }, ...this.where(this.fileOfNote(n)) });
     d.notes = d.notes.filter((x) => x.id !== n.id);
@@ -428,13 +439,15 @@ export class MemoryLibrary {
   }
 
   /** New words for a note, with the old ones shown on Memory for a day and kept in Recent changes. */
-  private change(n: Note, a: { text: string; source: string; to?: MemoryFile; yours?: boolean }, at: { projectId: string; taskId?: string }): void {
+  changeNote(n: Note, a: { text: string; source: string; to?: MemoryFile; yours?: boolean }, at: { projectId: string; taskId?: string }, by = a.source): void {
     const before = { ...n };
     if (a.to) Object.assign(n, { fileId: a.to.id, projectId: a.to.projectId });
-    Object.assign(n, { text: a.text, was: before.text, changedAt: Date.now(), unseen: true, status: 'kept', source: a.source, ...(a.yours ? { yours: true } : {}) });
+    // Only moved: there are no old words to show.
+    if (a.text !== before.text) Object.assign(n, { was: before.text, changedAt: Date.now() });
+    Object.assign(n, { text: a.text, unseen: true, status: 'kept', source: a.source, ...(a.yours ? { yours: true } : {}) });
     const f = this.fileOfNote(n);
     if (f) Object.assign(f, { unseen: true, updatedAt: Date.now() });
-    this.record(at, a.source, { kind: 'updated', noteId: n.id, text: a.text, was: before.text, before, ...this.where(f) });
+    this.record(at, by, { kind: 'updated', noteId: n.id, text: a.text, was: before.text, before, ...this.where(f) });
     this.changed();
   }
 
@@ -549,7 +562,7 @@ export class MemoryLibrary {
     let file = r ? this.find(p.id, r.path!, r.shared) : undefined;
     const old = named || (a.fold && file ? this.saidBefore(file, text) : undefined);
     if (old && !isYours(old)) {
-      this.change(old, { text, source: a.source }, at);
+      this.changeNote(old, { text, source: a.source }, at);
       return { note: old, file: this.fileOfNote(old) };
     }
     if (!r) {
@@ -678,7 +691,7 @@ export class MemoryLibrary {
               if (!to) stayed = ` There is no ${r.path || a.path} yet, so it stayed where it was; give a summary to make that file.`;
             }
             if (noteKey(n.text) === noteKey(text) && (!to || to.id === n.fileId)) return `Memory already says that: "${n.text}".${stayed}`;
-            this.change(n, { text, source: source((to || n).projectId === SHARED_MEMORY), to, yours }, at);
+            this.changeNote(n, { text, source: source((to || n).projectId === SHARED_MEMORY), to, yours }, at);
             const f = fileOfNote(n);
             return `Changed the note to: "${text}" (id ${n.id}${f ? ', in ' + fileRef(f) : ''}).${stayed} ${QUIET}`;
           }
@@ -706,7 +719,7 @@ export class MemoryLibrary {
           const n = this.visibleNote(p.id, String(a.id || ''));
           if (!n) throw new Error(`No note ${a.id} in this project's memory. Check the ids in your memory, or search_memory.`);
           if (isYours(n) && a.asked !== true) return YOURS(n);
-          this.remove(n, at, source(n.projectId === SHARED_MEMORY));
+          this.removeNote(n, at, source(n.projectId === SHARED_MEMORY));
           return `Removed from memory: "${n.text}". ${QUIET}`;
         }),
       },

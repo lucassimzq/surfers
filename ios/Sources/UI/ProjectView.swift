@@ -482,7 +482,7 @@ struct MemoryChanges: View {
         let note = c.canEdit == true ? store.live.notes.first { $0.id == c.noteId } : nil
         return VStack(alignment: .leading, spacing: 4) {
             Text(ReplyText.inline(c.text)).font(.callout).foregroundStyle(quiet ? Theme.ink2 : Theme.ink)
-            if let was = c.was {
+            if let was = c.was, was != c.text {
                 (Text("Was ") + Text(was).strikethrough()).font(.footnote).foregroundStyle(Theme.ink3)
             }
             Text(c.line).font(.footnote).foregroundStyle(Theme.ink3)

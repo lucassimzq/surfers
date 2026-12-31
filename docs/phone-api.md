@@ -154,6 +154,7 @@ Memory is a library of short markdown files, so a session starts with a small in
 | `POST /api/memory/restore` `{ files: [{ file, notes }] }` | Undo a delete: puts the files and notes back as they were (409 if the path was taken since) |
 | `POST /api/memory/files/:id/notes` `{ text }` | Add a note from you to a file ("Add to <path>"). 400 when it looks like a password or key, as for every note |
 | `GET /api/projects/:id/memory/changes` | Recent changes, `{ changes: MemoryChangeView[] }`, newest first: `kind` (`saved`, `updated`, `removed`), `text`, `was?`, `path?`, `shared?`, `from`, `at`, `undone?`, and whether Undo (`canUndo`) and Edit (`canEdit`) would work. Ask again when `notes` changes |
+| `POST /api/memory/tidy` `{ on }` | The weekly clean-up, on or off (`settings.memoryTidy`, missing means on) |
 | `POST /api/memory/changes/:id/undo` | Takes one back. 409 when the note changed again since. Undoing a save that made a new file removes the file too, if nothing else went in |
 | `POST /api/memory/files/:id/seen` | The file was opened: clears its New and its notes' New |
 | `POST /api/projects/:id/memory/folders/move` `{ shared, folder, to, toShared? }` | Rename a folder (`to` is the new folder path, `""` for the top) or move it to the other library (`toShared`). Every file under it moves |

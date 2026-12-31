@@ -42,7 +42,7 @@ export const E2E = {
   talk: { covers: ['ui/talk.ts', 'ui/talk-bar.tsx', 'ui/editor.tsx', 'shared/said.ts'] },
   'talk-while': { covers: ['ui/app-sent.tsx', 'ui/ui.tsx', 'shared/live.ts', 'server/live-chats.ts'] },
   'job-reports': { covers: ['ui/app-sent.tsx', 'ui/runs.tsx', 'shared/app-sent.ts'] },
-  memory: { covers: ['ui/memory.tsx', 'shared/memory.ts', 'server/memory.ts', 'server/memory-log.ts', 'ui/details.tsx'] },
+  memory: { covers: ['ui/memory.tsx', 'shared/memory.ts', 'server/memory.ts', 'server/memory-log.ts', 'server/memory-tidy.ts', 'ui/details.tsx'] },
   'local-models': { covers: ['ui/image-makers.tsx'] },
   'long-chat-scroll': { covers: ['ui/scrollbars.ts', 'ui/msg-index.ts'] },
   'md-artifact': { covers: ['ui/markdown.ts', 'ui/artifact.tsx', 'ui/file-viewer.tsx', 'ui/review-syntax*.ts', 'shared/syntax.ts'] },

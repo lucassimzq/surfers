@@ -57,8 +57,10 @@ import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
 import { MemoryLibrary, noteKey, SECRET_NOTE, unsavedLine, type UnsavedNote } from './memory.js';
 import { entriesOf, MemoryLog } from './memory-log.js';
+import { applyTidy, dueTidy, TIDY_EVERY, TIDY_RETRY, TIDY_SYSTEM, tidyPrompt, tidyTool } from './memory-tidy.js';
 import { looksSecret } from './looks-secret.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
+import { SHARED_MEMORY } from '../shared/types.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { consumeRestartIntent } from './daemon.js';
 import { canBeNote, makesNotes } from '../shared/progress.js';
@@ -5399,6 +5401,64 @@ export class Orchestrator {
   private skillTools(p: Project, t?: Task): ToolSpec[] {
     const where = { projectId: p.id, ...(t ? { taskId: t.id } : {}) };
     return this.skills.tools(p, (note) => this.addMessage({ ...where, role: 'system', text: note }));
+  }
+
+  private tidying = false;
+
+  /**
+   * The weekly clean-up of memory (memory-tidy.ts), one library at a time, looked at every hour. Quiet: it waits while
+   * that crew works or its AI is out of usage, and a failed one tries again the next day. Off in Memory, Recent changes.
+   */
+  async tidyMemory(now = Date.now()): Promise<number> {
+    if (this.tidying || this.data.settings?.memoryTidy === false || this.isDraining?.() || !this.data.projects.length) return 0;
+    // The shared library is read on the AI of whoever talked with you last.
+    const latest = [...this.data.projects].sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0))[0];
+    const runs = (owner: string) => this.data.projects.find((p) => p.id === owner) || latest;
+    const free = (p: Project) => !p.leadBusy && !this.usage?.limited(p.agent || 'claude');
+    const job = dueTidy(this.memory, [...this.data.projects.map((p) => p.id), SHARED_MEMORY].filter((o) => free(runs(o))), now);
+    if (!job) return 0;
+    const p = runs(job.owner);
+    this.tidying = true;
+    const abort = new AbortController();
+    const tooLong = setTimeout(() => abort.abort(), 15 * 60_000);
+    tooLong.unref();
+    try {
+      if (!(await this.canRun(p))) return 0;
+      const agent: AgentId = p.agent || 'claude';
+      let changes: unknown;
+      const res = await this.engine.run({
+        role: 'lead',
+        oneOff: true,
+        agent,
+        agentKey: await this.agents?.key(agent),
+        prompt: tidyPrompt(this.memory, job),
+        cwd: this.leadHome(p),
+        extraDirs: [],
+        model: p.model,
+        effort: 'low',
+        system: TIDY_SYSTEM,
+        tools: [tidyTool((c) => (changes = c))],
+        disallowedTools: [],
+        apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
+        canUseTool: async () => ({ allow: false, message: 'Only hand over the changes, with tidy_memory.' }),
+        mayStart: (own) => this.mayStart(p, own),
+        onText: () => {},
+        onStep: () => {},
+        onTokens: (sessionId, total) => this.usageLog.add(Date.now(), agent, p.id, undefined, turnUse(undefined, sessionId, total)),
+        signal: abort.signal,
+      });
+      if (!Array.isArray(changes)) throw new Error(res.error || 'it handed nothing back');
+      const n = applyTidy(this.memory, p, job, changes, 'Weekly clean-up');
+      this.memory.log.tidyDone(job.owner, now + TIDY_EVERY, job.files.map((f) => f.id));
+      return n;
+    } catch (e) {
+      console.error('[memory clean-up]', (e as Error).message);
+      this.memory.log.tidyDone(job.owner, now + TIDY_RETRY);
+      return 0;
+    } finally {
+      clearTimeout(tooLong);
+      this.tidying = false;
+    }
   }
 
   /** "Sort into files" on Memory: an agent groups the older notes into files. Its grouping waits for the owner. */

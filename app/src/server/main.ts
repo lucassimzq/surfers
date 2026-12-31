@@ -286,6 +286,7 @@ export async function startApp(opts: AppOptions = {}) {
   // And once a day. By the clock, looked at every hour: a timer of a day stands still while the Mac sleeps.
   let tidied = Date.now();
   const tidyTimer = setInterval(() => {
+    void orch.tidyMemory();
     if (Date.now() - tidied < 86400_000) return;
     tidied = Date.now();
     void orch.tidyDaily().catch((e) => console.error('[daily clean-up]', e));
@@ -1783,6 +1784,13 @@ export async function startApp(opts: AppOptions = {}) {
     ['DELETE', /^\/api\/projects\/([\w-]+)\/memory\/sort$/, async (m) => orch.discardSort(m[1])],
     // Recent changes: what was added, changed and removed, and Undo. The old address is what phones before 2026-12-31 use.
     ['GET', /^\/api\/projects\/([\w-]+)\/memory\/changes$/, async (m) => (store.project(m[1]), { changes: orch.memory.changes(m[1]) })],
+    // The weekly clean-up, on or off.
+    ['POST', /^\/api\/memory\/tidy$/, async (_m, b) => {
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'Say on or off');
+      store.data.settings = { ...store.data.settings, memoryTidy: b.on };
+      store.changed();
+      return { memoryTidy: b.on };
+    }],
     ['POST', /^\/api\/memory\/changes\/([\w-]+)\/undo$/, async (m) => orch.memory.undo(m[1])],
     ['POST', /^\/api\/messages\/([\w-]+)\/undo-memory$/, async (m) => orch.memory.undo(m[1])],
     // Live bot data stores (backing window.surfers.data in artifacts).
