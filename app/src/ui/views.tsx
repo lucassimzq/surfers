@@ -22,11 +22,13 @@ import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from 
 import { MOVE_MS, MOVE_S, left, reduced, usePresence } from './motion';
 import { Num } from './num';
 import { RunBlock, Under, runShowsAtEnd, runsUnder } from './runs';
-import { AppLine, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
+import { AppLine, Row, RunningStrip, ScheduledLine, WaitLine } from './app-sent';
+import { dataTitle } from '../shared/data-line';
 import { jobLayout, steers, yoursToSee } from '../shared/app-sent';
 import { leadUnread } from '../shared/unread';
 import { MadeImage, SentFiles } from './attach';
 import { TaskReport, reviewsInThread } from './task-report';
+import { saysSomething } from '../shared/task-meta';
 import { FormCard } from './forms';
 import { AppsPill, ArtifactCard, ArtifactsPill, MakingCard } from './artifact';
 import { useMaking } from './making';
@@ -228,10 +230,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
+    if (m.role === 'system' && m.pr) return <PrLineRow key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
     if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} cat={avatarOf(project)} chatKey={chatKey} run={m.run} fallback={prog.live ? noteLine(prog.live.text) : undefined} replying={live.on} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} id={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} under={saysTook.has(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
-    if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
+    if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} className={fresh(m.id)} /> : null;
     if (m.role === 'image') return <MadeImage key={m.id} m={m} run={ctx.run} className={fresh(m.id)} />;
     if (m.role === 'artifact') return arts.hidden.has(m.id) ? null : <ArtifactCard key={m.id} m={m} version={arts.version.get(m.id)} updated={arts.older.has(m.id)} fresh={!!fresh(m.id)} waits={making.waits === m.id} onReady={making.ready} />;
     if (m.role === 'form') return m.form ? <div key={m.id} className={fresh(m.id).trim()}><FormCard ctx={ctx} m={m} /></div> : null;
@@ -1801,7 +1804,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const agent = t.agent || 'claude';
   const takesNow = LIVE_AGENTS.has(agent);
   const works = t.busy || t.status === 'working';
-  const report = reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && !!t.report;
+  const report = reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && saysSomething(t);
   // The buttons in a row of their own at the end of the talk. Right under the last reply, that reply's time goes under
   // them, not behind them.
   const endRow = !next?.replyId && (steps.length > 0 || !!changes || !!toMerge);
@@ -1828,7 +1831,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} agent={agent} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
-                m.app ? <AppLine key={m.id} m={m} /> : m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
+                m.app ? <AppLine key={m.id} m={m} /> : m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : m.pr ? <PrLineRow key={m.id} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
               ) : m.role === 'data' ? (
                 m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} /> : null
               ) : m.role === 'talk' ? (
@@ -2592,22 +2595,29 @@ export const editNext = { id: '' };
 
 // ---------- live data ----------
 
-/** "Updated expenses: +1 row · Ramen ($14.50) [Undo]" in a chat, when an agent writes to the live store. */
-function DataLine({ ctx, m, fresh }: { ctx: Ctx; m: Message; fresh?: boolean }) {
-  const c = m.dataChange!;
+/** "Updated launch, 2 changes": what a turn wrote to the live data, on one line. It opens to each change with its Undo. */
+function DataLine({ ctx, m, className = '' }: { ctx: Ctx; m: Message; className?: string }) {
+  const changes = m.changes || [];
   return (
-    <p className={'sys mem-line' + (fresh ? ' fresh' : '') + (c.undone ? ' undone' : '')}>
-      <Icon name="page" size={14} />
-      <span className="mem-line-txt">
-        {c.undone ? 'Undone' : 'Updated'} <span className="mem-line-path">{c.collection}</span>: <b>{c.summary}</b>
-        {!c.undone && (
-          <span className="mem-line-acts">
-            <button className="linkbtn" onClick={() => void ctx.run(() => api('POST', `/api/messages/${m.id}/undo-data`))}>Undo</button>
-          </span>
-        )}
-      </span>
-    </p>
+    <Row id={m.id} className={className} title={dataTitle(changes)}>
+      <ul className="data-steps">
+        {changes.map(({ id, change: c }) => (
+          <li key={id} className={c.undone ? 'undone' : undefined}>
+            <span>{c.summary}</span>
+            {c.undone ? <em>Undone</em> : <button className="linkbtn" aria-label={`Undo ${c.summary}`} onClick={() => void ctx.run(() => api('POST', `/api/messages/${id}/undo-data`))}>Undo</button>}
+          </li>
+        ))}
+      </ul>
+    </Row>
   );
+}
+
+/** A pull request's one line, which changes as it goes: "#42 Merged". A long reason opens under it. */
+function PrLineRow({ m, className = '' }: { m: Message; className?: string }) {
+  const { head, more, needs } = m.pr!;
+  const words = <><b className={needs ? 'needs' : undefined}>{head}</b>{m.text.slice(head.length)}</>;
+  if (more) return <Row id={m.id} className={' pr-line' + className} title={words}><div className="run-note-text"><Text text={more} breaks /></div></Row>;
+  return <p className={'sys pr-line' + className} data-msg={m.id}>{words}</p>;
 }
 
 /**

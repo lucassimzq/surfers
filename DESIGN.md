@@ -321,7 +321,8 @@ Every tap gets an answer, and a failure never looks like a success.
 2. **Toasts sit above the message box**, never on it.
 3. **A lost connection always shows** as the amber "Reconnecting…" row over the dock (`side-dock.tsx`), whatever else the dock says. A start that never gets its state says so on the start screen with Try again.
 4. **A button that asks the crew for something shows it asked** ("Asked the crew…", "Stopping…", "Sending…") and can't be pressed twice meanwhile. A disabled button's tooltip says why.
-5. **A message never leaves without a file you attached.** If a file failed, Send asks first, and the chip says why it failed.
+5. **The app's own grey lines are news you can use, once.** One line per thing, changed in place as it goes (`#42 Opened` becomes `#42 Merged`), never a second line for the same thing. What the app does to itself, or what the screen shows already, isn't said. A problem goes to the end of the chat in one sentence; the rest opens under it.
+6. **A message never leaves without a file you attached.** If a file failed, Send asks first, and the chip says why it failed.
 6. **Stop stays in reach.** While the crew works and you type, a quiet Stop sits beside Send.
 7. **Every copy says so** with `copyToast`.
 8. **Draft text survives a restart** (`draft-keep.ts`); files don't.

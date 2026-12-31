@@ -1827,9 +1827,9 @@ final class AppStore {
     }
 
     /// Undo on a live-data update line in chat.
-    func undoData(_ message: Message) async {
-        let ok = await run { try await $0.send("POST", "/api/messages/\(message.id)/undo-data") }
-        if ok { dataSignal[message.dataChange?.store ?? message.projectId, default: 0] += 1 }
+    func undoData(_ step: DataStep, projectId: String) async {
+        let ok = await run { try await $0.send("POST", "/api/messages/\(step.id)/undo-data") }
+        if ok { dataSignal[step.change.store ?? projectId, default: 0] += 1 }
     }
 
     // MARK: Live-data artifacts (window.surfers.data)

@@ -56,6 +56,8 @@ import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
 import { MemoryLibrary, noteKey, SECRET_NOTE, unsavedLine, type UnsavedNote } from './memory.js';
+import { quietOldLines } from './quiet-lines.js';
+import { prLineOf, prSays } from '../shared/pr-line.js';
 import { entriesOf, MemoryLog } from './memory-log.js';
 import { applyTidy, dueTidy, TIDY_EVERY, TIDY_RETRY, TIDY_SYSTEM, tidyPrompt, tidyTool } from './memory-tidy.js';
 import { looksSecret } from './looks-secret.js';
@@ -295,6 +297,7 @@ export class Orchestrator {
     this.usageLog = new UsageLedger(store.dir, store.data.messages);
     this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed(), new MemoryLog(store.dir));
     this.takeMemoryLines();
+    if (quietOldLines(store.data)) store.changed();
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
     this.routines = new RoutineManager(store);
@@ -318,6 +321,7 @@ export class Orchestrator {
       queueTurn: (t, fn) => this.queueTurn(t, fn),
       taskTurn: (t, prompt) => this.taskTurn(t, prompt),
       waitOnOwner: (t, line) => this.waitOnOwner(t, line),
+      prLine: (pr, create) => this.prLine(pr, create),
     });
     this.prCards = new PrCards({
       get data() { return store.data; },
@@ -1559,7 +1563,7 @@ export class Orchestrator {
       this.pauseQueued(p.id, undefined);
       this.addMessage({ projectId: p.id, role: 'system', text: 'Stopped.' });
     } else if (halted === 'interjected') {
-      this.addMessage({ projectId: p.id, role: 'system', text: 'Interjected mid-turn.' });
+      // Your message is in the chat and answered next: nothing to say about it.
     } else if (signIn) {
       // Sign-in expired: your message waits, and the card offers Sign in, then Try again (never sent by itself).
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
@@ -2586,7 +2590,7 @@ export class Orchestrator {
       this.setQuestion(t, { kind: 'error', text: 'You stopped this task.', options: ['Continue'] });
       p.pending.push(`Task "${t.title}" (${t.id}) was stopped by the owner.`);
     } else if (halted === 'interjected') {
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Interjected mid-turn.' });
+      // Your message is in the chat and answered next: nothing to say about it.
     } else if (res.error && (res.signIn || isSignInError(res.error))) {
       // Sign-in expired: Needs you, with Sign in on the card; Continue picks up on the same session once you're back.
       this.agents?.signInFailed(agent);
@@ -2898,6 +2902,7 @@ export class Orchestrator {
         const now = await api.refresh(folder, pr.number).catch(() => undefined);
         if (now && now.state !== 'open') {
           Object.assign(pr, { state: now.state, updatedAt: Date.now() });
+          this.prLine(pr, true);
           out.push(`${pr.url} is already ${now.state}.`);
           continue;
         }
@@ -2905,7 +2910,7 @@ export class Orchestrator {
           await api.mergePr(folder, pr.number, method);
           Object.assign(pr, { state: 'merged', updatedAt: Date.now() });
           out.push('Merged ' + pr.url + '.');
-          this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Merged pull request #${pr.number}.` });
+          this.prLine(pr, true);
         } catch (e) {
           out.push(`Couldn't merge ${pr.url}: ${(e as Error).message}`);
         }
@@ -3438,7 +3443,6 @@ export class Orchestrator {
       return;
     }
     const of = this.checkIns.tryCount;
-    this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Checking on its background work (${n} of ${of}).` });
     t.line = 'Checking on its background work…';
     this.store.changed();
     this.queueTurn(t, () => this.taskTurn(t, checkInPrompt(labels, n, of)));
@@ -3601,6 +3605,24 @@ export class Orchestrator {
       if (list.length) repos.push(w);
     }
     return { prs: open, repos };
+  }
+
+  /** A pull request's one line in each of its tasks' chats, as it stands now (shared/pr-line.ts). create: also where it has none. */
+  private prLine(pr: PullRequest, create = false): void {
+    for (const t of this.data.tasks) {
+      if (!prOfTask(pr, t.id)) continue;
+      const repos = new Set([...t.worktrees.map((w) => w.folderName), ...this.prsOf(t).map((r) => r.folderName)]);
+      const words = prSays(pr, repos.size > 1);
+      const line = prLineOf(pr.id, words);
+      const had = this.data.messages.filter((m) => m.pr?.id === pr.id && m.taskId === t.id && !m.quiet).pop();
+      if (had ? had.text === line.text && had.pr!.more === line.pr!.more : !create) continue;
+      if (had && !words.problem) {
+        Object.assign(had, line);
+        continue;
+      }
+      if (had) had.quiet = true;
+      this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', ...line });
+    }
   }
 
   /** The pull requests a task tracks: the ones it opened or found, and ones it pushed to that another task opened. */
@@ -4627,7 +4649,7 @@ export class Orchestrator {
     if (made.length) {
       t.line = made.length === 1 ? 'Pull request opened.' : made.length + ' pull requests opened.';
       p.pending.push(`Pull requests opened for "${t.title}": ${made.map((m) => m.url).join(', ')}`);
-      this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: t.line });
+      for (const pr of made) this.prLine(pr, true);
     }
     this.store.changed();
     if (made.some((x) => x.number) || pushed.length) this.checkPrsSoon();
@@ -5264,6 +5286,7 @@ export class Orchestrator {
       }
       await this.evaluateAutoMerge(pr);
       await this.considerAutofix(pr);
+      this.prLine(pr);
       await this.refreshPrSteps(pr);
       return;
     }
@@ -5273,7 +5296,6 @@ export class Orchestrator {
     Object.assign(pr, fields, { updatedAt: Date.now() });
     if (fields.mergeable === undefined) delete pr.mergeable;
     if (news) {
-      this.addMessage({ projectId: p.id, taskId: pr.taskId, role: 'system', text: news });
       p.pending.push(`"${pr.title}" ${news}`);
     }
     // Fire event-driven GitHub Loop routines when PR checks or review state transition.
@@ -5284,7 +5306,6 @@ export class Orchestrator {
     }
     // Every task tracking it: the one that opened it, and any that pushed to its branch.
     for (const t of settle ? this.data.tasks.filter((x) => prOfTask(pr, x.id)) : []) {
-      if (news && t.id !== pr.taskId) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: news });
       if (t.status === 'done') continue;
       const how = await this.doneBy(t);
       if (how) this.settleBy(t, how);
@@ -5292,6 +5313,8 @@ export class Orchestrator {
         if (news) t.line = news;
       }
     }
+    // Passing is no news of its own (it said so up to 14 times in one task): the line only follows it.
+    this.prLine(pr, !!news && !(pr.state === 'open' && pr.checks === 'pass'));
     this.store.changed();
     if (pr.state === 'open') await this.evaluateAutoMerge(pr);
     await this.considerAutofix(pr);
@@ -5371,6 +5394,7 @@ export class Orchestrator {
   private restoreArchived(taskId: string): void {
     this.store.restoreArchived(taskId);
     this.takeMemoryLines();
+    if (quietOldLines(this.data)) this.store.changed();
   }
 
   /** What the owner asked to have remembered or forgotten this turn and wasn't, by chat ('lead:<id>', 'task:<id>'). */

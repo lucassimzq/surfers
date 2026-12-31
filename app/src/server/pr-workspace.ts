@@ -17,6 +17,7 @@ import type {
 } from '../shared/types.js';
 import { AUTOFIX_TRIES } from '../shared/types.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
+import { needsWords, prLineOf } from '../shared/pr-line.js';
 import { replyText } from '../shared/reply-text.js';
 import { allDiffs, behindBase, branchExists, copyChanges, fileDiff, forkPoint, git, pushedBranches, worktreeBranches } from './git.js';
 import { rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
@@ -43,6 +44,8 @@ export interface PrWorkspaceHost {
   prsOf(t: Task): PullRequest[];
   running(t: Task): boolean;
   addMessage(m: Omit<Message, 'id' | 'at'>): Message;
+  /** Its one line in the chats of its tasks, as it stands now. create: also where it has none yet. */
+  prLine(pr: PullRequest, create?: boolean): void;
   schedulePrs(): void;
   checkPrsSoon(): void;
   doneBy(t: Task): Promise<string | null>;
@@ -294,7 +297,7 @@ export class PrWorkspace {
         pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
         pr.updatedAt = Date.now();
         const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
-        this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
+        this.h.prLine(pr, true);
         this.h.store.changed();
         this.h.schedulePrs();
         await this.h.refreshPrSteps(pr);
@@ -313,7 +316,7 @@ export class PrWorkspace {
       }
     }
     const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
-    this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
+    this.h.prLine(pr, true);
     this.h.store.changed();
     this.h.schedulePrs();
     await this.h.refreshPrSteps(pr);
@@ -330,9 +333,7 @@ export class PrWorkspace {
     }
     delete pr.autoMerge;
     pr.updatedAt = Date.now();
-    if (prev && pr.number) {
-      this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge cancelled for pull request #${pr.number}.` });
-    }
+    if (prev) this.h.prLine(pr);
     this.h.store.changed();
     this.h.schedulePrs();
     await this.h.refreshPrSteps(pr);
@@ -353,14 +354,14 @@ export class PrWorkspace {
     // Safety guardrail #1: new commits pushed after arming pause auto-merge so unreviewed commits aren't merged.
     if (am.headSha && pr.headSha && am.headSha !== pr.headSha) {
       am.paused = 'New commits were pushed after auto-merge was armed.';
-      this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
+      this.h.prLine(pr, true);
       this.h.store.changed();
       return;
     }
     // Safety guardrail #2: failed checks or conflicts pause auto-merge and notify.
     if (pr.checks === 'fail' || pr.mergeable === 'conflicts') {
       am.paused = pr.checks === 'fail' ? 'A check failed.' : 'Pull request has conflicts.';
-      this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
+      this.h.prLine(pr, true);
       this.h.store.changed();
       return;
     }
@@ -382,11 +383,10 @@ export class PrWorkspace {
       delete pr.autoMerge;
       pr.updatedAt = Date.now();
       const msg = `Auto-merged pull request #${pr.number} (${am.method}) after checks passed.`;
-      this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: msg });
+      this.h.prLine(pr, true);
       const p = this.h.data.projects.find((x) => x.id === pr.projectId);
       if (p) p.pending.push(`"${pr.title}" ${msg}`);
       for (const t of this.h.data.tasks.filter((x) => prOfTask(pr, x.id))) {
-        if (t.id !== pr.taskId) this.h.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: msg });
         if (t.status === 'done') continue;
         const how = await this.h.doneBy(t);
         if (how) this.h.settleBy(t, how);
@@ -397,7 +397,7 @@ export class PrWorkspace {
     } catch (e) {
       if (pr.autoMerge) {
         pr.autoMerge.paused = 'Could not auto-merge: ' + (e as Error).message;
-        this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${pr.autoMerge.paused}` });
+        this.h.prLine(pr, true);
         this.h.store.changed();
       }
       return false;
@@ -453,7 +453,6 @@ export class PrWorkspace {
       const t = this.autofixTask(pr);
       if (t && af.state !== 'stopped') {
         const line = `${label}: checks pass after ${af.tries === 1 ? 'one autofix try' : af.tries + ' autofix tries'}.`;
-        this.h.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: line });
         // CI is green again: that is when you hear about it (the fix itself didn't ping).
         if (t.status === 'ready' && !this.h.running(t)) {
           t.line = line;
@@ -461,6 +460,7 @@ export class PrWorkspace {
         }
       }
       delete pr.autofix;
+      this.h.prLine(pr);
       this.h.store.changed();
       return false;
     }
@@ -493,8 +493,7 @@ export class PrWorkspace {
       const names = failing.map((c) => c.name);
       pr.autofix = { state: 'fixing', tries: tries + 1, sha, failed: names, at: Date.now() };
       pr.updatedAt = Date.now();
-      const said = `Autofix try ${tries + 1} of ${AUTOFIX_TRIES}: ${names.length ? names.join(', ') + ' failed' : 'checks failed'} on ${label}. Fixing it.`;
-      this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: said });
+      this.h.prLine(pr, true);
       t.status = 'working';
       t.line = 'Fixing CI on ' + label + '.';
       t.updatedAt = Date.now();
@@ -526,9 +525,9 @@ export class PrWorkspace {
     pr.updatedAt = Date.now();
     const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
     if (t) {
-      this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Autofix stopped on ${label}. ${why}` });
+      this.h.prLine(pr, true);
       if (!this.h.running(t) && t.status !== 'done') {
-        this.h.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
+        this.h.waitOnOwner(t, prLineOf(pr.id, needsWords(label, why)).text);
         void this.h.showSteps(t, true).catch(() => undefined);
       }
     }
@@ -540,6 +539,7 @@ export class PrWorkspace {
     if (pr.autofix?.state !== 'fixing') return;
     pr.autofix = { ...pr.autofix, state: 'pushed', at: Date.now() };
     pr.updatedAt = Date.now();
+    this.h.prLine(pr);
   }
 
   /** POST /api/prs/:id/autofix { off }: turns autofix off or on for one pull request. */
@@ -552,6 +552,7 @@ export class PrWorkspace {
       if (pr.autofix?.state === 'stopped') delete pr.autofix;
     }
     pr.updatedAt = Date.now();
+    this.h.prLine(pr);
     this.h.store.changed();
     if (!off) void this.considerAutofix(pr).catch(() => undefined);
     void this.h.refreshPrSteps(pr).catch(() => undefined);
@@ -626,7 +627,7 @@ export class PrWorkspace {
         const pushed = this.h.prsOf(t).find((r) => r.folderName === w.folderName && r.branch === branch && r.state === 'untracked');
         if (pushed && !this.h.data.prs.some((r) => r !== pushed && r.projectId === p.id && r.folderName === w.folderName && r.number === found.number)) {
           Object.assign(pushed, { number: found.number, url: found.url, title: found.title || pushed.title, state: found.state, headSha: found.headSha, base: found.base, draft: found.draft, updatedAt: Date.now() });
-          this.h.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found pull request #${found.number} for ${branch}${found.state === 'merged' ? ', already merged' : found.state === 'closed' ? ', closed' : ''}. Tracking it.` });
+          this.h.prLine(pushed, true);
           this.h.store.changed();
           continue;
         }
@@ -635,12 +636,11 @@ export class PrWorkspace {
         if (had) {
           if (prOfTask(had, t.id) || !trackNow.includes(branch)) continue;
           had.alsoTasks = [...(had.alsoTasks || []), t.id];
-          const owner = this.h.data.tasks.find((x) => x.id === had.taskId);
-          this.h.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found pull request #${found.number} for ${branch}${owner ? `, opened by "${owner.title}"` : ''}. Tracking it here too.` });
+          this.h.prLine(had, true);
           this.h.store.changed();
           continue;
         }
-        this.h.data.prs.push({
+        const made: PullRequest = {
           id: newId('pr'),
           projectId: p.id,
           taskId: t.id,
@@ -656,8 +656,9 @@ export class PrWorkspace {
           base: found.base,
           draft: found.draft,
           updatedAt: Date.now(),
-        });
-        this.h.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found ${found.draft && found.state === 'open' ? 'draft ' : ''}pull request #${found.number} for ${branch}${found.state === 'merged' ? ', already merged' : ''}. Tracking it.` });
+        };
+        this.h.data.prs.push(made);
+        this.h.prLine(made, true);
         this.h.store.changed();
       }
     }

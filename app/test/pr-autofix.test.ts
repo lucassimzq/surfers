@@ -210,7 +210,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     const block = /<outside-([0-9a-f]{12})>\n([\s\S]*)\n<\/outside-\1>/.exec(prompt)!;
     expect(block[2]).toContain('error: expected 200, got 500');
     expect(prompt.slice(block.index + block[0].length)).toContain('call open_pr to push the fix');
-    expect(messages(t)).toContain('Autofix try 1 of 3: app tests failed on app #7. Fixing it.');
+    expect(messages(t).filter((x) => x.includes('#7'))).toEqual(['#7 Pushed a fix, waiting for the checks']);
     expect(pr().autofix).toMatchObject({ state: 'pushed', tries: 1, sha: 'abc', failed: ['app tests'] });
 
     // Still running on the fix: nothing new.
@@ -219,7 +219,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     ci = 'pass';
     await refresh();
     expect(pr().autofix).toBeUndefined();
-    expect(messages(t)).toContain('app #7: checks pass after one autofix try.');
+    expect(messages(t)).toContain('#7 Opened');
     expect(app.store.task(t.id).status).toBe('ready');
   });
 
@@ -236,7 +236,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     expect(pr().autofix).toMatchObject({ state: 'stopped', tries: 1, why: 'No fix pushed: Flaky test, not the code.' });
     expect(app.store.task(t.id).status).toBe('needs');
     expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Fix the failed checks on PR #7']);
-    expect(messages(t)).toContain('Autofix stopped on app #7. No fix pushed: Flaky test, not the code.');
+    expect(messages(t)).toContain('#7 needs you. No fix pushed: Flaky test, not the code.');
     await refresh();
     expect(fixTurns()).toHaveLength(1);
   });
@@ -247,7 +247,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     for (let i = 0; i < 4; i++) await refresh();
     expect(fixTurns().map((r) => /try (\d) of 3/.exec(r.prompt)?.[1])).toEqual(['1', '2', '3']);
     expect(pr().autofix).toMatchObject({ state: 'stopped', tries: 3, why: 'Checks still fail after 3 tries.' });
-    expect(app.store.task(t.id)).toMatchObject({ status: 'needs', line: 'Autofix stopped on app #7: Checks still fail after 3 tries.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'needs', line: 'app #7 needs you. Checks still fail after 3 tries.' });
     expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Fix the failed checks on PR #7']);
 
     // Fix checks starts the count over with a try right away.

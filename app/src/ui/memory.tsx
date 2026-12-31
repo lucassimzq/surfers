@@ -211,11 +211,9 @@ function rowsOf(files: MemoryFileView[], shared: boolean, folded: Set<string>): 
   return rows;
 }
 
-/** The library as a short list for the side panel: both groups, files with their folder, New marks. A click opens the file in Memory. */
+/** The library as a short list for the side panel: both groups, files with their folder. A click opens the file in Memory. */
 export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; project: Project; current?: string; onOpen: (fileId: string) => void }) {
   const tree = memoryTree(ctx.snap, project.id);
-  const lib = libraryOf(ctx.snap, project.id);
-  const isNew = (f: MemoryFileView) => f.id !== current && (f.unseen || lib.notesOf(f.id).some((n) => n.unseen));
   const group = (shared: boolean, files: MemoryFileView[]) => (
     <div className="pn-grp" role="group" aria-label={libName(shared)}>
       <h3>{libName(shared)}<span>{files.length || ''}</span></h3>
@@ -225,7 +223,6 @@ export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
           <button key={f.id} className="pn-row pn-file" aria-current={f.id === current ? 'true' : undefined} onClick={() => onOpen(f.id)}>
             <Icon name="note" size={15} />
             <span className="pn-file-name">{at > 0 && <i>{f.path.slice(0, at + 1)}</i>}{baseName(f.path)}</span>
-            {isNew(f) && <span className="mem-new">New</span>}
           </button>
         );
       })}
@@ -248,7 +245,7 @@ export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
           <button className="pn-row pn-file" aria-current={current === UNSORTED ? 'true' : undefined} onClick={() => onOpen(UNSORTED)}>
             <Icon name="memory" size={15} />
             <span className="pn-file-name">Older notes</span>
-            {tree.unsorted.some((n) => n.unseen) ? <span className="mem-new">New</span> : <span className="mem-count">{tree.unsorted.length}</span>}
+            <span className="mem-count">{tree.unsorted.length}</span>
           </button>
         </div>
       )}
@@ -294,16 +291,8 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
   // A file just made may not be in the state yet: until it is, the screen shows the first one, and keeps the choice.
   const current = sel === RECENT ? RECENT : sel === UNSORTED && tree.unsorted.length ? UNSORTED : open ? open.id : tree.unsorted.length ? UNSORTED : all[0]?.id || '';
 
-  // Notes an agent saved since you last looked keep their New tag while the file is open; opening it clears it on the Mac.
-  const fresh = useRef<Set<string>>(new Set());
-  const freshFile = useRef('');
-  if (freshFile.current !== current) {
-    freshFile.current = current;
-    fresh.current = new Set();
-  }
   useEffect(() => onCurrent?.(current), [current]);
   const openNotes = current === RECENT ? [] : current === UNSORTED ? tree.unsorted : current ? lib.notesOf(current) : [];
-  for (const n of openNotes) if (n.unseen) fresh.current.add(n.id);
   const openUnseen = current === UNSORTED ? openNotes.some((n) => n.unseen) : !!open && (open.unseen || openNotes.some((n) => n.unseen));
   useEffect(() => {
     if (!openUnseen) return;
@@ -311,7 +300,6 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
     else if (current) void api('POST', `/api/memory/files/${current}/seen`).catch(() => {});
   }, [current, openUnseen, project.id]);
 
-  const fileNew = (f: MemoryFileView) => f.id !== current && (f.unseen || lib.notesOf(f.id).some((n) => n.unseen));
   const toggle = (key: string) => setFolded((s) => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
 
   const makeFile = async (shared: boolean, path: string) => {
@@ -361,7 +349,6 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
       >
         <Icon name="note" size={15} />
         <span className="mem-item-name">{label}</span>
-        {fileNew(f) && <span className="mem-new">New</span>}
       </button>
     );
 
@@ -419,7 +406,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             <button className="mem-item" aria-current={current === UNSORTED ? 'true' : undefined} onClick={() => setSel(UNSORTED)}>
               <Icon name="memory" size={15} />
               <span className="mem-item-name">Older notes</span>
-              {current !== UNSORTED && tree.unsorted.some((n) => n.unseen) ? <span className="mem-new">New</span> : <span className="mem-count">{tree.unsorted.length}</span>}
+              <span className="mem-count">{tree.unsorted.length}</span>
             </button>
           </>
         )}
@@ -473,9 +460,9 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             {current === RECENT ? (
               <Recent key={project.id} ctx={ctx} project={project} />
             ) : current === UNSORTED ? (
-              <Unsorted ctx={ctx} project={project} notes={tree.unsorted} sort={tree.sort} editing={editing} setEditing={setEditing} isNew={(n) => fresh.current.has(n.id)} />
+              <Unsorted ctx={ctx} project={project} notes={tree.unsorted} sort={tree.sort} editing={editing} setEditing={setEditing} />
             ) : open ? (
-              <FileView ctx={ctx} project={project} f={open} notes={openNotes} editing={editing} setEditing={setEditing} isNew={(n) => fresh.current.has(n.id)} />
+              <FileView ctx={ctx} project={project} f={open} notes={openNotes} editing={editing} setEditing={setEditing} />
             ) : (
               <div className="mem-blank">
                 <h2>No memory yet</h2>
@@ -495,7 +482,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
   );
 }
 
-function NoteCard({ n, isNew, where, onEdit }: { n: Note; isNew: boolean; where: string; onEdit: () => void }) {
+function NoteCard({ n, where, onEdit }: { n: Note; where: string; onEdit: () => void }) {
   return (
     <div
       className="note"
@@ -508,7 +495,7 @@ function NoteCard({ n, isNew, where, onEdit }: { n: Note; isNew: boolean; where:
       onDoubleClick={onEdit}
     >
       <div>
-        <span>{isNew && <span className="newtag">New</span>}{n.text}</span>
+        <span>{n.text}</span>
         {n.was && n.changedAt && Date.now() - n.changedAt < WAS_FOR && <span className="note-was">Replaced <s>{n.was}</s></span>}
         <small>{n.source}</small>
       </div>
@@ -520,29 +507,27 @@ function NoteCard({ n, isNew, where, onEdit }: { n: Note; isNew: boolean; where:
   );
 }
 
-function NoteList({ ctx, notes, editing, setEditing, isNew, where }: { ctx: Ctx; notes: Note[]; editing: string; setEditing: (id: string) => void; isNew: (n: Note) => boolean; where: string }) {
-  const list = [...notes.filter(isNew).reverse(), ...notes.filter((n) => !isNew(n))];
+function NoteList({ ctx, notes, editing, setEditing, where }: { ctx: Ctx; notes: Note[]; editing: string; setEditing: (id: string) => void; where: string }) {
   return (
     <div className="mem-notes">
-      {list.map((n) =>
+      {notes.map((n) =>
         editing === n.id ? (
           <NoteEditor key={n.id} ctx={ctx} n={n} onDone={() => setEditing('')} />
         ) : (
-          <NoteCard key={n.id} n={n} isNew={isNew(n)} where={where} onEdit={() => setEditing(n.id)} />
+          <NoteCard key={n.id} n={n} where={where} onEdit={() => setEditing(n.id)} />
         ),
       )}
     </div>
   );
 }
 
-function FileView({ ctx, project, f, notes, editing, setEditing, isNew }: {
+function FileView({ ctx, project, f, notes, editing, setEditing }: {
   ctx: Ctx;
   project: Project;
   f: MemoryFileView;
   notes: Note[];
   editing: string;
   setEditing: (id: string) => void;
-  isNew: (n: Note) => boolean;
 }) {
   const patch = (b: object) => ctx.run(() => api('PATCH', `/api/memory/files/${f.id}`, b));
   return (
@@ -553,7 +538,7 @@ function FileView({ ctx, project, f, notes, editing, setEditing, isNew }: {
       <p className="mem-quiet mem-hint">Sessions see this summary and open the file when it bears on their work.</p>
       {f.replaced && <p className="mem-note"><Icon name="memory" size={14} /> This project has its own {f.path}, so sessions here use that one instead.</p>}
       {notes.length ? (
-        <NoteList ctx={ctx} notes={notes} editing={editing} setEditing={setEditing} isNew={isNew} where={f.path} />
+        <NoteList ctx={ctx} notes={notes} editing={editing} setEditing={setEditing} where={f.path} />
       ) : (
         <p className="muted mem-none">No notes yet. Add one below, or ask the agent to remember something here.</p>
       )}
@@ -641,14 +626,13 @@ function Recent({ ctx, project }: { ctx: Ctx; project: Project }) {
 }
 
 /** Older notes, from before the library: they still load in full, until you accept "Sort into files". */
-function Unsorted({ ctx, project, notes, sort, editing, setEditing, isNew }: {
+function Unsorted({ ctx, project, notes, sort, editing, setEditing }: {
   ctx: Ctx;
   project: Project;
   notes: Note[];
   sort?: Project['memorySort'];
   editing: string;
   setEditing: (id: string) => void;
-  isNew: (n: Note) => boolean;
 }) {
   const words = notes.reduce((s, n) => s + n.text.split(/\s+/).filter(Boolean).length, 0);
   if (sort?.state === 'ready') return <SortReview ctx={ctx} project={project} notes={notes} files={sort.files} />;
@@ -665,7 +649,7 @@ function Unsorted({ ctx, project, notes, sort, editing, setEditing, isNew }: {
         )}
         <span className="mem-quiet">{sort?.state === 'working' ? 'An agent is grouping them. You check the result before anything changes.' : sort?.state === 'failed' ? `It didn't work: ${sort.error}` : 'An agent groups them. You check the result before anything changes.'}</span>
       </div>
-      <NoteList ctx={ctx} notes={notes} editing={editing} setEditing={setEditing} isNew={isNew} where={project.name + "'s memory"} />
+      <NoteList ctx={ctx} notes={notes} editing={editing} setEditing={setEditing} where={project.name + "'s memory"} />
     </>
   );
 }

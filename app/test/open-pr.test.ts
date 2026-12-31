@@ -118,7 +118,7 @@ describe('agents open pull requests when asked', () => {
     expect(s.tasks[0].line).toBe('Pull request opened.');
     expect(s.prs).toHaveLength(1);
     expect(s.prs[0]).toMatchObject({ taskId: task.id, number: 7, state: 'open' });
-    expect(s.messages.some((m: any) => m.taskId === task.id && m.text === 'Pull request opened.')).toBe(true);
+    expect(s.messages.some((m: any) => m.taskId === task.id && m.text === '#7 Opened')).toBe(true);
     expect(execFileSync('git', ['branch', '--list'], { cwd: bare }).toString()).toContain(task.branch);
 
     const again = await text(tool.run({}));

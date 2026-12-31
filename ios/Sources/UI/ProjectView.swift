@@ -309,21 +309,18 @@ struct BoardCard: View {
     }
 }
 
-/// Notes every session of the project starts with. Agents' new and changed notes show New until you open it. Same as the Mac.
+/// Notes every session of the project starts with. Same as the Mac.
 @MainActor
 struct Memory: View {
     @Environment(AppStore.self) private var store
     let projectId: String
     @State private var deleting: Note?
     @State private var editing: Note?
-    /// Notes that were New when you came in keep the tag while you're here; opening Memory clears it on the Mac.
-    @State private var fresh: Set<String> = []
 
     var body: some View {
-        let all = store.live.notes.filter { $0.projectId == projectId }
-        let notes: [Note] = Array(all.filter { fresh.contains($0.id) }.reversed()) + all.filter { !fresh.contains($0.id) }
-        let words = all.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
-        let unseen = all.filter { $0.unseen == true }.map(\.id)
+        let notes = store.live.notes.filter { $0.projectId == projectId }
+        let words = notes.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
+        let unseen = notes.filter { $0.unseen == true }.map(\.id)
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if !notes.isEmpty, store.showsTip("memory"), let project = store.project(projectId) {
@@ -352,7 +349,7 @@ struct Memory: View {
                 }
                 ForEach(notes) { note in
                     HStack(alignment: .top, spacing: 8) {
-                        noteText(note, isNew: fresh.contains(note.id))
+                        noteText(note)
                         Spacer(minLength: 0)
                         Menu {
                             Button("Edit", systemImage: "pencil") { editing = note }
@@ -397,7 +394,6 @@ struct Memory: View {
         }
         .task(id: unseen) {
             guard !unseen.isEmpty else { return }
-            fresh.formUnion(unseen)
             await store.seenNotes(projectId: projectId)
         }
         .sheet(item: $editing) { note in NoteEditSheet(note: note) { deleting = note } }
@@ -409,10 +405,10 @@ struct Memory: View {
         }
     }
 
-    private func noteText(_ note: Note, isNew: Bool) -> some View {
+    private func noteText(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             // Inline Markdown, as in a reply: `code` and **bold** read as written, not as marks.
-            (isNew ? Text("New · ").font(.callout.weight(.semibold)).foregroundStyle(Theme.ink) + Text(ReplyText.inline(note.text)).font(.callout) : Text(ReplyText.inline(note.text)).font(.callout))
+            Text(ReplyText.inline(note.text)).font(.callout)
             if let was = note.recentlyReplaced {
                 (Text("Replaced ") + Text(was).strikethrough()).font(.footnote).foregroundStyle(Theme.ink3)
             }

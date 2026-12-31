@@ -499,11 +499,14 @@ final class StateIndex {
             f.rev = snap.rev
             var chatArtifactCounts: [String: [String: Int]] = [:]
             var madeTitles: [String: Set<String>] = [:]
+            var withData: Set<String> = []
             var lastTask = "", lastTaskKey = "", lastProject = "", lastProjectKey = ""
             for m in snap.messages {
                 f.said &+= m.searchKey
                 // What went into memory isn't chat: only a Mac from before 2026-12-31 still sends it.
                 if m.role == "memory" { continue }
+                // Lines the Mac no longer writes, kept for the record.
+                if m.role == "system" && m.quiet == true { continue }
                 if m.role == "form" { f.forms[m.id] = m }
                 if m.role == "artifact" {
                     f.artifactCount += 1
@@ -530,6 +533,7 @@ final class StateIndex {
                     if tid != lastTask { lastTask = tid; lastTaskKey = "t:" + tid }
                     let key = lastTaskKey
                     f.chatMessages[key, default: []].append(m)
+                    if m.role == "data" { withData.insert(key) }
                     if m.role == "artifact" {
                         let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
                         chatArtifactCounts[key, default: [:]][m.text] = v
@@ -549,6 +553,7 @@ final class StateIndex {
                         if m.projectId != lastProject { lastProject = m.projectId; lastProjectKey = "p:" + m.projectId }
                         let key = lastProjectKey
                         f.chatMessages[key, default: []].append(m)
+                        if m.role == "data" { withData.insert(key) }
                         if m.role == "artifact" {
                             let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
                             chatArtifactCounts[key, default: [:]][m.text] = v
@@ -567,6 +572,8 @@ final class StateIndex {
                     f.appMessagesByProject[m.projectId, default: []].append(m)
                 }
             }
+            // What a turn changed in the live data is one line.
+            for key in withData { f.chatMessages[key] = DataLines.fold(f.chatMessages[key] ?? []) }
             for (tid, titles) in madeTitles { f.made[tid, default: TaskMade()].artifacts = titles.count }
 
             // A bot's chat works like a group: work hangs under the message of yours that asked for it, so its card leaves the list.

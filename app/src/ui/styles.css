@@ -873,24 +873,21 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .note-acts .x:hover { background: var(--hover); color: var(--ink); }
 .note-was { font-size: 13px; color: var(--ink3); }
 .note-was s { color: var(--ink3); }
-/* New: an agent saved or changed it since you last opened Memory. Ink, because nothing here needs you. */
-.newtag { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; padding: 0 7px; border-radius: 999px; background: var(--ink); color: var(--on-ink); margin-right: 7px; vertical-align: 1px; }
 .note.editing { scroll-margin: 24px 0; background: var(--card); box-shadow: 0 0 0 1.5px var(--ink3); flex-direction: column; align-items: stretch; gap: 12px; }
 .note-edit { width: 100%; border: 0; outline: 0; background: transparent; resize: none; padding: 0; font: inherit; line-height: 1.45; overflow: hidden; }
 .note-edit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .note-edit-row small { font-size: 13px; color: var(--ink3); }
-/* "Saved to memory" in a chat: one quiet line with Edit and Undo. */
-/* The icon, then the note as one block that wraps, with Edit and Undo right after its last word (kept together), never
-   far off at the column's edge. */
-.mem-line { display: flex; align-items: flex-start; column-gap: 8px; margin: 0; max-width: var(--text-w); }
-.mem-line > svg { flex: none; margin-top: calc((1lh - 14px) / 2); color: var(--ink3); }
-.mem-line-txt { flex: 0 1 auto; min-width: 0; }
-.mem-line-acts { display: inline-flex; gap: 8px; margin-left: 8px; white-space: nowrap; vertical-align: baseline; }
-.mem-line-acts .linkbtn { display: inline; }
-.mem-line-txt b { color: var(--ink); font-weight: 500; }
-.mem-line.undone .mem-line-txt b { font-weight: 500; color: var(--ink2); }
-.mem-line .linkbtn { font-size: 13px; }
-.mem-line-path { font-family: var(--mono); font-size: 12px; color: var(--ink); background: var(--raised); padding: 1px 6px; border-radius: 10px; overflow-wrap: anywhere; }
+/* What a turn changed in the live data, open: each change with its Undo. */
+.data-steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-width: var(--text-w); font-size: 13px; line-height: 20px; color: var(--ink2); }
+.data-steps li { display: flex; align-items: baseline; gap: 12px; }
+.data-steps li > span { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.data-steps .undone, .data-steps em { color: var(--ink3); font-style: normal; }
+.data-steps .linkbtn { flex: none; font-size: 13px; line-height: 20px; }
+/* A pull request's one line. Its number stands out a little; red when it needs you. */
+.pr-line b { font-weight: 500; color: var(--ink); }
+.pr-line b.needs { color: var(--del); }
+.pr-line .run-sum { align-items: baseline; color: var(--ink2); text-align: left; }
+.pr-line .run-line { white-space: normal; overflow: visible; }
 
 /* Memory: a tree of files on the left, the open file on the right (mock "Memory library mock", 2026-11-21). */
 .mem { flex: 1; min-height: 0; display: flex; }

@@ -343,7 +343,9 @@ Those tasks stay hidden (2026-11-25): a task with `threadId` shows in no bot cha
 Each bot/project can keep a lightweight JSON collections store outside `state.json` (`<dataDir>/stores/<projectId>/data.json`), surfaced to sandboxed HTML artifacts through the injected `window.surfers.data` bridge on Mac and iPhone. A page that uses it loads libraries (jsDelivr, unpkg, cdnjs, esm.sh, Tailwind's CDN) and Google Fonts, and nothing else from the web. `window.surfers.prompt(text)` sends a message only on a press in the page.
 
 - `Project.dataRev?: number`: revision counter bumped on every store write (keeps `GET /api/state` small).
-- `Message.role = "data"` with `dataChange?: { entryId, collection, summary, rev, undone? }`: quiet chat line with one-tap Undo.
+- `Message.role = "data"` with `dataChange?: { entryId, collection, summary, rev, undone? }`: what a turn changed in the live data. Chats draw a turn's changes as one line on the first of them ("Updated launch, 2 changes"), which opens to each with its Undo.
+- `Message.role = "system"` with `pr?: { id, head, more?, needs? }`: a pull request's one line in a task's chat. The Mac rewrites it as the pull request moves on ("#42 Opened", "#42 Merged"); a problem goes to the end of the chat. `head` is the bolder start of `text`, `more` the whole reason it opens to, `needs` makes `head` red. An app that doesn't know `pr` shows `text`.
+- `Message.role = "system"` with `quiet: true`: an old line that said nothing you needed. Leave it out.
 - `GET /api/projects/:id/data`: returns `{ rev, updatedAt, collections }` (deflated over the relay when `accept-encoding: deflate` is sent).
 - `POST /api/projects/:id/data/mutate`: applies `{ collection, op, items?, id?, patch?, value?, summary?, idempotencyKey? }` from an artifact (or flushed iPhone offline queue), bumps `dataRev`, notifies the bot via `project.pending`, and returns the updated snapshot. Duplicate `idempotencyKey` retries are ignored safely.
 - `POST /api/messages/:id/undo-data`: reverts the collection from that `role: "data"` message's history entry and marks `dataChange.undone = true`.

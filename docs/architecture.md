@@ -73,7 +73,7 @@ Everything else is plain git, which is why the host barely matters.
 - A library of short files per project, plus one shared by all projects, kept as structured data in the app's state (`memoryFiles`, notes with a `fileId`) and exported as Markdown. See `app/src/server/memory.ts`.
 - Sessions start with a one-line index of the files (path and summary); agents decide which to open with `read_memory`, and find things with `search_memory`. Nobody sets when a file loads.
 - The lead attaches the files a task needs with `start_task`'s `memory`; those load in full into the task's prompt.
-- A finishing task's notes go straight into the file it names, marked New.
+- A finishing task's notes go straight into the file it names.
 - Every save, change and removal is kept in `memory-changes.json` next to the state (`memory-log.ts`), for Recent changes and Undo. It is not in the state, so it is only sent when that screen asks. Memory lines of older chats moved there.
 
 ### State

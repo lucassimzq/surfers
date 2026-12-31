@@ -814,7 +814,7 @@ export interface Message {
   /**
    * For role 'run' or 'assistant' in a lead or bot chat: part of a turn that only started tasks hanging under your
    * message, whose cards already say so (quietTurn in shared/bot-threads.ts). Chats leave it out; it never counts as
-   * unread or notifies. Kept for the record.
+   * unread or notifies. Kept for the record. For role 'system': a line that said nothing you needed (server/quiet-lines.ts).
    */
   quiet?: true;
   /**
@@ -840,6 +840,10 @@ export interface Message {
   routine?: RoutineCardInfo;
   /** For role 'data': a write to this bot/project's live data store, with one-tap Undo. */
   dataChange?: DataChange;
+  /** In a window only, never saved: every change of the turn, on its first one (shared/data-line.ts). */
+  changes?: DataStep[];
+  /** For role 'system': a pull request's one line, which changes as it goes (shared/pr-line.ts). text is the whole line. */
+  pr?: PrLine;
   /** For role 'access': the bot asked for a folder, an app, a computer or images, and what you did about it. */
   access?: AccessAsk;
   /** For role 'talk': one crew asked another crew a question (ask_crew), and its answer. In both crews' chats. */
@@ -860,6 +864,24 @@ export interface Message {
   /** For role 'user': you scheduled it, and this is when it ran or the task it waited for. */
   scheduled?: { at?: number; after?: string };
   at: number;
+}
+
+/** A pull request's line in a task's chat: which one, and how its text is drawn. */
+export interface PrLine {
+  /** PullRequest.id, or 'old:…' for a line from before that names one no longer followed. */
+  id: string;
+  /** The start of text, drawn bolder: "#42", or "#42 needs you.". */
+  head: string;
+  /** The whole reason, which the line opens to. */
+  more?: string;
+  /** It stopped and waits on you: head is red. */
+  needs?: true;
+}
+
+/** One change to the live data, as its line opens to it. id is its message, for Undo. */
+export interface DataStep {
+  id: string;
+  change: DataChange;
 }
 
 /** Something the app sent an agent in a chat that you didn't write. */

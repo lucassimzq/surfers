@@ -552,9 +552,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     var reviewsInThread: Bool { (worktrees ?? []).isEmpty || hasChanges == false }
 
     /// The report at the end of its thread (Finished or Resolved, with its files): a Ready task with nothing to
-    /// merge, like one the Mac keeps Ready for the files it made or for changes you're still sending, or a Resolved
-    /// one that made files.
-    var showsReport: Bool { (status == "ready" && reviewsInThread) || (status == "done" && !(report?.files ?? []).isEmpty) }
+    /// merge, or a Resolved one, that made files, or a Ready one where something is missing. With neither it only said
+    /// that it finished, which its mark shows already.
+    var showsReport: Bool { !(report?.files ?? []).isEmpty ? status == "done" || (status == "ready" && reviewsInThread) : status == "ready" && reviewsInThread && !(report?.incomplete ?? "").isEmpty }
 
     /// What the message box says. A Resolved task's box stays open: sending reopens it on the Mac.
     /// The task without what changes on every step it takes (its line, when it last changed, when it last used its
@@ -799,6 +799,10 @@ struct MessageFields: Decodable, Hashable {
     var attachments: [Attachment]?
     /// For role "data": a write to this bot/project's live JSON data store, with one-tap Undo.
     var dataChange: DataChange?
+    /// Worked out here, never sent: every change of the turn, on its first one (DataLines).
+    @Lenient var changes: [DataStep]? = nil
+    /// For role "system": a pull request's one line, which changes as it goes. text is all of it. Missing on older Macs.
+    @Lenient var pr: PrLine? = nil
     /// For role "artifact": a page, document or picture an agent showed you.
     var artifact: ArtifactInfo?
     /// For role "form": the questions an agent asked, your draft, and what you sent.
@@ -820,6 +824,7 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var next: [NextStep]?
     /// For role "run" or "assistant" in a bot chat: part of a turn that only started tasks under your message, whose
     /// cards already say so. Left out of the chat and never unread (Message.quiet on the Mac). Missing on older Macs.
+    /// For role "system": a line that said nothing you needed, left out too.
     @Lenient var quiet: Bool?
     /// For role "access": the bot asked for a folder, an app, a computer or images, and what you did about it.
     @Lenient var access: AccessAsk? = nil
@@ -929,6 +934,15 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var run: Run? { box.f.run }
     var attachments: [Attachment]? { box.f.attachments }
     var dataChange: DataChange? { box.f.dataChange }
+    var changes: [DataStep]? {
+        get { box.f.changes }
+        set {
+            var f = box.f
+            f.changes = newValue
+            box = Box(f)
+        }
+    }
+    var pr: PrLine? { box.f.pr }
     var artifact: ArtifactInfo? { box.f.artifact }
     var form: FormState? { box.f.form }
     var resume: Bool? { box.f.resume }
@@ -1266,6 +1280,21 @@ struct DataChange: Decodable, Hashable {
     var undone: Bool?
     /// Whose store it changed, when not the message's own bot: a group id or a teammate's bot id.
     var store: String?
+}
+
+/// One change to the live data, as its line opens to it. id is its message, for Undo.
+struct DataStep: Decodable, Hashable, Identifiable {
+    let id: String
+    let change: DataChange
+}
+
+/// How a pull request's line is drawn: head ("#42", or "#42 needs you.") is the bolder start of its text, more the whole
+/// reason it opens to, needs that it waits on you.
+struct PrLine: Decodable, Hashable {
+    let id: String
+    let head: String
+    var more: String?
+    var needs: Bool?
 }
 
 /// Why a project's messages are waiting for its AI.

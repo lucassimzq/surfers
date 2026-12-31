@@ -12,9 +12,9 @@ import { SHOW_IN_FINDER } from './platform';
 export const reviewsInThread = (t: Task) => t.worktrees.length === 0 || t.hasChanges === false;
 
 /**
- * The end of a finished task's thread: the files it wrote. What it kept in memory
- * isn't said here. No buttons: it is Done by itself when there
- * is nothing to merge, and anything more is a message to it (its Next card, or the message box).
+ * The end of a finished task's thread: the files it wrote, and what is missing. What it kept in memory isn't said here.
+ * No buttons: it is Done by itself when there is nothing to merge, and anything more is a message to it (its Next card,
+ * or the message box).
  */
 export function TaskReport({ ctx, task: t }: { ctx: Ctx; task: Task }) {
   const r = t.report;

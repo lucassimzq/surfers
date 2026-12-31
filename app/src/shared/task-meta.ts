@@ -276,3 +276,6 @@ export function pausedUntil(t: Pick<Task, 'status' | 'agent' | 'line'>, usage: S
   const until = usage?.[t.agent || DEFAULT_AGENT]?.limitedUntil;
   return until && until > now ? until : undefined;
 }
+
+/** A report with neither files nor anything missing only said that it finished, which its mark shows already. */
+export const saysSomething = (t: Task) => !!t.report && (t.report.files.length > 0 || (t.status === 'ready' && !!t.report.incomplete));
