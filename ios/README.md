@@ -99,6 +99,7 @@ The app icon is the black and white Surfers cat (solid head, eyes cut out, no ha
 | The Mac's data, as its API sends it | `Sources/Model/Types.swift` |
 | Unread rules, same as the Mac | `Sources/Model/Unread.swift` |
 | Calls to the Mac, through the relay | `Sources/Net/MacAPI.swift` |
+| The reply being written, word by word, and the page being made | `Sources/Model/LiveReply.swift`, `Sources/UI/LiveBubble.swift` |
 | Sign-in, devices and the relay connection | `Sources/Net/RelayLink.swift` |
 | Sealing (X25519, HKDF, ChaCha20-Poly1305) | `Sources/Net/RelayCrypto.swift` |
 | Secrets on the phone (Keychain) | `Sources/Net/Keychain.swift` |

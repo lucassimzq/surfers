@@ -355,4 +355,59 @@ final class LongChatTests: XCTestCase {
         XCTAssertGreaterThan(Redraws.counts["MessageRow"] ?? 0, 0, "the reply drew")
         XCTAssertEqual(Redraws.counts["ChatLayoutOnMain"] ?? 0, 0, "the chat was laid out on the main thread")
     }
+
+    /// A reply coming in word by word (LiveReply) is drawn by its own bubble: the rows of the long chat above it stay as
+    /// they are, and the chat keeps up with the screen while it follows the words down.
+    func testAReplyBeingWrittenLeavesTheRowsOfALongChatAlone() async throws {
+        let mac = DeltaMac(BigChat.state(messages: 20_000))
+        mac.install()
+        let store = AppStore()
+        store.writing.ask = { _ in [] }
+        store.writing.calm = { false }
+        store.macSaidForTests("changed")
+        let loaded = await Wait.until(60) { store.loaded }
+        XCTAssertTrue(loaded)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let w = UIWindow(windowScene: scene)
+        w.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        w.rootViewController = UIHostingController(rootView: NavigationStack { ProjectView(id: BigChat.bot) }.environment(store))
+        w.makeKeyAndVisible()
+        let chat = await Wait.chat(in: w, timeout: 60)
+        let s = try XCTUnwrap(chat, "the chat drew")
+        let ok = await Wait.settled(s, 60)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.writing.chat, "p:" + BigChat.bot, "the Mac was asked for this chat's words")
+
+        let words = "The trains are earlier in the morning, so the temples come first and the river after lunch. "
+        var at = 0
+        func say(_ add: String) {
+            store.writing.take(LiveWords(key: "lead:" + BigChat.bot, turn: "lt1", what: .words(at: at, add: add, saved: nil)))
+            at += add.utf16.count
+        }
+        // The bubble comes, which may draw the working line's row once.
+        say(words + words + "\n\n")
+        let came = await Wait.until(10) { store.writing.look.on && store.writing.shown.count > 150 }
+        XCTAssertTrue(came)
+        await Wait.quiet(10, still: 0.3) { Redraws.counts }
+        let from = s.contentSize.height
+        Redraws.reset()
+        Redraws.on = true
+        // Four times a second, as the Mac sends them.
+        for i in 0..<16 {
+            say(i % 4 == 3 ? words + "\n\n" : words)
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let all = await Wait.until(10) { store.writing.shown.utf16.count >= at - 2 }
+        XCTAssertTrue(all, "every word shows")
+        Redraws.on = false
+        let end = await Wait.until(10) { abs(s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height - s.contentOffset.y) < 2 }
+        print("LONG a reply word by word in 20,000 messages: \(Redraws.counts), \(Int(s.contentSize.height - from)) pt longer")
+        XCTAssertGreaterThan(s.contentSize.height - from, 200, "the bubble grew")
+        XCTAssertTrue(end, "the chat followed the words")
+        XCTAssertEqual(Redraws.counts["MessageRow"] ?? 0, 0, "no row was drawn again: \(Redraws.counts)")
+        XCTAssertEqual(Redraws.counts["ProjectView"] ?? 0, 0, "the screen wasn't either")
+        XCTAssertEqual(Redraws.counts["ChatLayoutOnMain"] ?? 0, 0)
+        store.writing.open("p:" + BigChat.bot, false)
+        w.isHidden = true
+    }
 }
