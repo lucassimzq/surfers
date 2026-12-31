@@ -15,31 +15,49 @@ final class WorkMarkTests: XCTestCase {
         XCTAssertEqual(Job(words: "Now the pane UI", step: "Edited computers.tsx"), .make, "what it does, whatever it writes")
     }
 
+    private func all(_ p: WorkPoints) -> [Double] {
+        var points: [Double] = p.outline
+        points.append(contentsOf: p.a)
+        points.append(contentsOf: p.b)
+        return points
+    }
+
     func testEveryShapeIsReadWhole() {
         for job in Job.allCases {
             let p = WorkPoints.of[job]!
             XCTAssertEqual(p.outline.count, WorkPoints.round * 2, "\(job)")
             XCTAssertEqual(p.a.count, WorkPoints.stroke * 2, "\(job)")
-            for v in p.outline + p.a + p.b { XCTAssert((1.5...22.5).contains(v), "\(job) stays in its square: \(v)") }
-            let xs = stride(from: 0, to: p.outline.count, by: 2).map { p.outline[$0] }
+            for v in all(p) { XCTAssert((1.5...22.5).contains(v), "\(job) stays in its square: \(v)") }
+            let xs: [Double] = stride(from: 0, to: p.outline.count, by: 2).map { (i: Int) -> Double in p.outline[i] }
             XCTAssertGreaterThan(xs.max()! - xs.min()!, 13, "\(job)")
             XCTAssertLessThan(p.outline[1], 9, "\(job) starts at its top")
         }
         // The round ones really are round.
         let lens = WorkPoints.of[.look]!.outline
-        for i in stride(from: 0, to: lens.count, by: 2) { XCTAssertEqual(hypot(lens[i] - 10.6, lens[i + 1] - 10.6), 7.4, accuracy: 0.05) }
+        for i in stride(from: 0, to: lens.count, by: 2) {
+            let r: Double = hypot(lens[i] - 10.6, lens[i + 1] - 10.6)
+            XCTAssertEqual(r, 7.4, accuracy: 0.05)
+        }
         for id in Avatars.ids { XCTAssertNotNil(Fur.all[id], id) }
     }
 
     func testOneShapeFlowsIntoTheNextAndCanTurnRoundHalfway() {
-        func gap(_ a: WorkPoints, _ b: WorkPoints) -> Double { zip(a.outline + a.a + a.b, b.outline + b.a + b.b).map { abs($0 - $1) }.max()! }
+        // In small steps, with their types: GitHub's older Xcode gives up on long sums.
+        func gap(_ a: WorkPoints, _ b: WorkPoints) -> Double {
+            let from: [Double] = all(a)
+            let to: [Double] = all(b)
+            var most: Double = 0
+            for i in from.indices { most = max(most, abs(from[i] - to[i])) }
+            return most
+        }
         let first = WorkFlow(.think, at: 100).turned(into: .look, at: 105, calm: false)
         XCTAssertLessThan(gap(first.points(at: 105, calm: false), WorkFlow(.think, at: 100).points(at: 105, calm: false)), 0.01, "it starts where it was")
         let back = first.turned(into: .think, at: 105.12, calm: false)
         XCTAssertLessThan(gap(back.points(at: 105.12, calm: false), first.points(at: 105.12, calm: false)), 0.01, "caught midway")
         var last = back.points(at: 105.12, calm: false)
         for i in 1...60 {
-            let now = back.points(at: 105.12 + Double(i) / 60, calm: false)
+            let t: Double = 105.12 + Double(i) / 60
+            let now = back.points(at: t, calm: false)
             XCTAssertLessThan(gap(now, last), 3, "no jump at frame \(i)")
             last = now
         }
@@ -59,10 +77,23 @@ final class WorkMarkTests: XCTestCase {
             let ctx = try XCTUnwrap(CGContext(data: &px, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
             var box = (x0: cg.width, x1: 0, y0: cg.height, y1: 0)
-            for y in 0..<cg.height { for x in 0..<cg.width where px[(y * cg.width + x) * 4 + 3] > 200 { box = (min(box.x0, x), max(box.x1, x), min(box.y0, y), max(box.y1, y)) } }
-            XCTAssertEqual(Double(box.x0 + box.x1 + 1) / 2, Double(cg.width) / 2, accuracy: 1)
-            XCTAssertEqual(Double(box.y0 + box.y1 + 1) / 2, Double(cg.height) / 2, accuracy: 1)
-            XCTAssertEqual(Double(box.x1 - box.x0 + 1) / 6, 18.4 * 20 / 24, accuracy: 0.6, "as large as on the Mac")
+            for y in 0..<cg.height {
+                for x in 0..<cg.width {
+                    let alpha: UInt8 = px[(y * cg.width + x) * 4 + 3]
+                    guard alpha > 200 else { continue }
+                    box.x0 = min(box.x0, x)
+                    box.x1 = max(box.x1, x)
+                    box.y0 = min(box.y0, y)
+                    box.y1 = max(box.y1, y)
+                }
+            }
+            let across = Double(box.x0 + box.x1 + 1)
+            let down = Double(box.y0 + box.y1 + 1)
+            let wide = Double(box.x1 - box.x0 + 1)
+            let want: Double = 18.4 * 20 / 24
+            XCTAssertEqual(across, Double(cg.width), accuracy: 2)
+            XCTAssertEqual(down, Double(cg.height), accuracy: 2)
+            XCTAssertEqual(wide / 6, want, accuracy: 0.6, "as large as on the Mac")
         }
     }
 
