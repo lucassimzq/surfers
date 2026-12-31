@@ -101,11 +101,10 @@ final class AppStore {
     var artifactSmall = false
     /// Disk cache + offline mutation queue for live-data artifacts (window.surfers.data).
     let liveCache = LiveDataCache()
+    /// The reply being written in the open chat, word by word.
+    let writing = LiveReply()
     /// Bumps whenever a project's live data store updates (SSE/relay event, mutation, undo, or reconnect flush).
     private(set) var dataSignal: [String: Int] = [:]
-    /// Artifacts this run of the app has already opened by itself (or chose not to), so going back to a chat never reopens one.
-    private var handledArtifacts: Set<String> = []
-    private let launchedAt = Date().timeIntervalSince1970 * 1000
 
     /// The Mac whose state is loaded, so switching Macs (or a Mac coming online) loads again.
     private var loadedFrom: String?
@@ -143,6 +142,13 @@ final class AppStore {
         wasSignedIn = relay.signedIn
         relay.onChange = { [weak self] in self?.relayChanged() }
         relay.onEvent = { [weak self] word in self?.macSaid(word) }
+        relay.onLive = { [weak self] words in self?.writing.take(words) }
+        writing.calm = { UIAccessibility.isReduceMotionEnabled }
+        writing.ask = { [weak self] key in
+            // Not connected: asked again once it is (relayChanged).
+            guard let self, let api = self.api, self.reach == .live else { return [] }
+            return try await api.watchLive(key)
+        }
         if relay.signedIn {
             if let mac = relay.mac?.id { startFromKept(mac: mac) }
             relay.connect()
@@ -219,17 +225,6 @@ final class AppStore {
     func macSaidForTests(_ word: String) { macSaid(word) }
     #endif
 
-    /// A new artifact's card came on screen: open it, the same rule as the Mac. Only once, only while it is new
-    /// (20 seconds), never an older version, and not over another one that is already open.
-    func artifactShown(_ m: Message) {
-        guard m.role == "artifact", !handledArtifacts.contains(m.id) else { return }
-        handledArtifacts.insert(m.id)
-        let now = Date().timeIntervalSince1970 * 1000
-        guard m.artifact?.old != true, m.at >= launchedAt - 2000, now - m.at < 20_000, openArtifact == nil,
-              UIApplication.shared.applicationState == .active else { return }
-        openArtifact = m
-    }
-
     // MARK: Connection
 
     /// Connects to the relay again, after the app comes back to the front (iOS drops the connection in the background).
@@ -261,6 +256,7 @@ final class AppStore {
         keptAt = nil
         reach = .connecting
         onScreen = nil
+        writing.reset()
         startFromKept(mac: id)
         relayChanged()
     }
@@ -294,6 +290,7 @@ final class AppStore {
             }
             reach = .live
             loadedFrom = mac.id
+            writing.again()
             Task {
                 await flushOfflineDataQueue()
                 await load()
@@ -598,7 +595,6 @@ final class AppStore {
         openArtifact = nil
         focusMessage = nil
         openTarget = nil
-        handledArtifacts = []
         tipsHidden = []
         dataSignal = [:]
         forgetShared()
@@ -615,6 +611,7 @@ final class AppStore {
     }
 
     private func clear() {
+        writing.reset()
         kept.remove()
         keptAt = nil
         snap = Snapshot()

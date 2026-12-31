@@ -167,6 +167,8 @@ final class RelayLink {
     var onEvent: (String) -> Void = { _ in }
     /// A sandbox screen's stream from the Mac (sbx_opened, sbx_data, sbx_closed), for the screen on view (ScreenRelay).
     var onScreen: ([String: Any]) -> Void = { _ in }
+    /// Words being written in the chat this phone has open, from the Mac.
+    var onLive: (LiveWords) -> Void = { _ in }
 
     private var token: String?
     private var key: Curve25519.KeyAgreement.PrivateKey?
@@ -800,6 +802,7 @@ final class RelayLink {
         case .answer(let status, let headers, let body): pending.removeValue(forKey: id)?.resume(returning: (status, headers, body))
         case .screen(let plain):
             if let j = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any] { onScreen(j) }
+        case .live(let words): onLive(words)
         }
     }
 

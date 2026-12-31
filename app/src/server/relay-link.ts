@@ -43,7 +43,9 @@ export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurf
  */
 export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/state$/],
-  // A page a crew member is writing, as far as it is (PhoneLive names it). Watching a chat, /api/live/watch, is answered in answer().
+  // The chat a phone has open, for the words being written there: answered right here (answer()), since it is about the phone.
+  ['POST', /^\/api\/live\/watch$/],
+  // A page a crew member is writing, as far as it is (PhoneLive names it).
   ['GET', /^\/api\/pages\/writing\/[\w-]{20,64}$/],
   ['GET', /^\/api\/state\/delta$/],
   ['GET', /^\/api\/state\/window$/],

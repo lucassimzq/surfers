@@ -190,7 +190,7 @@ struct ThreadScreen: View, Equatable {
                 growingUp: growingUp,
                 idle: idle,
                 jumpTrigger: jumpTrigger,
-                scrolling: { idle = !$0 },
+                scrolling: { moving, _ in idle = !moving },
                 onPosition: { isEnd, isAway in
                     if atEnd != isEnd { atEnd = isEnd }
                     if away != isAway { away = isAway }

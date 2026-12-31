@@ -87,6 +87,20 @@ struct MacAPI {
         try Self.check(status, data)
     }
 
+    /// Which chat this phone has open ("lead:…", "task:…"; nil: none), so the words being written there come to it as
+    /// they are written. Answers what is being written there right now. A Mac from before this says 404.
+    func watchLive(_ key: String?) async throws -> [LiveWords] {
+        let (b, h) = try json(["key": key ?? NSNull()])
+        let (status, data) = try await raw("POST", "/api/live/watch", body: b, headers: h)
+        try Self.check(status, data)
+        let now = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["now"] as? [[String: Any]]
+        return (now ?? []).compactMap(LiveWords.init)
+    }
+
+    /// A page as far as it is written.
+    struct PageSoFar: Decodable { let html: String; let done: Bool }
+    func pageSoFar(_ id: String) async throws -> PageSoFar { try await get("/api/pages/writing/\(id)") }
+
     /// Reads this bot/project's live JSON data store (deflated over the relay).
     func readData(project: String) async throws -> Data {
         let (status, data) = try await raw("GET", "/api/projects/\(project)/data", headers: ["accept-encoding": "deflate"], timeout: 20)
