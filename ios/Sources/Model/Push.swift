@@ -173,7 +173,7 @@ enum Push {
         /// Whether typed words answer it.
         var canReply = false
 
-        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil, answers: [String] = [], canReply: Bool = false) {
+        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil, answers: [String] = [], canReply: Bool? = nil) {
             self.kind = kind
             self.projectId = projectId
             self.taskId = taskId
@@ -181,7 +181,7 @@ enum Push {
             self.id = id
             self.category = category
             self.answers = answers
-            self.canReply = canReply
+            self.canReply = canReply ?? Self.olderCanReply(id)
         }
 
         /// Nil when it isn't one of the Mac's (no "surfers" or "ao", or a clear push).
