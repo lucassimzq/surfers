@@ -6,6 +6,7 @@ import WidgetKit
 struct SurfersWidgets: WidgetBundle {
     var body: some Widget {
         SurfersWidget()
+        WorkOnLockScreen()
         if #available(iOS 18.0, *) { TalkControl() }
     }
 }

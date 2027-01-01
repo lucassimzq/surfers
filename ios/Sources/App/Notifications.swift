@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     static func start(ask: Bool = false) async {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
+        LockScreenWork.shared.quiet = settings.showPreviewsSetting == .never
         switch settings.authorizationStatus {
         case .notDetermined:
             guard ask else { return }
@@ -172,7 +173,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
 /// Extra time in the background, ended when the work is done or iOS says time is up.
 @MainActor
-private final class MoreTime {
+final class MoreTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
     init() {

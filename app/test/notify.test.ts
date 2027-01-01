@@ -118,6 +118,16 @@ describe('notifying', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('knows what a chat asked since a moment, and that a paused routine is not what you wait for', () => {
+    const h = harness();
+    const choose = msg({ text: '> [!CHOOSE]\n> - A\n> - B' });
+    h.n.check(snap({ messages: [choose] }));
+    expect([h.n.waits('p:p1'), h.n.waits('p:p1', choose.at), h.n.waits('p:p1', choose.at + 1), h.n.waits('p:p2')]).toEqual([true, true, false, false]);
+    const routine = { id: 'r1', projectId: 'p1', name: 'Morning', enabled: false, pausedReason: 'It failed three times.', updatedAt: 900 } as any;
+    h.n.check(snap({ routines: [routine] }));
+    expect([h.n.waits('p:p1'), h.n.waits('p:p1', 100)]).toEqual([true, false]);
+  });
+
   it('learns what is already there at start, then notifies new things once, and takes them back when answered', async () => {
     const h = harness();
     h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') })] }));

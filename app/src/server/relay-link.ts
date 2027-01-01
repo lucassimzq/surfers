@@ -23,6 +23,7 @@ import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import { type BackHere, BrowserStep, POLL_MS } from './browser-step.js';
 import { PhoneLive } from './phone-live.js';
+import type { LiveWork, WorkPush, WorkSent } from './live-work.js';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
 import { type KeyPair, type KnownKeys, type PrNudge, Parts, Replays, firstKeys, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
@@ -45,6 +46,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/state$/],
   // The chat a phone has open, for the words being written there: answered right here (answer()), since it is about the phone.
   ['POST', /^\/api\/live\/watch$/],
+  // The work it shows on its Lock Screen: answered there too.
+  ['POST', /^\/api\/live\/work$/],
   // A page a crew member is writing, as far as it is (PhoneLive names it).
   ['GET', /^\/api\/pages\/writing\/[\w-]+$/],
   ['GET', /^\/api\/state\/delta$/],
@@ -306,6 +309,11 @@ export class RelayLink {
   liveNow: () => LiveText[] = () => [];
   /** The replies being written, for a phone that has their chat open. */
   private phoneLive = new PhoneLive((to, ev) => void this.sealTo(to, { t: 'live', ev }), () => this.liveNow());
+
+  /** What the relay does beyond its first version, from GET /v1/me. An older one says nothing. */
+  private can = new Set<string>();
+  /** Work your phones show on their Lock Screen. Set by the server. */
+  work: LiveWork | null = null;
 
   /** Called when something Settings, Devices shows has changed. */
   onChange = () => {};
@@ -977,8 +985,9 @@ export class RelayLink {
 
   private async refreshDevices() {
     try {
-      const me = (await this.call('GET', '/v1/me')) as { account: Saved['account']; devices: RelayDevice[] };
+      const me = (await this.call('GET', '/v1/me')) as { account: Saved['account']; devices: RelayDevice[]; can?: unknown };
       this.takeDevices(me.devices);
+      this.can = new Set(Array.isArray(me.can) ? me.can.filter((x) => typeof x === 'string') : []);
       if (me.account) this.saved.account = me.account;
       this.save();
       this.keyCache.clear();
@@ -1237,7 +1246,25 @@ export class RelayLink {
       } catch {
         return json(400, { error: 'Bad request' });
       }
-      return json(200, { now: this.phoneLive.watch(from, key) });
+      // `work`: this computer and its relay can keep work on the phone's Lock Screen up to date.
+      return json(200, { now: this.phoneLive.watch(from, key), ...(this.work && this.can.has('live') ? { work: true } : {}) });
+    }
+    // The work this device shows on its Lock Screen ({ id, key, token, environment, since }), or nothing any more ({}).
+    if (method === 'POST' && p === '/api/live/work') {
+      if (!from || !this.work) return json(404, { error: 'Not found' });
+      let what: Record<string, unknown>;
+      try {
+        what = JSON.parse(body?.toString() || '{}') as Record<string, unknown>;
+      } catch {
+        return json(400, { error: 'Bad request' });
+      }
+      if (!what || typeof what !== 'object' || !what.id) {
+        this.work.stop(from);
+        return json(200, {});
+      }
+      if (!this.can.has('live')) return json(501, { error: 'The relay can’t do this yet.' });
+      const look = this.work.start(from, what);
+      return look ? json(200, look) : json(400, { error: 'Nothing to show' });
     }
     if (!PHONE_ROUTES.some(([m, re]) => m === method && re.test(p))) return json(404, { error: 'Not found' });
     const pass: Record<string, string> = {};
@@ -1276,6 +1303,22 @@ export class RelayLink {
       if ((e as HttpError).status === 410) void this.refreshDevices();
       else console.error('[push]', (e as Error).message);
       return false;
+    }
+  }
+
+  /** Moves the work a phone of yours shows on its Lock Screen along. No names and no words: the relay and Apple can read it. */
+  async workTo(to: string, push: WorkPush): Promise<WorkSent> {
+    if (!this.token) return 'failed';
+    if (!this.devices.some((d) => d.id === to && allowed(d))) return this.devices.length ? 'gone' : 'failed';
+    try {
+      await this.call('POST', '/v1/push/live', { to, ...push });
+      return 'sent';
+    } catch (e) {
+      const status = (e as HttpError).status;
+      // 410: swiped away, or iOS ended it. 404: that phone left the account.
+      if (status === 410 || status === 404) return 'gone';
+      console.error('[live-work]', (e as Error).message);
+      return 'failed';
     }
   }
 

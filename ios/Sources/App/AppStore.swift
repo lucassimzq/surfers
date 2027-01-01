@@ -121,6 +121,10 @@ final class AppStore {
     var reviewDevice: String?
     /// The chat or task on top, as "p:<project>" or "t:<task>", so a notification about it shows no banner.
     @ObservationIgnored var onScreen: String?
+    /// The group thread on top.
+    @ObservationIgnored var openThread: String?
+    /// The chat you wrote in last, as the Mac names it, since the app was opened: what you may be waiting for (LockWork).
+    @ObservationIgnored var lastAsked: String?
     /// This iPhone's push token, as hex. Nil until iOS hands one over (never in the simulator).
     @ObservationIgnored private var pushToken = UserDefaults.standard.string(forKey: "pushToken")
     /// "<deviceId>|<token>|<env>" last registered with the relay, so it goes once per sign-in and token in each run.
@@ -147,7 +151,9 @@ final class AppStore {
         writing.ask = { [weak self] key in
             // Not connected: asked again once it is (relayChanged).
             guard let self, let api = self.api, self.reach == .live else { return [] }
-            return try await api.watchLive(key)
+            let got = try await api.watchLive(key)
+            LockScreenWork.shared.can = got.work
+            return got.now
         }
         if relay.signedIn {
             if let mac = relay.mac?.id { startFromKept(mac: mac) }
@@ -261,6 +267,8 @@ final class AppStore {
         keptAt = nil
         reach = .connecting
         onScreen = nil
+        lastAsked = nil
+        LockScreenWork.shared.clear()
         writing.reset()
         startFromKept(mac: id)
         relayChanged()
@@ -457,6 +465,7 @@ final class AppStore {
         if !sending.isEmpty { dropArrived(state, computed) }
         live.take(state)
         index.apply(computed, touched: touched)
+        LockScreenWork.shared.settle(self)
         if !loaded { loaded = true }
         if loadFailed != nil { loadFailed = nil }
         // Not against a test's fake Mac: its made-up crew has no place on the widget.
@@ -636,6 +645,8 @@ final class AppStore {
         reach = .connecting
         pushSentTo = nil
         onScreen = nil
+        lastAsked = nil
+        LockScreenWork.shared.clear()
     }
 
     // MARK: Push notifications
@@ -767,6 +778,8 @@ final class AppStore {
         }
         switch ends.removeValue(forKey: id) ?? nil {
         case .sent?:
+            // What you wait for now (LockWork).
+            lastAsked = task.map { id in self.task(id)?.threadId.map { "thread:" + $0 } ?? "task:" + id } ?? "lead:" + project
             return true
         case .back(let why)?:
             notice = nil
@@ -1044,6 +1057,7 @@ final class AppStore {
 
     @discardableResult
     func message(project: Project, _ text: String, files: [Attachment] = [], mode: String? = nil, idempotencyKey: String? = nil) async -> Bool {
+        lastAsked = "lead:" + project.id
         // One key for this message wherever it goes: if the connection drops mid-send and it falls back to the outbox,
         // the Mac takes it once even when the first try got there too. From the box, the key it was kept under.
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "p:" + project.id) ?? UUID().uuidString
@@ -1065,6 +1079,7 @@ final class AppStore {
 
     @discardableResult
     func message(task: AgentTask, _ text: String, files: [Attachment] = [], mode: String? = nil, idempotencyKey: String? = nil) async -> Bool {
+        lastAsked = "task:" + task.id
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "t:" + task.id) ?? UUID().uuidString
         let mac = stateMac
         if reach != .live, files.isEmpty, mode == nil {
@@ -2005,6 +2020,7 @@ final class AppStore {
 
     @discardableResult
     func reply(in thread: GroupThread, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:], idempotencyKey: String? = nil) async -> Bool {
+        lastAsked = "thread:" + thread.id
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "th:" + thread.id) ?? UUID().uuidString
         let mac = stateMac
         func wait() -> Bool {

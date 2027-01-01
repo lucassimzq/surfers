@@ -48,6 +48,7 @@ struct RootView: View {
         // to the sign-in sheet. Already signed in, the link is ignored.
         .onOpenURL { url in
             if CatchUpLink.opens(url) { return store.wantsCatchUp = true }
+            if let work = WorkLink.key(url) { return store.openTarget = .work(work) }
             guard let code = JoinLink.code(from: url), !store.signedIn else { return }
             store.join(code: code)
         }

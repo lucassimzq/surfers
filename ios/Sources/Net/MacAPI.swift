@@ -92,12 +92,33 @@ struct MacAPI {
 
     /// Which chat this phone has open ("lead:…", "task:…"; nil: none), so the words being written there come to it as
     /// they are written. Answers what is being written there right now. A Mac from before this says 404.
-    func watchLive(_ key: String?) async throws -> [LiveWords] {
+    /// `work`: it can also keep work on the Lock Screen up to date, and so can its relay (LockScreenWork).
+    func watchLive(_ key: String?) async throws -> (now: [LiveWords], work: Bool) {
         let (b, h) = try json(["key": key ?? NSNull()])
         let (status, data) = try await raw("POST", "/api/live/watch", body: b, headers: h)
         try Self.check(status, data)
-        let now = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["now"] as? [[String: Any]]
-        return (now ?? []).compactMap(LiveWords.init)
+        let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let now = said?["now"] as? [[String: Any]]
+        return ((now ?? []).compactMap(LiveWords.init), said?["work"] as? Bool ?? false)
+    }
+
+    /// Work this phone shows on its Lock Screen: which chat, and iOS's token to move it along with.
+    struct WorkShown {
+        let id: String
+        let key: String
+        let token: String
+        /// When it started, in ms.
+        let since: Double
+    }
+
+    /// Asks the Mac to move it along from now on, and answers how it stands. Nil: nothing is shown any more.
+    @discardableResult
+    func showWork(_ shown: WorkShown?) async throws -> WorkActivity.ContentState? {
+        let what: [String: Any] = shown.map { ["id": $0.id, "key": $0.key, "token": $0.token, "environment": Push.environment, "since": $0.since] } ?? [:]
+        let (b, h) = try json(what)
+        let (status, data) = try await raw("POST", "/api/live/work", body: b, headers: h)
+        try Self.check(status, data)
+        return shown == nil ? nil : try JSONDecoder().decode(WorkActivity.ContentState.self, from: data)
     }
 
     /// A page as far as it is written.
