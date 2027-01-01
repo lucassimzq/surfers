@@ -146,6 +146,9 @@ describe('old artwork', () => {
     'ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png',
     'ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png',
     'ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-tinted.png',
+    // The logo iOS shows while the app starts.
+    'ios/Sources/Assets.xcassets/LaunchLogo.imageset/logo.svg',
+    'ios/Sources/Assets.xcassets/LaunchLogo.imageset/logo-dark.svg',
     // The AIs' own marks, shown next to their names.
     'ios/Sources/Assets.xcassets/agent-antigravity.imageset/agent-antigravity.svg',
     'ios/Sources/Assets.xcassets/agent-claude.imageset/agent-claude.svg',
