@@ -2612,6 +2612,8 @@ struct WaitingBubble: View {
         .accessibilityLabel("Waiting for your \(Desktop.word): \(item.text)")
         .accessibilityHint("Changes the message")
         .sheet(isPresented: $editing) { edit }
+        .onChange(of: editing) { _, on in store.change(waiting: on ? item.id : nil) }
+        .onDisappear { if editing { store.change(waiting: nil) } }
     }
 
     /// It was typed, so it isn't thrown away: its words go back in the message box when that is empty, else the line at
