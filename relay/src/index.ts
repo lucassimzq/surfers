@@ -2,7 +2,7 @@
 
 import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, loginsOf, pairNumber, stateOf, tellRoom, WAIT_IS_OVER, waitIsOver } from './accounts';
 import { admin } from './admin';
-import { clearToken, send, setToken } from './push';
+import { canPush, clearToken, send, sendLive, setToken } from './push';
 import { appleCallback, appleNative, finish, googleCallback, linkApple, linkFinish, linkStart, providers, start, testPage, unlink } from './auth';
 import { emailStart, emailVerify } from './email';
 import { googleFinish, googleRefresh, googleStart } from './google';
@@ -110,6 +110,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/push' && method === 'PUT') return setToken(env, me, req);
   if (pathname === '/v1/push' && method === 'DELETE') return clearToken(env, me);
   if (pathname === '/v1/push/send' && method === 'POST') return send(env, me, req);
+  // Work shown on a phone's Lock Screen: how far it is, nothing else.
+  if (pathname === '/v1/push/live' && method === 'POST') return sendLive(env, me, req);
 
   // Google sign-in for the Gmail, Calendar and Drive connectors (google.ts).
   if (pathname === '/v1/google/start' && method === 'POST') return googleStart(env, me, req);
@@ -218,7 +220,8 @@ async function deleteAccount(env: Env, me: DeviceRow): Promise<Response> {
 
 /**
  * GET /v1/me. A waiting or refused device sees only its own state and number. A device that is in sees every device,
- * including ones waiting to be allowed (with their number), but not refused ones.
+ * including ones waiting to be allowed (with their number), but not refused ones. `can`: what this relay does beyond
+ * the first version ('live': POST /v1/push/live).
  */
 async function whoAmI(env: Env, me: DeviceRow): Promise<Response> {
   const account = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(me.account_id).first<AccountRow>();
@@ -234,5 +237,6 @@ async function whoAmI(env: Env, me: DeviceRow): Promise<Response> {
   const list = await Promise.all(
     devices.results.map(async d => ({ ...deviceView(d), ...(stateOf(d) === 'waiting' ? { number: await pairNumber(d.public_key) } : {}) })),
   );
-  return json({ status: 'approved', account: accountOut, device: deviceView(me), devices: list });
+  // What this relay can do that an older one can't, so an app doesn't start something that would stand still.
+  return json({ status: 'approved', account: accountOut, device: deviceView(me), devices: list, can: canPush(env) ? ['live'] : [] });
 }

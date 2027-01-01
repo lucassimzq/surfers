@@ -75,6 +75,7 @@ import { blankKeys } from './log-keys.js';
 import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
+import { LiveWork } from './live-work.js';
 import { awayFromMac } from './away.js';
 import { DaemonController, cleanOldDaemonBuilds, readBuildId, writeRestartIntent, type StagedBuild } from './daemon.js';
 
@@ -870,6 +871,14 @@ export async function startApp(opts: AppOptions = {}) {
     opts.notifyGroupMs,
   );
   notifier.check(store.data);
+  // Work your phone shows on its Lock Screen, moved along through the relay.
+  const liveWork = new LiveWork({
+    data: () => store.data,
+    send: (to, p) => relayLink.workTo(to, p),
+    asks: (chat) => notifier.waits(chat),
+    file: path.join(dataDir, 'live-work.json'),
+  });
+  relayLink.work = liveWork;
   const deviceNews = new DeviceNews(
     (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
     (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
@@ -958,6 +967,7 @@ export async function startApp(opts: AppOptions = {}) {
       pending = null;
       tell('changed');
       notifier.check(store.data);
+      liveWork.check();
       if (relayLink.hasViewers()) relayLink.pushSummary(summaryOfState());
     }, 60);
   });
@@ -2318,6 +2328,7 @@ export async function startApp(opts: AppOptions = {}) {
     if (dockTimer) clearTimeout(dockTimer);
     daemon.stop();
     notifier.stop();
+    liveWork.close();
     keepAwake.stop();
     clearInterval(heartbeat);
     for (const t of farChanged.values()) clearTimeout(t);

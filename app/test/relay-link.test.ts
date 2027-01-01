@@ -118,7 +118,7 @@ function fakeRelay() {
   const sockets = new Map<string, WebSocket>();
   // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
   // `code`: this relay sends the browser back with a one-time code; empty, it's one from before that.
-  const o = { code: '', starts: [] as any[], gh: [] as any[], macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, phoneKey: '', counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0, macWaitUntil: null as number | null, waits: 0, phoneWaitUntil: null as number | null, phoneLetInAt: null as number | null };
+  const o = { code: '', starts: [] as any[], gh: [] as any[], macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, phoneKey: '', counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0, macWaitUntil: null as number | null, waits: 0, phoneWaitUntil: null as number | null, phoneLetInAt: null as number | null, can: undefined as string[] | undefined, live: [] as any[], liveStatus: 200 };
   // Ways in on the account (Settings, Ways to sign in).
   let logins: { provider: string; email: string | null }[] = [{ provider: 'email', email: 'lucas@example.com' }];
   const account = () => ({ id: 'acc', email: 'lucas@example.com', name: 'Lucas', methods: [...new Set(logins.map((l) => l.provider))].sort(), logins });
@@ -184,8 +184,10 @@ function fakeRelay() {
           { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
           ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: o.phoneKey || phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore', waitUntil: o.phoneWaitUntil, letInAt: o.phoneLetInAt }]),
         ],
+        ...(o.can ? { can: o.can } : {}),
       });
     }
+    if (req.url === '/v1/push/live' && req.method === 'POST') return o.live.push(JSON.parse(body)), json(o.liveStatus, o.liveStatus === 200 ? { sent: true } : { error: 'no_push_token' });
     const answer = /^\/v1\/devices\/(\w+)\/(allow|deny)$/.exec(req.url || '');
     if (answer && req.method === 'POST') {
       o.phoneState = answer[2] === 'allow' ? 'approved' : 'denied';
@@ -417,6 +419,46 @@ describe('your iPhone through the relay', () => {
     expect(other.now).toMatchObject([{ key: 'task:t1', at: 0, add: 'Another chat' }]);
     expect(JSON.parse((await p.call('POST', '/api/live/watch', { key: null })).body.toString())).toEqual({ now: [] });
     expect((await p.call('GET', '/api/pages/writing/' + 'a'.repeat(24))).status).toBe(404);
+    p.ws.close();
+  });
+
+  it('moves the work a phone shows on its Lock Screen along, when the relay can', { timeout: 20_000 }, async () => {
+    await signIn();
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).devices.find((d: any) => !d.me).online);
+    const project = await api('POST', '/api/projects', { name: 'Garden shop' });
+    const what = { id: 'a1', key: `lead:${project.id}`, token: 'ab'.repeat(40), environment: 'sandbox', since: Date.now() };
+    const body = async (path: string, b: unknown) => {
+      const r = await p.call('POST', path, b);
+      return { status: r.status, ...JSON.parse(r.body.toString()) };
+    };
+    // An older relay: the phone isn't told it can, and is refused if it asks anyway.
+    expect(await body('/api/live/watch', { key: null })).toEqual({ status: 200, now: [] });
+    expect((await body('/api/live/work', what)).status).toBe(501);
+
+    relay.o.can = ['live'];
+    relay.tell({ t: 'devices' });
+    await until(async () => (await body('/api/live/watch', { key: null })).work);
+    expect((await body('/api/live/work', { ...what, key: 'lead:gone' })).status).toBe(400);
+    const data = app.store.data;
+    const mine = data.projects.find((x) => x.id === project.id)!;
+    mine.leadBusy = true;
+    expect(await body('/api/live/work', what)).toEqual({ status: 200, state: 'working' });
+    mine.leadBusy = false;
+    app.store.changed();
+    const end = await until(async () => relay.o.live.find((x) => x.event === 'end'));
+    expect(end).toMatchObject({ to: 'phone1', token: what.token, environment: 'sandbox', state: 'done', goneIn: 1800, now: true });
+    expect(JSON.stringify(relay.o.live)).not.toContain('Garden');
+
+    // Swiped away on the phone, or the app said so: nothing more is sent.
+    mine.leadBusy = true;
+    await body('/api/live/work', { ...what, id: 'a2' });
+    expect(await body('/api/live/work', {})).toEqual({ status: 200 });
+    const before = relay.o.live.length;
+    mine.leadBusy = false;
+    app.store.changed();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(relay.o.live).toHaveLength(before);
     p.ws.close();
   });
 

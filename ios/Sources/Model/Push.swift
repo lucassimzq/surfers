@@ -229,6 +229,8 @@ enum Push {
         case task(project: String, task: String)
         /// A Ready task's review. The phone has no Review screen: its buttons are on the task.
         case review(project: String, task: String)
+        /// The chat behind work on the Lock Screen, by its key (LockWork).
+        case work(String)
     }
 
     /// What a tap or a button does.

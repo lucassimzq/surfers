@@ -102,11 +102,13 @@ describe('sending', () => {
       return new Response(a.reason ? JSON.stringify({ reason: a.reason }) : null, { status: a.status });
     });
     const keyed = { ...env, APNS_KEY: pem, APNS_KEY_ID: 'ABC123DEFG', APNS_TEAM_ID: 'XYZ987WVUT' };
-    const push = async (token: string, body: unknown) => {
-      const res = await worker.fetch(new Request(`${BASE}/v1/push/send`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), keyed as never);
+    const push = async (token: string, body: unknown, path = '/v1/push/send') => {
+      const res = await worker.fetch(new Request(`${BASE}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), keyed as never);
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
-    return { sent, push, publicKey };
+    const live = (token: string, body: unknown) => push(token, body, '/v1/push/live');
+    const can = async (token: string) => ((await (await worker.fetch(new Request(`${BASE}/v1/me`, { headers: { authorization: `Bearer ${token}` } }), keyed as never)).json()) as { can: string[] }).can;
+    return { sent, push, live, can, publicKey };
   }
 
   it('passes the sealed blob to Apple with a fallback line, signed with the app key', async () => {
@@ -161,6 +163,57 @@ describe('sending', () => {
     expect((await push(mac.token, ok)).status).toBe(410);
     const me = (await (await call('/v1/me', {}, mac.token)).json()) as { devices: Record<string, unknown>[] };
     expect(me.devices.find((d) => d.id === phone.device.id)!.push).toBe(false);
+  });
+
+  it('moves work on a phone’s Lock Screen along, and tells Apple how far it is and nothing else', async () => {
+    const mac = await signIn('push-live@example.com', 'mac');
+    const phone = await signIn('push-live@example.com', 'iphone');
+    const { sent, live, can } = await withKey();
+    expect(await can(mac.token)).toEqual(['live']);
+    const live1 = 'cd'.repeat(80);
+    const at = { to: phone.device.id, token: live1.toUpperCase(), environment: 'sandbox', event: 'update', state: 'working' };
+
+    expect(await live(mac.token, { ...at, step: 2, of: 3, staleIn: 1500, now: true })).toEqual({ status: 200, body: { sent: true } });
+    expect(sent[0]!.url).toBe(`https://api.sandbox.push.apple.com/3/device/${live1}`);
+    expect(sent[0]!.headers).toMatchObject({ 'apns-topic': 'com.heysurfers.ios.push-type.liveactivity', 'apns-push-type': 'liveactivity', 'apns-priority': '10' });
+    const sec = sent[0]!.body.aps.timestamp;
+    expect(Math.abs(sec - Date.now() / 1000)).toBeLessThan(30);
+    expect(sent[0]!.body).toEqual({ aps: { timestamp: sec, event: 'update', 'content-state': { state: 'working', step: 2, of: 3 }, 'stale-date': sec + 1500 } });
+
+    // "Still going": Apple may take its time, and it doesn't count against the few it delivers at once.
+    await live(mac.token, { ...at, step: 2, of: 3, staleIn: 1500 });
+    expect(sent[1]!.headers['apns-priority']).toBe('5');
+
+    await live(mac.token, { ...at, event: 'end', state: 'ready', took: 142, goneIn: 1800, now: true });
+    const end = sent[2]!.body.aps;
+    expect(end).toEqual({ timestamp: end.timestamp, event: 'end', 'content-state': { state: 'ready', took: 142 }, 'dismissal-date': end.timestamp + 1800 });
+
+    // Words have no way through: what isn't on the list isn't sent on.
+    await live(mac.token, { ...at, title: 'Basket on small phones' });
+    expect(JSON.stringify(sent[3])).not.toContain('Basket');
+  });
+
+  it('moves it only on a phone of the same account, and keeps nothing of it', async () => {
+    const mac = await signIn('push-live-iso@example.com', 'mac');
+    const phone = await signIn('push-live-iso@example.com', 'iphone');
+    const stranger = await signIn('push-live-stranger@example.com', 'mac');
+    await call('/v1/push', { method: 'PUT', body: JSON.stringify({ token: TOKEN, environment: 'sandbox' }) }, phone.token);
+    const { sent, live } = await withKey([{ status: 410, reason: 'Unregistered' }, { status: 403, reason: 'TopicDisallowed' }]);
+    const ok = { to: phone.device.id, token: 'ef'.repeat(40), environment: 'production', event: 'update', state: 'needs' };
+    expect((await live(stranger.token, ok)).status).toBe(404);
+    expect((await live(phone.token, { ...ok, to: mac.device.id })).status).toBe(404);
+    for (const bad of [{ token: 'nope' }, { environment: 'staging' }, { event: 'start' }, { state: 'Basket on small phones' }, { step: 'two' }, { of: 100 }, { staleIn: -1 }]) {
+      expect((await live(mac.token, { ...ok, ...bad })).status).toBe(400);
+    }
+    expect(sent).toEqual([]);
+    // Swiped away: the Mac is told to stop, and the phone's own notifications go on.
+    expect(await live(mac.token, ok)).toEqual({ status: 410, body: { error: 'no_push_token', message: 'That is no longer on the Lock Screen.' } });
+    expect((await live(mac.token, ok)).status).toBe(502);
+    const me = (await (await call('/v1/me', {}, mac.token)).json()) as { devices: Record<string, unknown>[]; can: string[] };
+    expect(me.devices.find((d) => d.id === phone.device.id)!.push).toBe(true);
+    // Without an APNs key it doesn't claim it can.
+    expect(me.can).toEqual([]);
+    expect((await call('/v1/push/live', { method: 'POST', body: JSON.stringify(ok) }, mac.token)).status).toBe(503);
   });
 
   it('asks the account’s phones to allow a new device, with its name and number', async () => {

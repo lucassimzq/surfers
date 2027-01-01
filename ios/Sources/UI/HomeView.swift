@@ -11,6 +11,14 @@ extension AppStore {
         return [.project(project), .task(id)]
     }
 
+    /// Where the work on the Lock Screen lives. Nil: this phone doesn't know it.
+    func path(toWork key: String) -> [Route]? {
+        let id = String(key.drop { $0 != ":" }.dropFirst())
+        if key.hasPrefix("task:") { return task(id).map { path(toTask: id, project: $0.projectId) } }
+        if key.hasPrefix("thread:") { return thread(id).map { [.group($0.groupId), .thread(id)] } }
+        return key.hasPrefix("lead:") && project(id) != nil ? [.project(id)] : nil
+    }
+
     /// Whether this task's work shows in its bot's own chat only (CrewChat.plainTask).
     func plainTask(_ id: String) -> Bool {
         guard let t = task(id) else { return false }
@@ -343,6 +351,10 @@ struct HomeView: View {
         // A group's messages carry the group's id where a bot's id would be.
         case .chat(let project): next = [store.group(project) != nil ? .group(project) : .project(project)]
         case .task(let project, let task), .review(let project, let task): next = store.path(toTask: task, project: project)
+        case .work(let key):
+            // Gone meanwhile, or a link from somewhere else: you stay where you are.
+            guard let way = store.path(toWork: key) else { return }
+            next = way
         }
         side.open = false
         guard next != path else { return }

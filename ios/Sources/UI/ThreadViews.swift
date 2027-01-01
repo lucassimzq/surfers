@@ -328,10 +328,12 @@ struct ThreadScreen: View, Equatable {
             if on {
                 store.seen(thread: th)
                 store.onScreen = "p:" + group.id
+                store.openThread = th.id
             } else if store.onScreen == "p:" + group.id {
                 // The group underneath shows again just after and says so itself.
                 store.onScreen = nil
             }
+            if !on, store.openThread == th.id { store.openThread = nil }
         }
     }
 

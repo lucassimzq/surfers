@@ -353,6 +353,12 @@ export class Notifier {
     return this.needs;
   }
 
+  /** Whether a chat ("t:<task>" or "p:<project>") waits on you. */
+  waits(chat: string): boolean {
+    for (const t of this.live.values()) if (t.kind === 'needs' && t.chat === chat) return true;
+    return false;
+  }
+
   /** What a notification on screen stands for, for its buttons. */
   note(id: string): PushNote | undefined {
     return this.shown.get(id)?.note;
