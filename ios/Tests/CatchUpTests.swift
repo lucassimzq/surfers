@@ -134,9 +134,9 @@ final class CatchUpTests: XCTestCase {
 
     /// Each time you write to a crew member whose sign-in expired, the Mac puts a new card for it in place of the last.
     func testTheSameBlockIsNoNewQuestion() throws {
-        func asks(_ message: String, _ why: String) throws -> Set<String> {
+        func asks(_ message: String, _ why: String, error: String? = nil) throws -> Set<String> {
             var state = SideShotsTests.state()
-            state["messages"] = [["id": message, "projectId": "p_cards", "role": "assistant", "text": "", "at": now, "blocked": ["agent": "claude", "why": why]]]
+            state["messages"] = [["id": message, "projectId": "p_cards", "role": "assistant", "text": "", "at": now, "blocked": ["agent": "claude", "why": why, "error": error].compactMapValues { $0 }]]
             let store = AppStore()
             store.preview(BigChat.snapshot(state))
             return try XCTUnwrap(store.index.catchUp.first { $0.place == .chat("p_cards") }).asks
@@ -144,6 +144,7 @@ final class CatchUpTests: XCTestCase {
         XCTAssertFalse(try asks("m1", "signin").isEmpty)
         XCTAssertEqual(try asks("m1", "signin"), try asks("m2", "signin"))
         XCTAssertNotEqual(try asks("m1", "signin"), try asks("m2", "limit"))
+        XCTAssertNotEqual(try asks("m1", "error", error: "Overloaded"), try asks("m2", "error", error: "Out of disk"))
     }
 
     func testTheIndexHasThemInOrder() throws {

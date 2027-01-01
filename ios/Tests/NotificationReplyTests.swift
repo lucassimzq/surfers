@@ -52,13 +52,18 @@ final class NotificationReplyTests: XCTestCase {
         XCTAssertEqual(sent.first?["idempotencyKey"] as? String, "k_1")
     }
 
-    func testWordsTheMacRefusesWaitInTheBox() async throws {
+    /// With the Mac asleep they wait in the chat they belong to, where you can take them back. Then nothing was said.
+    func testWhatWaitsIsInItsChat() async throws {
         await store.refresh()
-        mac.refuse = ["/api/threads/th_1/messages": 400]
-        let went = await store.perform(.say(project: "p_cards", task: "t_part", text: "Yes please"), from: try payload())
+        store.setReachForTests(.down)
+        let said = Task { await store.perform(.say(project: "p_cards", task: "t_part", text: "Yes please"), from: try payload()) }
+        try await Task.sleep(for: .milliseconds(300))
+        let item = try XCTUnwrap(store.outbox.first)
+        XCTAssertEqual(item.key, "th:th_1")
+        store.cancelOutbox(item.id)
+        let went = try await said.value
         XCTAssertFalse(went)
-        XCTAssertEqual(store.drafts["th:th_1"], "@Cards Yes please")
-        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertTrue(mac.called("POST", "/messages").isEmpty)
     }
 
     /// The app was only put away: what it shows is from before the crew started on this.
@@ -84,12 +89,18 @@ final class NotificationReplyTests: XCTestCase {
         XCTAssertTrue(store.outbox.isEmpty)
         XCTAssertEqual(store.drafts["p:p_cards"], "About that")
         XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 1)
-        // The same for one written in a chat that is gone by the time the Mac is back.
+        // One for your other computer waits for that one, and isn't in the way.
+        store.restoreOutbox(OfflineOutboxItem(id: "k_other", projectId: "p_far", text: "Ship it", createdAt: 1, mac: "d_other"), at: 0)
+        // The same for one written in a chat that is gone by the time the Mac is back. A refusal alone isn't that.
         mac.refuse = ["/api/tasks/t_part/messages": 404]
         store.enqueueOffline(projectId: "p_cards", taskId: "t_part", text: "And this", id: "k_3")
+        await store.flushOutbox()
+        XCTAssertEqual(store.outbox.map(\.id), ["k_other", "k_3"], "its chat is still there")
+        mac.change { $0["tasks"] = [] as [[String: Any]] }
         store.enqueueOffline(projectId: "p_movie", taskId: nil, text: "Or a series?", id: "k_4")
         await store.flushOutbox()
-        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(store.outbox.map(\.id), ["k_other"])
+        XCTAssertEqual(store.drafts["p:p_cards"], "And this\nAbout that")
         XCTAssertEqual(store.shown?.kind, .error)
         XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 2)
     }
