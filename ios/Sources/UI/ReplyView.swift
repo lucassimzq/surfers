@@ -240,7 +240,7 @@ struct ReplyText: View {
                 onPick(ReplyFormat.picksText(cards.map(\.question), picks))
             } label: {
                 HStack(spacing: 8) {
-                    if going != nil { ProgressView().controlSize(.small).tint(Theme.onInk) }
+                    if going != nil { WaitMark(size: 16) }
                     Text(picks.count == 1 ? "Send answer" : "Send answers")
                 }
                 .font(.subheadline.weight(.semibold))

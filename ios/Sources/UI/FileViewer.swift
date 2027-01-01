@@ -110,7 +110,7 @@ struct FileViewerScreen: View {
                 }
                 Spacer()
                 Button { share(f) } label: {
-                    if preparing { ProgressView() } else { CentredSymbol("square.and.arrow.up", size: 20, weight: .medium) }
+                    if preparing { WaitMark() } else { CentredSymbol("square.and.arrow.up", size: 20, weight: .medium) }
                 }
                 .disabled(preparing)
                 .accessibilityLabel("Share")
@@ -167,7 +167,7 @@ struct FilePage: View {
                 if let local {
                     if kind == .pdf { PDFPage(url: local) } else { ImagePage(url: local) }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    WaitShapes(.page).padding(20).late()
                 }
             } else if let text, kind == .html, !source, !text.truncated {
                 // An .html file the task wrote runs as the page, in the same locked-down web view as artifacts.
@@ -175,7 +175,7 @@ struct FilePage: View {
             } else if let text {
                 textView(text)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                WaitShapes(kind == .markdown ? .page : .code).padding(20).late()
             }
         }
         .task(id: file.path) { await load() }
@@ -645,7 +645,7 @@ struct ExternalPage: View {
             }
             .disabled(busy)
             .padding(.top, 6)
-            if busy { ProgressView().padding(.top, 4) }
+            if busy { WaitMark().foregroundStyle(Theme.ink3).padding(.top, 4) }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

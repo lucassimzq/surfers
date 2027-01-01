@@ -56,13 +56,13 @@ struct SandboxScreen: View {
                     Text(failed).font(.callout).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
                     if let offline {
                         Button { openDocker(offline) } label: {
-                            if opening { ProgressView() } else { Text("Open \(dockerApp)") }
+                            WaitLabel("Open \(dockerApp)", on: opening)
                         }
                         .buttonStyle(InkButton(quiet: true))
                         .disabled(opening)
                     } else if let stopped {
                         Button { start(stopped) } label: {
-                            if starting { ProgressView() } else { Text("Start it") }
+                            WaitLabel("Start it", on: starting)
                         }
                         .buttonStyle(InkButton(quiet: true))
                         .disabled(starting)
@@ -73,7 +73,7 @@ struct SandboxScreen: View {
                 }
                 .padding(30)
             } else {
-                ProgressView().tint(.white)
+                WaitMark(size: 24).foregroundStyle(.white)
             }
         }
         .navigationTitle(mode == .watch ? "Watching" : "You're in control")
@@ -245,7 +245,7 @@ struct SandboxScreen: View {
                     handingBack = false
                 }
             } label: {
-                if handingBack { ProgressView() } else { Text("Done — hand back") }
+                WaitLabel("Done — hand back", on: handingBack)
             }
             .buttonStyle(InkButton())
             .disabled(handingBack || store.reach == .down)

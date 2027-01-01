@@ -564,7 +564,7 @@ struct GroupQuestion: View {
                             sending = nil
                         }
                     } label: {
-                        if sending == option { ProgressView().tint(i == 0 ? Theme.onInk : Theme.ink) } else { Text(option) }
+                        WaitLabel(option, on: sending == option)
                     }
                     .buttonStyle(InkButton(quiet: i > 0, wide: true))
                 }
@@ -673,7 +673,7 @@ struct GroupSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy {
-                        ProgressView()
+                        WaitMark()
                     } else {
                         Button(group == nil ? "Create" : "Save") { save(picked) }
                             .disabled(trimmed.isEmpty || picked.isEmpty)

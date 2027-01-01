@@ -233,7 +233,7 @@ struct FormSheet: View {
                     Button {
                         send()
                     } label: {
-                        if sending { ProgressView().tint(Theme.onInk) } else { Text(form.status == "sent" ? "Send changes" : "Send answers") }
+                        WaitLabel(form.status == "sent" ? "Send changes" : "Send answers", on: sending)
                     }
                     .buttonStyle(InkButton(wide: true))
                     .disabled(sending)

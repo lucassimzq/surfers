@@ -537,7 +537,7 @@ private struct PendingChip: View {
                     if let sent = file.sent, !file.reading {
                         UploadRing(part: sent)
                     } else {
-                        ProgressView().controlSize(.small)
+                        WaitMark(size: 16).foregroundStyle(Theme.ink3)
                     }
                 }
             }

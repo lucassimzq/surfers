@@ -179,8 +179,8 @@ struct ArtifactThumb: View {
                 .foregroundStyle(Theme.ink3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case nil:
-                // Still loading: the swell, as on the first screen's rows.
-                FoamBlock(paused: !shown)
+                // Still loading: a page's own shapes. Still while out of sight, so cards further up a chat cost nothing.
+                WaitShapes(.page, tone: Theme.hover, paused: !shown).padding(16)
             }
         }
     }
@@ -708,7 +708,7 @@ struct ArtifactScreen: View {
         } else if let local, kind == .image {
             ImagePage(url: local).overlay { pinLayer }
         } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            WaitShapes(.page).padding(20).late()
         }
     }
 

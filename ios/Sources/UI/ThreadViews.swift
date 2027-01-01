@@ -182,9 +182,7 @@ struct ThreadScreen: View, Equatable {
                 }
             }
             .overlay {
-                if !showNow {
-                    ProgressView().controlSize(.regular).tint(Theme.ink3)
-                }
+                WaitCover(waiting: !showNow, kind: .chat).padding(16)
             }
             .modifier(ChatAnchor(
                 atEnd: atEnd,

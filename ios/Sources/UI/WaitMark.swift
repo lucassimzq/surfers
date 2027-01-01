@@ -4,13 +4,15 @@ import SwiftUI
 /// button never changes places with a spinner (owner's pick 2027-01-01). One Canvas, drawn only while it moves. With
 /// Reduce Motion the ring stands still and the tick fades in.
 struct WaitMark: View {
-    let done: Bool
+    var done = false
     var size: CGFloat = 18
     @Environment(\.accessibilityReduceMotion) private var calm
     /// When it was done, seen by this view: what was done before it came is simply ticked.
     @State private var doneAt: Double?
     @State private var bornAt = Date().timeIntervalSinceReferenceDate
     @State private var rests = false
+    /// Screenshot tests draw it as a still, whole ring, so its middle can be measured in the shot.
+    @MainActor static var still = false
 
     /// How long one turn takes, and closing the ring and drawing the tick.
     static let turn = 0.95
@@ -20,11 +22,11 @@ struct WaitMark: View {
     static let part = 0.28
 
     var body: some View {
-        TimelineView(.animation(paused: calm || (done && (doneAt == nil || rests)))) { context in
+        TimelineView(.animation(paused: calm || Self.still || (done && (doneAt == nil || rests)))) { context in
             let now = context.date.timeIntervalSinceReferenceDate
             Canvas { ctx, box in
                 ctx.scaleBy(x: box.width / 18, y: box.height / 18)
-                let look = Self.look(now: now, born: bornAt, done: done ? doneAt ?? -.infinity : nil, calm: calm)
+                let look = Self.still && !done ? (from: 0, long: 1, tick: 0) : Self.look(now: now, born: bornAt, done: done ? doneAt ?? -.infinity : nil, calm: calm)
                 let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
                 var ring = Path()
                 ring.addArc(center: CGPoint(x: 9, y: 9), radius: 7, startAngle: .degrees(look.from * 360 - 90), endAngle: .degrees((look.from + look.long) * 360 - 90), clockwise: false)

@@ -201,7 +201,7 @@ struct PRDetailView: View {
 
     @ViewBuilder private func checksList(_ checks: [PrCheck], loading: Bool) -> some View {
         if loading {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+            WaitShapes(.files(5)).late()
         } else if checks.isEmpty {
             Text(pr.number == nil ? "Checks run once the pull request is opened." : "No checks ran on the latest commit.").font(.footnote).foregroundStyle(Theme.ink3)
         } else {
@@ -231,7 +231,7 @@ struct PRDetailView: View {
 
     @ViewBuilder private func reviewsList(_ d: PrDetails?) -> some View {
         if d == nil && pr.number != nil {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+            WaitShapes(.lines(5)).padding(.top, 8).late()
         } else if let d, !(d.reviews.isEmpty && d.comments.isEmpty) {
             VStack(alignment: .leading, spacing: 14) {
                 if !d.reviews.isEmpty { Text(PRView.verdict(d.reviews).text).font(.caption).foregroundStyle(Theme.ink3) }
@@ -460,7 +460,7 @@ struct CheckRowView: View {
 
     @ViewBuilder private var icon: some View {
         switch check.state {
-        case "running": ProgressView().controlSize(.mini).frame(width: 16)
+        case "running": WaitMark(size: 12).foregroundStyle(Theme.wait).frame(width: 16)
         case "pass": Image(systemName: "checkmark").foregroundStyle(Theme.add).frame(width: 16)
         case "fail": Image(systemName: "xmark").foregroundStyle(Theme.del).frame(width: 16)
         case "queued": Image(systemName: "clock").foregroundStyle(Theme.wait).frame(width: 16)
@@ -512,23 +512,22 @@ struct FilesListView: View {
     let empty: String
     var fresh: FilesFresh?
     var ask: ((PrComment) -> Void)? = nil
+    /// You saw it wait, so its numbers count up as they come. Else they are simply there.
+    @State private var waited = false
 
     var body: some View {
         if files.list == nil {
             if let e = files.error {
-                VStack(spacing: 12) {
-                    Text(e).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
-                    Button("Try again") { files.refresh() }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
-                }
-                .frame(maxWidth: .infinity).padding(.top, 20)
+                WaitFailed(why: e) { await files.refresh().value }
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+                WaitShapes(.files(6)).late().onAppear { waited = true }
             }
         } else if files.ordered.isEmpty {
             Text(empty).font(.footnote).foregroundStyle(Theme.ink3)
         } else {
             let notes = Dictionary(grouping: comments.filter { $0.path != nil }, by: { $0.path! }).mapValues(\.count)
             LazyVStack(alignment: .leading, spacing: 2) {
+                FilesSum(files: files.ordered, counts: waited)
                 if let n = files.list?.uncommitted, n > 0 { Text("\(n) not committed yet").font(.caption).foregroundStyle(Theme.ink3) }
                 ForEach(files.groups, id: \.folder) { g in
                     if !g.folder.isEmpty { Text(PRView.shortDir(g.folder)).font(.caption).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle).padding(.top, 8) }
@@ -543,6 +542,39 @@ struct FilesListView: View {
                 }
             }
         }
+    }
+}
+
+/// How much changed in all: how many files, lines added and lines removed.
+private struct FilesSum: View {
+    let files: [ChangeFile]
+    let counts: Bool
+    @State private var here = false
+
+    var body: some View {
+        let on = here || !counts
+        let added = files.reduce(0) { $0 + $1.added }, removed = files.reduce(0) { $0 + $1.removed }
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                RollingText(on ? files.count : 0)
+                Text(files.count == 1 ? "file" : "files")
+            }
+            .foregroundStyle(Theme.ink3)
+            if added > 0 { RollingText("\(on ? added : 0)").modifier(Signed("+")).foregroundStyle(Theme.add) }
+            if removed > 0 { RollingText("\(on ? removed : 0)").modifier(Signed("\u{2212}")).foregroundStyle(Theme.del) }
+        }
+        .font(.caption)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(files.count) \(files.count == 1 ? "file" : "files"), \(added) lines added, \(removed) removed")
+        .task { here = true }
+    }
+
+    /// The sign stands still while the number after it rolls.
+    private struct Signed: ViewModifier {
+        let sign: String
+        init(_ sign: String) { self.sign = sign }
+        func body(content: Content) -> some View { HStack(spacing: 0) { Text(sign); content } }
     }
 }
 
@@ -731,13 +763,9 @@ struct FileDiffView: View {
                 if d.truncated { said("This file is long, so only its first part is here. Open it on the \(Desktop.word) to see all of it.") }
             }
         } else if let e = files.failed[path] ?? (files.list == nil ? files.error : nil) {
-            VStack(spacing: 12) {
-                Text(e).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
-                Button("Try again") { files.open(path) }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
-            }
-            .frame(maxWidth: .infinity).padding(24)
+            WaitFailed(why: e) { files.open(path) }.padding(24)
         } else {
-            ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+            WaitShapes(.code).frame(height: 420).padding(16).late()
         }
     }
 
@@ -835,7 +863,7 @@ struct LocalChangesView: View {
             }
             if repo.inPlace != true {
                 Button { Task { await store.askCrew(taskId: taskId, PRView.Ask.openPr(folder: repo.folderName)) } } label: { Text("Ask crew to open a PR").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).tint(Theme.work).controlSize(.large)
+                    .buttonStyle(InkButton(wide: true))
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .overlay(alignment: .top) { Theme.line.frame(height: 1) }
             }

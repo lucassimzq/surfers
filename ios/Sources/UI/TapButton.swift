@@ -210,7 +210,7 @@ struct TapStatus: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if sent { Image(systemName: "checkmark").font(.caption2.weight(.bold)) } else { ProgressView().controlSize(.mini) }
+            WaitMark(done: sent, size: 14)
             Text(sent ? "Sent" : "Sending")
         }
         .font(.caption)
