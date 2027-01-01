@@ -1222,6 +1222,9 @@ struct OfflineOutboxItem: Codable, Identifiable, Hashable {
     var groupId: String? = nil
     /// The models you picked for the crew it mentions.
     var models: [String: ModelPick]? = nil
+    /// Said from a notification about a task this phone didn't know yet: its own chat may be a group's thread or the crew
+    /// member's. Where it goes is read from the Mac's state before it is sent (AppStore.placed).
+    var unplaced: Bool? = nil
 
     /// The chat it stands in, as its draft's key.
     var key: String { threadId.map { "th:" + $0 } ?? groupId.map { "g:" + $0 } ?? taskId.map { "t:" + $0 } ?? "p:" + projectId }
