@@ -92,7 +92,7 @@ private struct CatchUpSheet: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
         .onAppear { Task { @MainActor in open() } }
-        .onChange(of: store.index.catchUp) { _, now in run.take(now) }
+        .onChange(of: store.index.catchUp) { _, now in took(now) }
         .onChange(of: front, initial: true) { _, id in came(to: id) }
         .task(id: front == Self.end) { if front == Self.end { await finish() } }
         .sensoryFeedback(.selection, trigger: steps)
@@ -246,11 +246,21 @@ private struct CatchUpSheet: View {
 
     /// Answered, or sent on its way: the next one comes by itself, unless you have moved on already.
     private func done(_ item: CatchUp.Item) {
-        let at = run.at
+        let (at, was) = (run.at, run)
         Task { @MainActor in
             try? await Task.sleep(for: Self.beat)
-            if run.current?.id == item.id { step(from: at) }
+            guard run.current?.id == item.id else { return }
+            // It asks the next thing already: its card shows that one.
+            if let now = store.index.catchUp.first(where: { $0.place == item.place }), !was.knows(now) { return }
+            step(from: at)
         }
+    }
+
+    /// What is new joins at the end. When that is where you are, it comes: nothing that waits for you is left behind.
+    private func took(_ now: [CatchUp.Item]) {
+        run.take(now)
+        guard front == Self.end, !closing, let item = run.current else { return }
+        withAnimation(calm ? Motion.calm : Motion.card) { front = item.id }
     }
 
     /// A card is in front: it counts as seen, as if you had opened its chat.
@@ -259,6 +269,8 @@ private struct CatchUpSheet: View {
         let was = run.at
         run.at = run.items.firstIndex { $0.id == id } ?? run.items.count
         if run.at != was { steps += 1 }
+        // The one in front is being seen, and the one before it may have asked something else since.
+        took(store.index.catchUp)
         guard let item = run.current else { return }
         switch item.place {
         case .task(let id): if let t = store.task(id) { store.seen(task: t) }
