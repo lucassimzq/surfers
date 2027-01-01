@@ -8,8 +8,9 @@ struct APIError: LocalizedError {
     /// With "folder_in_use": the open tasks that use the repos being removed.
     var inUse: [FolderInUse] = []
     var errorDescription: String? { message }
-    /// It said no to this one call. Not: signed out, too slow or too many, which say nothing about the call itself.
-    var refusal: Bool { (400..<500).contains(status) && ![401, 403, 408, 425, 429].contains(status) }
+    /// It said no to this one call. Not: signed out, too slow or too many, or a clock that is off (the Mac's words for
+    /// it in relay-link.ts), which say nothing about the call itself.
+    var refusal: Bool { (400..<500).contains(status) && ![401, 403, 408, 425, 429].contains(status) && !message.hasPrefix("This request is too old") }
 }
 
 /// An open task that uses a repo you are taking off a crew member. only: it has no other folder, so Remove anyway closes it.

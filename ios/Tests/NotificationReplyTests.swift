@@ -111,7 +111,7 @@ final class NotificationReplyTests: XCTestCase {
         mac.refuse = ["/api/projects/p_far/messages": 404]
         await store.flushOutbox()
         XCTAssertTrue(store.outbox.isEmpty)
-        XCTAssertEqual(store.drafts["p:p_far"], "Ship it", "never lost")
+        XCTAssertEqual(store.shown?.copy, "Ship it", "no chat left to put it in")
     }
 
     /// The Mac says no to one (its group has nobody left, say): it stays in its chat with what came after it there, and
@@ -131,10 +131,24 @@ final class NotificationReplyTests: XCTestCase {
         store.say(nil)
         await store.flushOutbox()
         XCTAssertNil(store.shown)
+        // Changed, it goes at once, and what waited behind it follows.
         mac.refuse = [:]
-        await store.flushOutbox()
-        XCTAssertEqual(mac.called("POST", "/api/projects/p_cards/messages").compactMap { $0["idempotencyKey"] as? String }, ["k_1", "k_1", "k_1", "k_2"])
+        store.editOutbox("k_1", text: "Other words")
+        for _ in 0..<40 where !store.outbox.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_cards/messages").suffix(2).compactMap { $0["text"] as? String }, ["Other words", "Words of k_2"])
+        // A clock that is off says nothing about the message.
+        XCTAssertFalse(APIError(status: 400, message: "This request is too old. Check that the clocks on your phone and your Mac are set automatically.").refusal)
+    }
+
+    /// Cut short by iOS closing the app: it still is for the computer it was going to.
+    func testASendCutShortKeepsItsComputer() async throws {
+        await store.refresh()
+        _ = store.hold("Book the ferry", in: "p:p_cards")
+        AppStore.fakeMac = "d_other"
+        let next = AppStore()
+        XCTAssertEqual(next.outbox.map(\.mac), ["d_fake"])
+        next.forgetAccount()
     }
 
     /// From your other computer: this one is not asked, and the words wait for that one.
