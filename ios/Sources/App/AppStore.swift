@@ -728,79 +728,83 @@ final class AppStore {
         }
     }
 
-    /// The Mac's own state is in, not the copy kept on the phone.
-    private var fresh: Bool { loaded && keptAt == nil }
-
-    /// Words from a notification, to the chat it is about, the same way the app sends them. With the Mac out of reach
-    /// they are kept like any message, and the notification says so.
+    /// Words from a notification, to the chat it is about. They wait in the outbox from the first moment, which is on disk
+    /// (iOS can end the app while it is still connecting), and go from there like any message that waited.
     private func sayInChat(_ text: String, project: String, task: String?, about payload: Push.Payload) async -> Bool {
-        let api = await waitUntilLive()
-        func known() -> Bool { task.map { self.task($0) != nil } ?? (self.project(project) != nil) }
-        // Just opened, the connection is there before the state is. A task newer than what this phone kept could be part
-        // of a group's thread, and words sent to it directly would show nowhere.
-        let end = Date().addingTimeInterval(10)
-        while api != nil, !known(), !fresh, Date() < end { try? await Task.sleep(for: .milliseconds(200)) }
-        var box = "p:" + project
-        var sent: Bool
-        var waits = api == nil
-        if let task, let t = self.task(task), let p = self.project(t.projectId) {
-            if let id = t.threadId, let th = thread(id) {
-                box = "th:" + id
-                sent = await reply(in: th, Groups.stepMessage(p.name, text))
-            } else if CrewChat.plainTask(t, p) {
-                sent = await message(project: p, text)
-            } else {
-                box = "t:" + task
-                sent = await message(task: t, text)
+        let id = UUID().uuidString
+        enqueueOffline(projectId: project, taskId: task, text: text, id: id, unplaced: task != nil)
+        if await waitUntilLive() != nil {
+            // The connection that came back may be sending the outbox already, this one too.
+            let end = Date().addingTimeInterval(30)
+            while outbox.contains(where: { $0.id == id }), Date() < end {
+                await flushOutbox()
+                if outbox.contains(where: { $0.id == id }) { try? await Task.sleep(for: .milliseconds(300)) }
             }
-        } else if task == nil, let p = self.project(project) {
-            sent = await message(project: p, text)
-        } else if api != nil, fresh {
-            // The Mac doesn't know it either: it says why.
-            let path = task.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(project)/messages"
-            let why = await remote { try await $0.send("POST", path, body: ["text": text]) }
-            notice = why
-            sent = why == nil
-        } else {
-            let id = UUID().uuidString
-            enqueueOffline(projectId: project, taskId: task, text: text, id: id, unplaced: task != nil)
-            await flushOutbox()
-            waits = outbox.contains { $0.id == id }
-            sent = true
         }
-        if sent, !waits { return true }
-        if sent {
-            AppDelegate.tell("Not sent yet", "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload)
-        } else {
-            let why = notice ?? "Something went wrong."
+        if let why = givenBack.removeValue(forKey: id) {
             notice = nil
-            // There is no box to give them back to, so they wait in the chat's own.
-            let left = drafts[box] ?? ""
-            drafts[box] = left.isEmpty ? text : text + "\n" + left
-            AppDelegate.tell("Couldn't send", why + " Your words are in the chat's message box.", about: payload)
+            AppDelegate.tell("Couldn't send", why, about: payload)
+            return false
         }
-        return false
+        guard !outbox.contains(where: { $0.id == id }) else {
+            AppDelegate.tell("Not sent yet", "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload)
+            return false
+        }
+        return true
     }
 
-    /// Words that waited for a task this phone didn't know (sayInChat), now that the Mac's state says where it belongs.
-    private func placed(_ item: OfflineOutboxItem) async -> OfflineOutboxItem {
-        guard item.unplaced == true else { return item }
-        if !fresh { await loads.run() }
-        guard fresh else { return item }
+    /// When the Mac last said how things are.
+    @ObservationIgnored private var saidAt = Date.distantPast
+
+    /// Asks the Mac for its state. True when it came: what is shown can be from before the app was last put away.
+    private func askState() async -> Bool {
+        let was = Date()
+        await loads.run()
+        return saidAt >= was
+    }
+
+    /// Where waiting words go. Those said from a notification only know their task, which can be a hidden part of a
+    /// group's thread or one the phone hasn't heard of: the Mac's state says. Nil: not known yet, or given back.
+    private func placed(_ item: OfflineOutboxItem) async -> OfflineOutboxItem? {
+        guard item.unplaced == true, let id = item.taskId else { return item }
+        if task(id) == nil {
+            guard await askState() else { return nil }
+            // You may have taken it out of the outbox meanwhile.
+            guard outbox.contains(where: { $0.id == item.id }) else { return nil }
+        }
+        guard let t = task(id), let p = project(t.projectId) else {
+            giveBack(item, "That task is gone, so your message wasn't sent.")
+            return nil
+        }
         var out = item
         out.unplaced = nil
-        if let t = item.taskId.flatMap({ task($0) }), let p = project(t.projectId) {
-            if let id = t.threadId, let th = thread(id) {
-                out = OfflineOutboxItem(id: item.id, projectId: th.groupId, text: Groups.stepMessage(p.name, item.text), createdAt: item.createdAt, threadId: th.id, groupId: th.groupId)
-            } else if CrewChat.plainTask(t, p) {
-                out.taskId = nil
-            }
+        if let th = t.threadId.flatMap({ thread($0) }) {
+            out = OfflineOutboxItem(id: item.id, projectId: th.groupId, text: Groups.stepMessage(p.name, item.text), createdAt: item.createdAt, threadId: th.id, groupId: th.groupId)
+        } else if CrewChat.plainTask(t, p) {
+            out.taskId = nil
         }
         if let i = outbox.firstIndex(where: { $0.id == item.id }) {
             outbox[i] = out
             saveOutbox()
         }
         return out
+    }
+
+    /// Why words that waited were given back, by their id, for a notification that wants to say so (sayInChat).
+    @ObservationIgnored private var givenBack: [String: String] = [:]
+
+    /// The Mac won't ever take these: out of the outbox, where they would hold up everything after them, and into a
+    /// message box. The one they were written in while that chat is there, else its crew member's or group's.
+    private func giveBack(_ item: OfflineOutboxItem, _ why: String) {
+        outbox.removeAll { $0.id == item.id }
+        saveOutbox()
+        let box = item.threadId.flatMap { thread($0) } != nil || item.taskId.flatMap { task($0) } != nil || item.groupId == nil && item.taskId == nil
+            ? item.key : item.groupId.map { "g:" + $0 } ?? "p:" + item.projectId
+        let left = drafts[box] ?? ""
+        drafts[box] = left.isEmpty ? item.text : item.text + "\n" + left
+        let said = why + " It's in the message box."
+        givenBack[item.id] = said
+        fail(said)
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.
@@ -827,13 +831,19 @@ final class AppStore {
     /// Runs one call to the Mac and shows why if it failed. Returns whether it worked.
     @discardableResult
     func run(_ work: (MacAPI) async throws -> Void) async -> Bool {
-        guard let api else { return false }
+        let (ok, why) = await attempt(work)
+        if let why { fail(why) }
+        return ok
+    }
+
+    /// The same, saying nothing: a message that couldn't go may be kept to go later, and then nothing has failed.
+    private func attempt(_ work: (MacAPI) async throws -> Void) async -> (ok: Bool, why: String?) {
+        guard let api else { return (false, nil) }
         do {
             try await work(api)
-            return true
+            return (true, nil)
         } catch {
-            fail(why(error))
-            return false
+            return (false, why(error))
         }
     }
 
@@ -904,6 +914,7 @@ final class AppStore {
 
     /// A state fresh from the Mac is in: form answers kept on the phone can be checked against it and go.
     private func freshState() {
+        saidAt = Date()
         guard !FormDrafts.none(), !sendingKeptForms else { return }
         Task { await sendKeptForms() }
     }
@@ -965,12 +976,12 @@ final class AppStore {
         }
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if let mode { body["mode"] = mode }
-        let ok = await run { try await $0.send("POST", "/api/projects/\(project.id)/messages", body: body) }
+        let (ok, why) = await attempt { try await $0.send("POST", "/api/projects/\(project.id)/messages", body: body) }
         if !ok, reach != .live, files.isEmpty, mode == nil {
-            notice = nil
             enqueueOffline(projectId: project.id, taskId: nil, text: text, id: key)
             return true
         }
+        if let why { fail(why) }
         return ok
     }
 
@@ -983,12 +994,12 @@ final class AppStore {
         }
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if let mode { body["mode"] = mode }
-        let ok = await run { try await $0.send("POST", "/api/tasks/\(task.id)/messages", body: body) }
+        let (ok, why) = await attempt { try await $0.send("POST", "/api/tasks/\(task.id)/messages", body: body) }
         if !ok, reach != .live, files.isEmpty, mode == nil {
-            notice = nil
             enqueueOffline(projectId: task.projectId, taskId: task.id, text: text, id: key)
             return true
         }
+        if let why { fail(why) }
         return ok
     }
 
@@ -1479,9 +1490,11 @@ final class AppStore {
         defer { flushingOutbox = false }
         var rows: [String] = []
         for waiting in outbox {
-            let item = await placed(waiting)
-            // Where it goes isn't known yet: nothing goes before it is, or the order would change.
-            guard item.unplaced != true else { break }
+            guard let item = await placed(waiting) else {
+                // Given back, or taken out meanwhile: on to the next. Not known yet: nothing goes before it, or the order changes.
+                if outbox.contains(where: { $0.id == waiting.id }) { break }
+                continue
+            }
             // Its outline fills in: from here on it is a message on its way, like any other.
             var row: String?
             Motion.flows {
@@ -1496,6 +1509,10 @@ final class AppStore {
                 outbox.removeAll { $0.id == item.id }
                 saveOutbox()
                 if let row { rows.append(row) }
+            } catch let e as APIError where [400, 404, 410].contains(e.status) {
+                // Its chat is gone, or the Mac can't take it: trying again won't change that.
+                if let row { Motion.flows { notSent(row) } }
+                giveBack(item, e.status == 404 ? "That chat is gone, so your message wasn't sent." : "Your message wasn't sent: \(MacAPI.why(e))")
             } catch {
                 // Stop on offline/network error so order is preserved; retry next time the Mac wakes.
                 if let row { Motion.flows { notSent(row) } }
@@ -1870,12 +1887,10 @@ final class AppStore {
         if reach != .live, files.isEmpty { return wait() }
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if !models.isEmpty { body["models"] = models.mapValues(\.json) }
-        let ok = await run { try await $0.send("POST", "/api/threads/\(thread.id)/messages", body: body) }
+        let (ok, why) = await attempt { try await $0.send("POST", "/api/threads/\(thread.id)/messages", body: body) }
         // The connection went during the send: the Mac takes a thread's message once, by its key.
-        if !ok, reach != .live, files.isEmpty {
-            notice = nil
-            return wait()
-        }
+        if !ok, reach != .live, files.isEmpty { return wait() }
+        if let why { fail(why) }
         return ok
     }
 

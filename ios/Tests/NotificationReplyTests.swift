@@ -31,10 +31,11 @@ final class NotificationReplyTests: XCTestCase {
     }
 
     func testAReplyWaitsToKnowWhereItBelongs() async throws {
+        mac.deltaDelay = 1
         let said = Task { await store.perform(.say(project: "p_cards", task: "t_part", text: "Yes please"), from: try payload()) }
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(mac.called("POST", "/messages").isEmpty, "connected, but the state isn't in")
-        await store.refresh()
+        XCTAssertEqual(store.outbox.map(\.text), ["Yes please"], "on disk from the start")
         let went = try await said.value
         XCTAssertTrue(went)
         XCTAssertEqual(mac.called("POST", "/api/threads/th_1/messages").map { $0["text"] as? String }, ["@Cards Yes please"])
@@ -56,6 +57,40 @@ final class NotificationReplyTests: XCTestCase {
         mac.refuse = ["/api/threads/th_1/messages": 400]
         let went = await store.perform(.say(project: "p_cards", task: "t_part", text: "Yes please"), from: try payload())
         XCTAssertFalse(went)
-        XCTAssertEqual(store.drafts["th:th_1"], "Yes please")
+        XCTAssertEqual(store.drafts["th:th_1"], "@Cards Yes please")
+        XCTAssertTrue(store.outbox.isEmpty)
+    }
+
+    /// The app was only put away: what it shows is from before the crew started on this.
+    func testWhatThePhoneShowedLastIsNotAskedAboutNewWork() async throws {
+        await store.refresh()
+        mac.change { s in
+            var tasks = s["tasks"] as? [[String: Any]] ?? []
+            var new = tasks[0]
+            new["id"] = "t_new"
+            tasks.append(new)
+            s["tasks"] = tasks
+        }
+        let went = await store.perform(.say(project: "p_cards", task: "t_new", text: "Go on"), from: try payload())
+        XCTAssertTrue(went)
+        XCTAssertEqual(mac.called("POST", "/api/threads/th_1/messages").map { $0["text"] as? String }, ["@Cards Go on"])
+    }
+
+    /// A task deleted since: its words come back, and what waits behind them still goes.
+    func testOneThatCanNeverGoHoldsUpNothing() async throws {
+        store.enqueueOffline(projectId: "p_cards", taskId: "t_gone", text: "About that", id: "k_1", unplaced: true)
+        store.enqueueOffline(projectId: "p_movie", taskId: nil, text: "Any good films?", id: "k_2")
+        await store.flushOutbox()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(store.drafts["p:p_cards"], "About that")
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 1)
+        // The same for one written in a chat that is gone by the time the Mac is back.
+        mac.refuse = ["/api/tasks/t_part/messages": 404]
+        store.enqueueOffline(projectId: "p_cards", taskId: "t_part", text: "And this", id: "k_3")
+        store.enqueueOffline(projectId: "p_movie", taskId: nil, text: "Or a series?", id: "k_4")
+        await store.flushOutbox()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(store.shown?.kind, .error)
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 2)
     }
 }
