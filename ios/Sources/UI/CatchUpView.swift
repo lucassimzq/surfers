@@ -248,6 +248,8 @@ private struct CatchUpSheet: View {
 
     /// Answered, or sent on its way: the next one comes by itself, unless you have moved on already.
     private func done(_ item: CatchUp.Item) {
+        // The card beside it can be the same chat, and hears of it too.
+        guard run.current?.id == item.id else { return }
         let (at, was) = (run.at, before ?? run)
         before = nil
         Task { @MainActor in
