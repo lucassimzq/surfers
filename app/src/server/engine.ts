@@ -729,6 +729,11 @@ export class FakeEngine implements Engine {
       await say(req, `This is the fake engine, so this is a made-up answer for ${crewAsk[1]}: the owner is a Senior iOS Engineer with 7 years of experience.`);
       return { sessionId };
     }
+    // A bot's quiet look (go-first.ts): a made-up message, or nothing when what it watches says "quiet".
+    if (req.prompt.startsWith('[a quiet look]')) {
+      req.onText(/\bquiet\b/i.test(req.prompt.slice(14)) ? 'NOTHING' : `${/^- ([^:\n]+):/m.exec(req.prompt)?.[1] || 'Something'} is close. This is the fake engine, so it is made up.\n\n> [!NEXT]\n> - Take care of it`);
+      return { sessionId };
+    }
     // "@<crew member> …" in a bot's chat or task: asks that bot first (ask_crew), then answers with what it said.
     const crewMate = req.tools.some((t) => t.name === 'ask_crew') ? fakeCrewMention(req) : undefined;
     if (crewMate) {

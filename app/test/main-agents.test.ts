@@ -209,6 +209,11 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     expect(permissionFor({ kind: 'other', title: 'mcp_surfers_start_task' }, '/w').name).toBe('mcp__surfers__start_task');
     expect(permissionFor({ title: 'Run mcp_my_jira_create_issue' }, '/w', ['my_jira']).name).toBe('mcp__my_jira__create_issue');
     expect(permissionFor({ title: 'Run mcp_unknown_tool' }, '/w').name).toBe('Run mcp_unknown_tool');
+    // Newer versions send them as something they run, with the real names beside it. A command stays a command.
+    const call = (rawInput: object) => ({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool x', rawInput });
+    expect(permissionFor(call({ ServerName: 'surfers', ToolName: 'finish', Arguments: { summary: 'Done.' } }), '/w')).toEqual({ name: 'mcp__surfers__finish', inputs: [{ summary: 'Done.' }] });
+    expect(permissionFor(call({ ServerName: 'my_jira', ToolName: 'create_issue' }), '/w', ['my_jira'])).toEqual({ name: 'mcp__my_jira__create_issue', inputs: [{}] });
+    expect(permissionFor(call({ ServerName: 'surfers', ToolName: 'finish', command: 'rm -rf x' }), '/w')).toMatchObject({ name: 'Bash', inputs: [{ command: 'rm -rf x' }] });
     expect(acpStep({ title: 'Run mcp_surfers_read_memory', rawInput: { path: 'a.md' } }, ['read_memory'])?.tool).toBe('mcp__surfers__read_memory');
   });
 
@@ -254,6 +259,18 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     process.env.FAKE_ACP_LOG = log2;
     expect((await g.run(request({ model: 'grok-4.7', agentKey: 'xai-saved' }).req)).sessionId).toBe('ses_new');
     expect(readLog(log2).env.XAI_API_KEY).toBe('xai-saved');
+  });
+
+  it('goes on after a tool was refused: Grok ends its turn there, so it hears why', async () => {
+    process.env.FAKE_ACP_LOG = path.join(tmp, 'grok-refused.json');
+    process.env.FAKE_ACP_REFUSED = 'Gmail__search_emails';
+    try {
+      const r = request({ model: 'grok-4.7', canUseTool: async () => ({ allow: false, message: 'Not set up here.' }) });
+      expect(await grok.run(r.req)).toEqual({ sessionId: 'ses_new' });
+      expect(r.texts).toEqual([expect.stringMatching(/^Heard: \[from the app\] That wasn’t allowed: Gmail__search_emails: Not set up here\./)]);
+    } finally {
+      delete process.env.FAKE_ACP_REFUSED;
+    }
   });
 
   it('detects legacy v1 Grok CLI versions vs Unified 2.0 (even with stale version.json)', () => {

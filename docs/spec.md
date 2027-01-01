@@ -84,6 +84,12 @@ Out for v1:
 
 The lead routes and reports (decided 2026-11-22, docs/decisions.md "Lead routes, tasks think"). It does only quick answers, one or two file reads, one-off actions (merge, open a pull request, close a task, push the app to your phone), progress questions and passing messages to tasks. Planning, design, mocks, research, investigations and anything needing more than a few reads go to a task straight away, with a short brief: your words plus what the lead knows. The task shows its plan or mock in its own chat, ends on a choice card or a form, shows **Needs you** until you pick, then builds it in the same session. The lead's chat keeps only one line per task started and short reports on updates; when you answer a task's design question in the lead chat, the lead passes it on with message_task.
 
+### A bot goes first
+
+1. **An offer.** When a reply finished real work, it may end with one next step the result made possible, in the bot's words, with a small button under it. Tap it or type yes and the work starts. Write anything else and it is over for good.
+2. **Writing first.** Tell a bot about a bill, a renewal or a reply you wait for, and it may note the day ("I'll check on the 12th that it's paid"). That morning it looks quietly, with what only reads, and writes to you only if you'd want to know. Three such messages a day at most, from all bots together, between 9 AM and 9 PM, while your computer is awake.
+3. Anything that spends, sends, cancels, deletes or that others can see waits for your yes. Say "don't write to me first" and that bot stops.
+
 ### A task needs you
 
 1. Its row moves to **Needs you**, on top, and shows the question with answer buttons.
