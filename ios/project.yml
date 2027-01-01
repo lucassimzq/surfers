@@ -20,6 +20,11 @@ targets:
       # Talk instead of type: the listening is one file, shared with the Mac's helper.
       - path: ../app/src-tauri/talk/Listen.swift
         group: Shared
+      # The button in Control Center and on the Lock Screen is the widget's; what it does is the app's.
+      - path: ExtensionShared/TalkIntent.swift
+      # Work on the Lock Screen: the app starts it, the widget draws it.
+      - path: ExtensionShared/WorkActivity.swift
+      - path: ExtensionShared/WorkCard.swift
     dependencies:
       - target: NotifyExtension
       - target: ShareExtension
@@ -63,6 +68,8 @@ targets:
         # The Mac's silent pushes that take away notifications already answered or seen.
         UIBackgroundModes:
           - remote-notification
+        # The work you are waiting for, on the Lock Screen and in the Dynamic Island (Sources/App/LockScreenWork.swift).
+        NSSupportsLiveActivities: true
         # Communication notifications: a push shows as a message from the crew member, with their face
         # (NotifyExtension/Sender.swift). Goes with the communication entitlement in Entitlements/.
         NSUserActivityTypes:
@@ -85,6 +92,7 @@ targets:
     sources:
       - path: NotifyExtension
       - path: Sources/Model/Push.swift
+      - path: Sources/Model/NoteButtons.swift
       - path: Sources/Net/RelayCrypto.swift
       - path: Sources/Net/Keychain.swift
       # The crew member's cat, drawn as the notification's face (NotifyExtension/Sender.swift).
@@ -120,6 +128,7 @@ targets:
     sources:
       - path: ShareExtension
       - path: ExtensionShared
+        excludes: [TalkIntent.swift, WorkActivity.swift, WorkCard.swift]
       - path: Sources/Model/Glance.swift
       - path: Sources/Model/ShareInbox.swift
       # The crew's cats beside their names (ShareFace in ShareViewController.swift).
@@ -158,6 +167,11 @@ targets:
       - path: WidgetExtension
       - path: ExtensionShared
       - path: Sources/Model/Glance.swift
+      # The cat and the marks on the work on the Lock Screen (ExtensionShared/WorkCard.swift).
+      - path: Sources/Model/Avatars.swift
+      - path: Sources/UI/CatAvatar.swift
+      - path: Sources/UI/HexColor.swift
+      - path: Sources/UI/MarkShape.swift
     settings:
       base:
         PRODUCT_NAME: SurfersWidget

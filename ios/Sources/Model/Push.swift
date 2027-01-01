@@ -24,6 +24,14 @@ enum Push {
         (d[key] as? [String: Any]) ?? (d[legacyKey] as? [String: Any])
     }
 
+    /// Whose notification it is (AccountPlace), written beside our part by the extension once it is open. Missing: it has
+    /// not been opened yet, or there was one account.
+    static let accountKey = "account"
+
+    static func account(_ userInfo: [AnyHashable: Any]) -> String? {
+        (userInfo[accountKey] as? String) ?? PushSecrets.load(for: userInfo)?.place
+    }
+
     /// The device an "Allow this Mac?" notification is about (surfers.allow), or nil for any other notification.
     static func allowDevice(_ userInfo: [AnyHashable: Any]) -> String? {
         guard let id = part(userInfo)?["allow"] as? String, !id.isEmpty else { return nil }
@@ -37,6 +45,10 @@ enum Push {
         static let open = "OPEN"
         static let review = "REVIEW"
         static let merge = "MERGE"
+        /// Words typed on the notification.
+        static let reply = "REPLY"
+        /// One of the question's answers, followed by which (NoteButtons).
+        static let answer = "ANSWER."
     }
 
     /// The token the relay sends to Apple, as hex. APNs wants it lower case, two digits a byte.
@@ -116,7 +128,9 @@ enum Push {
               j["t"] as? String == "notify",
               let title = j["title"] as? String,
               let body = j["body"] as? String,
-              let inner = part(j) else { return nil }
+              var inner = part(j) else { return nil }
+        // Which computer it came from: an account can have two, and words said on it are for this one.
+        inner["mac"] = Envelope(userInfo)?.from
         let category = j["category"] as? String ?? ""
         let threadId = j["threadId"] as? String ?? ""
         var sender: Sender?
@@ -164,14 +178,22 @@ enum Push {
         /// The notification's own id, which a clear push names. The Mac also uses it as apns-collapse-id.
         let id: String
         var category: String?
+        /// What can be picked as the answer (newer Macs): the question's own, or a choice card's, which are said in the chat.
+        var answers: [String] = []
+        /// Whether typed words answer it.
+        var canReply = false
+        /// The computer it came from.
+        var mac: String?
 
-        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil) {
+        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil, answers: [String] = [], canReply: Bool? = nil) {
             self.kind = kind
             self.projectId = projectId
             self.taskId = taskId
             self.askId = askId
             self.id = id
             self.category = category
+            self.answers = answers
+            self.canReply = canReply ?? Self.olderCanReply(id)
         }
 
         /// Nil when it isn't one of the Mac's (no "surfers" or "ao", or a clear push).
@@ -184,6 +206,15 @@ enum Push {
             askId = (part["askId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             self.id = id
             category = (userInfo["aps"] as? [String: Any])?["category"] as? String
+            answers = part["answers"] as? [String] ?? []
+            canReply = part["reply"] as? Bool ?? Self.olderCanReply(id)
+            mac = (part["mac"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        /// A Mac from before 2027 doesn't say: words answer a question and a reply, but not a sign-in, a form in the
+        /// lead's chat, a paused routine or several things at once.
+        static func olderCanReply(_ id: String) -> Bool {
+            !["group:", "stalled:", "needs:form:", "needs:signin:", "needs:routine:"].contains { id.hasPrefix($0) }
         }
     }
 
@@ -211,6 +242,8 @@ enum Push {
         case task(project: String, task: String)
         /// A Ready task's review. The phone has no Review screen: its buttons are on the task.
         case review(project: String, task: String)
+        /// The chat behind work on the Lock Screen, by its key (LockWork).
+        case work(String)
     }
 
     /// What a tap or a button does.
@@ -219,8 +252,19 @@ enum Push {
         /// Answers a permission question without opening the app.
         case answer(task: String, ask: String, with: String)
         case merge(task: String)
+        /// Says these words in its chat: typed, or picked from a choice card.
+        case say(project: String, task: String?, text: String)
         /// Dismissed, or a button that doesn't fit what the notification carries.
         case nothing
+
+        /// What you said with it, for "You said: …".
+        var said: String? {
+            switch self {
+            case .answer(_, _, let answer): NoteButtons.title(answer)
+            case .say(_, _, let text): NoteButtons.title(text)
+            default: nil
+            }
+        }
     }
 
     /// An id as the Mac makes them: letters, digits, "_" and "-" only. Anything else ("../", "?", "%2F") could turn a
@@ -236,7 +280,8 @@ enum Push {
     }
 
     /// `action` is the button id, or UNNotificationDefaultActionIdentifier / UNNotificationDismissActionIdentifier.
-    static func route(_ p: Payload, action: String) -> Outcome {
+    /// `text`: what was typed on the notification.
+    static func route(_ p: Payload, action: String, text: String? = nil) -> Outcome {
         // Its ids go into the Mac's API paths and the screens' routes: one that isn't a plain id does nothing.
         guard safeId(p.projectId), p.taskId.map(safeId) ?? true, p.askId.map(safeId) ?? true else { return .nothing }
         switch action {
@@ -249,6 +294,14 @@ enum Push {
         case Action.review:
             guard let task = p.taskId else { return .open(target(p)) }
             return .open(.review(project: p.projectId, task: task))
+        case Action.reply:
+            let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return words.isEmpty ? .nothing : .say(project: p.projectId, task: p.taskId, text: words)
+        case _ where action.hasPrefix(Action.answer):
+            guard let i = Int(action.dropFirst(Action.answer.count)), p.answers.indices.contains(i) else { return .open(target(p)) }
+            // A question takes one of its own answers. A choice card's pick is a message, as a tap on it in the chat is.
+            if let task = p.taskId, let ask = p.askId { return .answer(task: task, ask: ask, with: p.answers[i]) }
+            return .say(project: p.projectId, task: p.taskId, text: p.answers[i])
         case "com.apple.UNNotificationDismissActionIdentifier":
             return .nothing
         default:
@@ -272,23 +325,79 @@ enum PushSecrets {
     static let service = "com.heysurfers.ios.relay"
     private static let keyAccount = "key"
     private static let peersAccount = "push-peers"
+    private static let placesAccount = "accounts"
+    private static let badgeAccount = "badge"
 
-    static func savePeers(deviceId: String?, peers: [String: String]) {
-        guard let deviceId, !deviceId.isEmpty else { return clearPeers() }
+    /// What an account (AccountPlace) calls something here. The first one's names are the ones from before there could be two.
+    static func name(_ base: String, _ place: String) -> String { place.isEmpty ? base : base + "." + place }
+
+    /// The accounts on this phone, for the extension, which has nothing but the Keychain to ask.
+    static var places: [String] {
+        get {
+            guard let text = Keychain.read(service: service, account: placesAccount),
+                  let list = try? JSONDecoder().decode([String].self, from: Data(text.utf8)), !list.isEmpty else { return [""] }
+            return list
+        }
+        set {
+            guard newValue != places else { return }
+            guard newValue != [""], let data = try? JSONEncoder().encode(newValue) else { return Keychain.delete(service: service, account: placesAccount) }
+            Keychain.write(String(decoding: data, as: UTF8.self), service: service, account: placesAccount)
+        }
+    }
+
+    /// How many things need you in one account, as its computer last said. The app's badge is all of them together.
+    static func badge(_ place: String) -> Int {
+        Keychain.read(service: service, account: name(badgeAccount, place)).flatMap(Int.init) ?? 0
+    }
+
+    static func note(badge n: Int, _ place: String) {
+        guard n != badge(place) else { return }
+        if n > 0 { Keychain.write(String(n), service: service, account: name(badgeAccount, place)) } else { Keychain.delete(service: service, account: name(badgeAccount, place)) }
+    }
+
+    /// The badge for the app, once this account says `n`. With one account it is simply that.
+    static func badge(after n: Int, _ place: String) -> Int {
+        let all = places
+        guard all.count > 1 else { return n }
+        note(badge: n, place)
+        return all.reduce(0) { $0 + badge($1) }
+    }
+
+    /// The badge once this account is signed out. Nil: it was never one of this phone's accounts, as when you add one you
+    /// are signed in to already, so nothing changes.
+    static func badge(without place: String) -> Int? {
+        let all = places
+        guard all.contains(place) else { return nil }
+        return all.count > 1 ? badge(after: 0, place) : 0
+    }
+
+    static func savePeers(deviceId: String?, peers: [String: String], _ place: String = "") {
+        guard let deviceId, !deviceId.isEmpty else { return clearPeers(place) }
         guard let data = try? JSONEncoder().encode(Push.Peers(deviceId: deviceId, peers: peers)),
               let text = String(data: data, encoding: .utf8) else { return }
-        Keychain.write(text, service: service, account: peersAccount)
+        Keychain.write(text, service: service, account: name(peersAccount, place))
     }
 
-    static func clearPeers() {
-        Keychain.delete(service: service, account: peersAccount)
+    static func clearPeers(_ place: String = "") {
+        Keychain.delete(service: service, account: name(peersAccount, place))
     }
 
-    static func load() -> (key: Curve25519.KeyAgreement.PrivateKey, peers: Push.Peers)? {
-        guard let k = Keychain.read(service: service, account: keyAccount),
+    typealias Creds = (key: Curve25519.KeyAgreement.PrivateKey, peers: Push.Peers)
+
+    /// What opens this notification, and whose it is: the account that knows the device it came from.
+    static func load(for userInfo: [AnyHashable: Any]) -> (place: String, creds: Creds)? {
+        guard let from = Push.Envelope(userInfo)?.from else { return nil }
+        for place in places {
+            if let creds = load(place), creds.peers.peers[from] != nil { return (place, creds) }
+        }
+        return nil
+    }
+
+    static func load(_ place: String = "") -> Creds? {
+        guard let k = Keychain.read(service: service, account: name(keyAccount, place)),
               let raw = B64URL.decode(k),
               let priv = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw),
-              let pText = Keychain.read(service: service, account: peersAccount),
+              let pText = Keychain.read(service: service, account: name(peersAccount, place)),
               let peers = try? JSONDecoder().decode(Push.Peers.self, from: Data(pText.utf8)) else { return nil }
         return (priv, peers)
     }

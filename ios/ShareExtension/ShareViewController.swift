@@ -6,6 +6,20 @@ import UniformTypeIdentifiers
 // The extension can't reach your Mac (the connection and its keys live in the app), so it keeps what you shared in the
 // folder it has in common with the app (ShareInbox), and the app sends it the next time it opens. The screen says so.
 
+/// Who you can send to: one account's crew and groups. With two accounts each has its own list, by its name.
+struct ShareCrew: Identifiable {
+    let id: String
+    /// Nil while there is only the one.
+    let name: String?
+    let rows: [Glance.Row]
+
+    /// The one in front in the app comes first.
+    static func all(in dir: URL? = SharedBox.dir) -> [ShareCrew] {
+        guard let accounts = GlanceAccounts.load(from: dir) else { return [ShareCrew(id: "", name: nil, rows: Glance.load(from: dir)?.rows ?? [])] }
+        return accounts.list.map { ShareCrew(id: $0.id, name: accounts.name($0), rows: Glance.load($0.id, from: dir)?.rows ?? []) }.filter { !$0.rows.isEmpty }
+    }
+}
+
 /// What the other app handed over, read into memory.
 struct SharedPayload {
     var files: [(name: String, mime: String, data: Data)] = []
@@ -30,7 +44,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let model = ShareModel(
-            rows: Glance.load()?.rows ?? [],
+            crews: ShareCrew.all(),
             close: { [weak self] in self?.extensionContext?.completeRequest(returningItems: nil) }
         )
         let host = UIHostingController(rootView: ShareView(model: model))
@@ -119,31 +133,38 @@ enum ShareReader {
 
 @MainActor
 final class ShareModel: ObservableObject {
-    let rows: [Glance.Row]
+    let crews: [ShareCrew]
     let close: () -> Void
     @Published var payload = SharedPayload()
     @Published var reading = true
-    @Published var picked: String?
+    @Published var picked: Pick?
     @Published var note = ""
     /// Set once it is kept: the screen says where it went, then closes.
     @Published var kept: String?
     @Published var failed: String?
 
-    init(rows: [Glance.Row], close: @escaping () -> Void) {
-        self.rows = rows
+    struct Pick: Equatable {
+        let crew: String
+        let row: String
+    }
+
+    init(crews: [ShareCrew], close: @escaping () -> Void) {
+        self.crews = crews
         self.close = close
         // One crew member: nothing to pick.
-        if rows.count == 1 { picked = rows[0].id }
+        if crews.count == 1, crews[0].rows.count == 1 { picked = Pick(crew: crews[0].id, row: crews[0].rows[0].id) }
     }
+
+    var isEmpty: Bool { crews.allSatisfy { $0.rows.isEmpty } }
 
     var canSend: Bool {
         picked != nil && !reading && kept == nil && (!payload.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func send() {
-        guard let row = rows.first(where: { $0.id == picked }) else { return }
+        guard let picked, let row = crews.first(where: { $0.id == picked.crew })?.rows.first(where: { $0.id == picked.row }) else { return }
         let text = ShareInbox.text(note: note, texts: payload.texts, links: payload.links)
-        if ShareInbox.add(target: row.id, group: row.group, targetName: row.name, text: text, files: payload.files) != nil {
+        if ShareInbox.add(target: row.id, group: row.group, targetName: row.name, text: text, files: payload.files, account: picked.crew) != nil {
             kept = row.name
         } else {
             failed = "Couldn't keep that for \(row.name). Open Surfers and attach it there."
@@ -160,7 +181,7 @@ struct ShareView: View {
             Group {
                 if let name = model.kept {
                     done(name)
-                } else if model.rows.isEmpty {
+                } else if model.isEmpty {
                     empty
                 } else {
                     form
@@ -174,7 +195,7 @@ struct ShareView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.kept == nil ? "Cancel" : "Done") { model.close() }
                 }
-                if model.kept == nil, !model.rows.isEmpty {
+                if model.kept == nil, !model.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Send") { model.send() }.disabled(!model.canSend)
                     }
@@ -207,17 +228,21 @@ struct ShareView: View {
                     .foregroundStyle(Tones.ink3)
                     .padding(.horizontal, 4)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Send to").font(.subheadline.weight(.semibold)).foregroundStyle(Tones.ink2).padding(.horizontal, 4)
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, row in
-                            if i > 0 { Divider().padding(.leading, 14 + ShareFace.size + 12) }
-                            Button { model.picked = row.id } label: { rowLabel(row) }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(model.picked == row.id ? .isSelected : [])
+                ForEach(model.crews) { crew in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(crew.name.map { "Send to \($0)" } ?? "Send to")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Tones.ink2).padding(.horizontal, 4)
+                        VStack(spacing: 0) {
+                            ForEach(Array(crew.rows.enumerated()), id: \.element.id) { i, row in
+                                let pick = ShareModel.Pick(crew: crew.id, row: row.id)
+                                if i > 0 { Divider().padding(.leading, 14 + ShareFace.size + 12) }
+                                Button { model.picked = pick } label: { rowLabel(row, on: model.picked == pick) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(model.picked == pick ? .isSelected : [])
+                            }
                         }
+                        .background(Tones.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .background(Tones.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 if let failed = model.failed {
                     Text(failed).font(.footnote).foregroundStyle(Tones.del).padding(.horizontal, 4)
@@ -232,7 +257,7 @@ struct ShareView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private func rowLabel(_ row: Glance.Row) -> some View {
+    private func rowLabel(_ row: Glance.Row, on: Bool) -> some View {
         HStack(spacing: 12) {
             ShareFace(row: row)
             VStack(alignment: .leading, spacing: 1) {
@@ -242,9 +267,9 @@ struct ShareView: View {
                     .foregroundStyle(Tones.ink3)
             }
             Spacer(minLength: 0)
-            Image(systemName: model.picked == row.id ? "checkmark.circle.fill" : "circle")
+            Image(systemName: on ? "checkmark.circle.fill" : "circle")
                 .font(.title3)
-                .foregroundStyle(model.picked == row.id ? Tones.ink : Tones.ink3)
+                .foregroundStyle(on ? Tones.ink : Tones.ink3)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 52)

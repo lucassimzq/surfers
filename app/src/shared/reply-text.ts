@@ -9,10 +9,10 @@
 
 export const DEFAULT_QUESTION = 'Which one?';
 
-const MARK = /^\[!(\w+)\][ \t]*(.*)$/;
-const ITEM = /^\s*(?:[-*+•]|\d+[.)])\s/;
+export const MARK = /^\[!(\w+)\][ \t]*(.*)$/;
+export const ITEM = /^\s*(?:[-*+•]|\d+[.)])\s/;
 
-const QUOTE = /^[ \t]*(?:>[ \t]?)+/;
+export const QUOTE = /^[ \t]*(?:>[ \t]?)+/;
 
 /** The question of a `> [!CHOOSE]` card in a reply, or null when it has none. */
 export function chooseQuestion(text: string): string | null {
@@ -57,7 +57,7 @@ export function asksNothing(text: string): boolean {
 }
 
 /** Inline marks out: bold, code, links, :unchecked[x]. */
-function words(s: string): string {
+export function words(s: string): string {
   return s
     .replace(/:unchecked\[([^\]\n]+)\]/g, '$1')
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')

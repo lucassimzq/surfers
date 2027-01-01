@@ -11,6 +11,14 @@ extension AppStore {
         return [.project(project), .task(id)]
     }
 
+    /// Where the work on the Lock Screen lives. Nil: this phone doesn't know it.
+    func path(toWork key: String) -> [Route]? {
+        let id = String(key.drop { $0 != ":" }.dropFirst())
+        if key.hasPrefix("task:") { return task(id).map { path(toTask: id, project: $0.projectId) } }
+        if key.hasPrefix("thread:") { return thread(id).map { [.group($0.groupId), .thread(id)] } }
+        return key.hasPrefix("lead:") && project(id) != nil ? [.project(id)] : nil
+    }
+
     /// Whether this task's work shows in its bot's own chat only (CrewChat.plainTask).
     func plainTask(_ id: String) -> Bool {
         guard let t = task(id) else { return false }
@@ -35,10 +43,13 @@ enum Route: Hashable {
 @MainActor
 struct HomeView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     /// The chat you are in, then what is open on top of it: a task, a thread, a computer, the board.
     @State private var path: [Route] = []
     /// The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
-    @State private var opened = OpenMemory.load()
+    @State private var opened: [String: Route]
+    /// Whose home it is, for what it keeps.
+    private let place: AccountPlace
     @State private var side: Side
     /// Project id selected in the board's filter chips, or nil for all workspaces.
     @State private var boardFilter: String?
@@ -59,9 +70,12 @@ struct HomeView: View {
         var id: String { rawValue }
     }
 
-    /// `side`: a test's own, to start open or in a chat of its choice.
-    init(side: Side? = nil) {
-        _side = State(wrappedValue: side ?? Side())
+    /// `side`: a test's own, to start open or in a chat of its choice. `open`: you came here from the sidebar's face,
+    /// so the sidebar is what you look at (Accounts).
+    init(side: Side? = nil, place: AccountPlace = .first, open: Bool = false) {
+        self.place = place
+        _side = State(wrappedValue: side ?? Side(open: open, place: place))
+        _opened = State(wrappedValue: OpenMemory.load(place.defaults))
     }
 
     var body: some View {
@@ -103,7 +117,7 @@ struct HomeView: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(Theme.bg)
         }
-        .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
+        .confirmationDialog(SettingsSheet.signOutTitle(accounts?.said(store.place.id)), isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.signOut() } }
         }
         // Under the artifact, which can be opened from it; inside the values below, which it needs too.
@@ -125,7 +139,7 @@ struct HomeView: View {
         // Notifications: registers when they're on. The asking is the primer's, before Home (NotifyPrimerView).
         .task { await AppDelegate.start() }
         // What you shared to Surfers from other apps since it was last open.
-        .task { await store.sendShared() }
+        .task { if let accounts { await accounts.sendShared() } else { await store.sendShared() } }
         .onAppear {
             side.go = { show($0, asLeft: $1) }
             side.openTask = open(task:)
@@ -143,6 +157,7 @@ struct HomeView: View {
         }
         .onChange(of: store.openTarget) { follow() }
         .task(id: store.wantsCatchUp) { await catchUp() }
+        .onChange(of: Talk.shared.wanted) { if Talk.shared.wanted != nil { clearForTalk() } }
         .onChange(of: store.loaded) {
             if store.loaded { waited = false }
             follow()
@@ -298,7 +313,7 @@ struct HomeView: View {
     private func remember(_ next: [String: Route]) {
         guard next != opened else { return }
         opened = next
-        OpenMemory.save(next)
+        OpenMemory.save(next, place.defaults)
     }
 
     private func stillThere(_ route: Route?) -> Bool {
@@ -311,22 +326,41 @@ struct HomeView: View {
         }
     }
 
-    /// A notification was tapped: its screen, on top of its project so Back goes to the lead.
-    private func follow() {
-        // A task's notification may be about a bot's part of a group thread, which opens the thread: wait for the state to know.
-        guard let target = store.openTarget, store.loaded else { return }
-        store.openTarget = nil
+    /// Puts away whatever covers the chat.
+    private func clear() {
         showMac = false
         searching = false
         making = nil
         tasksOf = nil
         store.openArtifact = nil
         side.catching = nil
+    }
+
+    /// The Action button asked to talk: the chat you are in comes to the front, with its message box (Composer.talkAsAsked).
+    private func clearForTalk() {
+        clear()
+        side.open = false
+        switch path.last {
+        case .board, .sandbox: path = Array(path.prefix(1))
+        default: break
+        }
+    }
+
+    /// A notification was tapped: its screen, on top of its project so Back goes to the lead.
+    private func follow() {
+        // A task's notification may be about a bot's part of a group thread, which opens the thread: wait for the state to know.
+        guard let target = store.openTarget, store.loaded else { return }
+        store.openTarget = nil
+        clear()
         let next: [Route]
         switch target {
         // A group's messages carry the group's id where a bot's id would be.
         case .chat(let project): next = [store.group(project) != nil ? .group(project) : .project(project)]
         case .task(let project, let task), .review(let project, let task): next = store.path(toTask: task, project: project)
+        case .work(let key):
+            // Gone meanwhile, or a link from somewhere else: you stay where you are.
+            guard let way = store.path(toWork: key) else { return }
+            next = way
         }
         side.open = false
         guard next != path else { return }
@@ -805,14 +839,27 @@ struct QuestionBody: View {
 @MainActor
 struct YouFace: View {
     let reach: AppStore.Reach
+    /// Something needs you in your other account.
+    var needs = false
 
     var body: some View {
         Drawing(reach: reach)
             .frame(width: Self.circle, height: Self.circle)
             .modifier(SideGlass(shape: Circle()))
             .contentShape(Circle())
+            .overlay {
+                if needs {
+                    // On the circle's edge, where it is half past one: across from the computer's dot.
+                    let out = Self.circle / 2 * CGFloat(0.5).squareRoot()
+                    MarkView(mark: .needs, size: Self.mark)
+                        .background { Circle().fill(Theme.bg).padding(-Self.ring) }
+                        .offset(x: out, y: -out)
+                }
+            }
             .accessibilityHidden(true)
     }
+
+    static let mark: CGFloat = 14
 
     /// The cat and its dot, in one Canvas. `dot: false` only for the test that checks the face is centred.
     struct Drawing: View {
@@ -889,10 +936,11 @@ struct NoticeBar: View {
                 }
                 Text(notice.text)
                     .font(.subheadline.weight(.medium))
-                    .multilineTextAlignment(notice.symbol == nil && notice.undo == nil ? .center : .leading)
-                if let undo = notice.undo {
-                    Button("Undo") {
-                        undo()
+                    .multilineTextAlignment(notice.symbol == nil && notice.undo == nil && notice.copy == nil ? .center : .leading)
+                if notice.undo != nil || notice.copy != nil {
+                    Button(notice.copy == nil ? "Undo" : "Copy") {
+                        notice.undo?()
+                        if let words = notice.copy { UIPasteboard.general.string = words }
                         withAnimation { store.notice = nil }
                     }
                     .font(.subheadline.weight(.bold))
@@ -910,7 +958,7 @@ struct NoticeBar: View {
             .padding(.bottom, Self.lift)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: notice.id) {
-                try? await Task.sleep(for: .seconds(Notice.seconds(notice.text, undo: notice.undo != nil)))
+                try? await Task.sleep(for: .seconds(Notice.seconds(notice.text, undo: notice.undo != nil || notice.copy != nil)))
                 // Only this line: a newer one has its own time.
                 if !Task.isCancelled, store.shown?.id == notice.id { withAnimation { store.notice = nil } }
             }

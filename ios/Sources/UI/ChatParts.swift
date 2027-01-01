@@ -63,6 +63,8 @@ struct MessageList: View {
     @State private var nearTop = false
     /// No finger on the chat and no glide.
     @State private var idle = true
+    /// A finger is on the chat, or its throw still glides. A glide of the chat's own isn't that.
+    @State private var held = false
     /// False on the very first frame of a longer chat so NavigationStack slides in immediately while
     /// layout and reply formatting pre-warm off the main thread in parallel.
     @State private var ready = false
@@ -75,6 +77,7 @@ struct MessageList: View {
         content
             .onShowing {
                 older.arrivals.front = $0
+                if let chat { store.writing.open(chat, $0) }
                 if $0, !shown { shown = true }
             }
     }
@@ -120,12 +123,20 @@ struct MessageList: View {
         // Progress notes don't draw as bubbles: they fold into their turn's worked row (ProgressNotes).
         let messages = look.rows
         // One working indicator a chat (RunAtEnd.shown): the working line, or the live run with what it would say.
-        let indicator = RunAtEnd.shown(runAtEnd: look.runAtEnd, special: health != nil && health?.phase != "active", live: look.live, working: working, appStep: appStep)
+        let troubled = health != nil && health?.phase != "active"
+        let indicator = RunAtEnd.shown(runAtEnd: look.runAtEnd, special: troubled, live: look.live, working: working, appStep: appStep)
         // From the end: the live run is the last run drawn. Only its row gets the label, so only it draws again with it.
         let liveRun = indicator.runLabel == nil ? nil : messages.last { $0.role == "run" }.flatMap { $0.run?.live == true ? $0.id : nil }
         let lastReply = look.lastReply
         let first = Self.first(firstShown, in: messages)
-        let _ = older.arrivals.look(at: messages)
+        // What is being written here, until the chat shows the message it became, in the same place.
+        let here = chat != nil && store.writing.chat == chat
+        let live = here ? store.writing.look : LiveReply.Look()
+        let landed = live.saved.map { id in messages.suffix(12).contains { $0.id == id } } ?? false
+        let writes = live.on && !landed
+        let making = here ? store.writing.making : nil
+        let made = making.map { older.became($0, in: messages) } ?? false
+        let _ = older.arrivals.look(at: messages, written: live.on ? live.saved : nil)
         ScrollViewReader { proxy in
             ScrollView {
                 // Room between messages, so the chat reads like a calm conversation rather than a log.
@@ -143,9 +154,12 @@ struct MessageList: View {
                     if first > 0 { OlderDots() } else if let header { header }
                     if lastReply == nil, let aboveLatestReply { aboveLatestReply }
                     ForEach(messages[first...], id: \.id) { m in row(look, m, runLabel: m.id == liveRun ? indicator.runLabel : nil) }
+                        .environment(\.replying, writes)
                     if lastReply == nil, let belowLatestReply { belowLatestReply }
+                    if writes { LiveBubble() }
+                    if let making, !made { MakingCard(page: making) }
                     if let chat { SendingRows(key: chat, style: .chat) }
-                    if let label = indicator.line {
+                    if let label = indicator.line, !writes || troubled {
                         WorkingLine(label: label, health: health, agentId: agentId, onRetry: onRetryStalled, onSwitch: onSwitchStalled)
                     }
                     if let footer { footer }
@@ -170,9 +184,14 @@ struct MessageList: View {
                 atEnd: atEnd,
                 opening: opening,
                 growingUp: growingUp,
+                writing: writes || (making != nil && !made),
                 idle: idle,
                 jumpTrigger: jumpTrigger,
-                scrolling: { idle = !$0 },
+                held: held,
+                scrolling: { moving, byHand in
+                    idle = !moving
+                    if held != byHand { held = byHand }
+                },
                 onPosition: { isEnd, isAway in
                     if atEnd != isEnd { atEnd = isEnd }
                     if away != isAway { away = isAway }
@@ -193,6 +212,8 @@ struct MessageList: View {
             }
             .animation(.snappy(duration: 0.2), value: away)
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: landed) { if landed, let id = live.saved { store.writing.landed(id) } }
+            .onChange(of: made) { if made, let making { store.writing.pageLanded(making.n) } }
             .onChange(of: messages.last?.id) {
                 guard ChatFollow.follows(atEnd: atEnd, newest: messages.last?.role) else { return }
                 // Just after opening, the Mac's fresh copy of the chat lands on top of the one kept on the phone: a
@@ -254,6 +275,14 @@ struct MessageList: View {
         var loading = false
         let opened = CACurrentMediaTime()
         let arrivals = Arrivals()
+        private var page: (n: Int, last: String?) = (0, nil)
+
+        /// Whether the chat shows the card of the page being made: the first new one since that page began.
+        func became(_ making: LiveReply.Making, in rows: [Message]) -> Bool {
+            let last = rows.suffix(80).last { $0.role == "artifact" }?.id
+            if page.n != making.n { page = (making.n, last) }
+            return last != page.last
+        }
     }
 
     private static func first(_ id: String?, in messages: [Message]) -> Int {
@@ -510,12 +539,16 @@ struct ChatAnchor: ViewModifier {
     let opening: Bool
     /// A page of older messages is going in above.
     var growingUp = false
+    /// A reply is being written at the end (LiveBubble), or a page made.
+    var writing = false
     /// No finger on the chat and no glide.
     var idle = true
     /// Incremented to smoothly jump to the latest message.
     var jumpTrigger = 0
-    /// Whether a finger is on the chat or it is still gliding.
-    var scrolling: (Bool) -> Void = { _ in }
+    /// A finger is on the chat, or its throw still glides.
+    var held = false
+    /// Whether the chat moves, and whether that is by hand.
+    var scrolling: (Bool, Bool) -> Void = { _, _ in }
     /// Reports (atEnd, away) from ScrollGeometry so the bottom safeAreaInset (pills + composer) is accounted for.
     var onPosition: (Bool, Bool) -> Void = { _, _ in }
 
@@ -524,9 +557,12 @@ struct ChatAnchor: ViewModifier {
             content
                 .defaultScrollAnchor(opening ? .bottom : nil, for: .initialOffset)
                 .defaultScrollAnchor(.bottom, for: .alignment)
-                .defaultScrollAnchor(atEnd && !growingUp ? .bottom : .top, for: .sizeChanges)
-                .modifier(KeepPlace(opening: opening, atEnd: atEnd, growingUp: growingUp, idle: idle, jumpTrigger: jumpTrigger, onPosition: onPosition))
-                .onScrollPhaseChange { _, phase in scrolling(phase != .idle) }
+                // With a finger on a chat that is being written in, it stays under the finger.
+                .defaultScrollAnchor(atEnd && !growingUp && !(held && writing) ? .bottom : .top, for: .sizeChanges)
+                .modifier(KeepPlace(opening: opening, atEnd: atEnd, growingUp: growingUp, writing: writing, idle: idle, held: held, jumpTrigger: jumpTrigger, onPosition: onPosition))
+                // Following a reply isn't you scrolling: no bar at the side the whole time.
+                .scrollIndicators(writing && !held && atEnd ? .hidden : .automatic)
+                .onScrollPhaseChange { _, phase in scrolling(phase != .idle, phase != .idle && phase != .animating) }
         } else {
             // iOS 17 has one anchor for all three.
             content.defaultScrollAnchor(.bottom)
@@ -541,7 +577,9 @@ private struct KeepPlace: ViewModifier {
     let opening: Bool
     let atEnd: Bool
     let growingUp: Bool
+    let writing: Bool
     let idle: Bool
+    let held: Bool
     let jumpTrigger: Int
     let onPosition: (Bool, Bool) -> Void
     @State private var position = ScrollPosition()
@@ -604,15 +642,26 @@ private struct KeepPlace: ViewModifier {
                     onPosition(true, false)
                     return
                 }
+                // A reply being written: its end stays in view as it grows, a little on every frame.
+                // Whatever comes in at once, only a finger is you going elsewhere.
+                if atEnd, writing, !held, !growingUp {
+                    // The glide back from the arrow ends first.
+                    if idle, new.gap > 0.1 { toEnd(new, animated: false) }
+                    return
+                }
                 // Content growing at the bottom or gliding downward toward the new end while already atEnd
                 // isn't the user scrolling up: keep atEnd = true so follow animations and subsequent arrivals stay pinned.
-                if atEnd, !growingUp, new.height > old.height + 0.5 || new.y > old.y + 0.5 {
+                if atEnd, !growingUp, !writing, new.height > old.height + 0.5 || new.y > old.y + 0.5 {
                     return
                 }
                 let isEnd = new.gap <= 40
                 let isAway = isEnd ? false : ChatFollow.isAway(gap: new.gap, was: lastAway)
                 lastAway = isAway
                 onPosition(isEnd, isAway)
+            }
+            // What came in while the chat still moved: the rest of the way once it is still.
+            .onChange(of: idle) {
+                if idle, writing, atEnd, !held, last.place.gap > 0.1 { toEnd(last.place, animated: false) }
             }
             .onChange(of: jumpTrigger) {
                 lastAway = false
@@ -1059,6 +1108,8 @@ struct RunBlock: View {
     /// While the run is live and ends the chat: what its live phase says (the newest progress note, or the Mac's own
     /// step), since no working line shows under it then. Nil: the phase's own title.
     var liveLabel: String? = nil
+    /// Its reply is being written under it: the bubble took the live row's place.
+    @Environment(\.replying) private var replying
     @State private var open: Set<Int> = []
     @State private var unfolded = false
 
@@ -1070,7 +1121,7 @@ struct RunBlock: View {
     }
 
     var body: some View {
-        if !run.phases.isEmpty || (!run.live && !(notes.isEmpty && jobs.isEmpty)) {
+        if run.live ? shownPhases.isEmpty == false : !(run.phases.isEmpty && notes.isEmpty && jobs.isEmpty) {
             VStack(alignment: .leading, spacing: 4) {
                 if !run.live {
                     Button {
@@ -1133,7 +1184,12 @@ struct RunBlock: View {
     }
 
     private var phases: some View {
-        ForEach(run.phases.indices, id: \.self) { i in phaseRow(i) }
+        ForEach(shownPhases, id: \.self) { i in phaseRow(i) }
+    }
+
+    /// The live one makes room for the reply, unless you have it open.
+    private var shownPhases: [Int] {
+        run.phases.indices.filter { !(replying && run.live && run.phases[$0].state == "live" && !open.contains($0)) }
     }
 
     private func phaseRow(_ i: Int) -> some View {
@@ -1926,6 +1982,19 @@ struct Composer: View {
         )
     }
 
+    /// Asked from the Action button or Control Center: this box listens as soon as it is the one in front and the app is
+    /// open. Where the phone can't turn talk into words, the keyboard comes up instead, with its own microphone.
+    private func talkAsAsked() async {
+        guard talk.wanted != nil else { return }
+        await talk.ready()
+        while talk.wanted != nil, !(UIApplication.shared.applicationState == .active && !Opening.shared.on && talkBox.shows()) {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        guard talk.takeWanted() else { return }
+        if projectId != nil, talk.can { talk.start(talkBox) } else { sizer.typeHere?.becomeFirstResponder() }
+    }
+
     /// The quieter Stop beside Send while you type.
     private static let quietStop: CGFloat = 32
 
@@ -2042,6 +2111,7 @@ struct Composer: View {
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .medium), trigger: stops)
         .task { await talk.ready() }
+        .task(id: talk.wanted) { await talkAsAsked() }
         .onDisappear { talk.left(draftKey, sizer) }
         .onChange(of: draftKey) { was, _ in talk.left(was, sizer) }
         .onChange(of: busy) { if !busy { stopping = false } }
@@ -2542,6 +2612,8 @@ struct WaitingBubble: View {
         .accessibilityLabel("Waiting for your \(Desktop.word): \(item.text)")
         .accessibilityHint("Changes the message")
         .sheet(isPresented: $editing) { edit }
+        .onChange(of: editing) { _, on in store.change(waiting: on ? item.id : nil) }
+        .onDisappear { if editing { store.change(waiting: nil) } }
     }
 
     /// It was typed, so it isn't thrown away: its words go back in the message box when that is empty, else the line at

@@ -36,6 +36,8 @@ Other commands: `make build` (build for the simulator), `make build-tests` (buil
 
 Or, with the Mac set up first: scan the QR code in its Setup with the iPhone Camera. The relay's page opens `surfers://join?c=<code>`, and the app joins the Mac's account at once (`POST /v1/pair/claim`), with no sign-in and no number to check. The code is read by `Sources/Model/JoinLink.swift`; a link that comes while signed in is ignored.
 
+Two accounts: your face in the sidebar, **Add account**, then sign in as above (or scan the other computer's QR code there). Switch in the same menu. Each account has its own crew, computer and place on the phone; see `Sources/App/Accounts.swift` and `Sources/Model/AccountPlace.swift`.
+
 Both apps keep a connection to the relay, and every call between them is sealed end to end, so the relay can't read it. How it works and what it protects against: [docs/relay-api.md](../docs/relay-api.md). Remove a device under Settings, Account on the Mac; the phone's Settings (your face at the foot of the sidebar) has only Notifications and Sign out.
 
 To try it against a relay on your Mac (`make relay-dev` from the repo root), point the simulator at it: `xcrun simctl spawn booted defaults write com.heysurfers.ios relayURL http://localhost:8787`. Against that relay the button opens its test sign-in (type any email) instead of Google.
@@ -66,8 +68,10 @@ Left on the Mac on purpose, and the Mac refuses them from a phone: your Claude k
 
 - **Share from another app.** In Photos, Safari or Files, tap Share, then Surfers. Pick a crew member or a group, add a note, Send. The Share extension can't reach your Mac itself (the connection and its keys live in the app), so it keeps what you shared on the phone and the app sends it the next time you open it, the same way as a file attached with "+". Up to 10 files, 30 MB each.
 - **Widget.** A small Home Screen widget and two Lock Screen ones show "2 need you · 3 working", counting everything that waits for you (questions, forms, sign-ins); a tap opens Catch up. The app updates the numbers while it is open; iOS decides when the widget redraws, so it can be a little behind.
+- **Talk to your crew.** A button for the Action button (iPhone's Settings, Action Button, Shortcut or Controls), Control Center and the Lock Screen's corners (iOS 18 and later), and a phrase for Siri: "Talk to Surfers". It opens the chat you were in last, already listening. Nothing is recorded outside the app.
+- **Work on the Lock Screen.** Leave the app while something is being worked on and it goes on there and in the Dynamic Island, step by step, until it ends with a tick. iOS asks once whether Surfers may show these; the switch is in iPhone's Settings, Surfers, Live Activities. The task's name stays on the phone: the relay and Apple see only “step 2 of 3”. It needs a Mac and a relay from 2027 or later. With notification previews set to Never it says "Surfers" in place of the name. In the simulator it goes away after 20 seconds, because iOS gives it no push token there.
 
-Both read a small file the app keeps in an App Group (`group.com.heysurfers.ios`): three counts and the names of your crew members and groups, nothing else. Signing out removes it. `make phone` needs a paid Apple Developer team that can make the App Group and the two new bundle ids (`com.heysurfers.ios.share`, `com.heysurfers.ios.widget`); Xcode's automatic signing sets them up.
+The first two read a small file the app keeps in an App Group (`group.com.heysurfers.ios`): three counts and the names of your crew members and groups, nothing else. Signing out removes it. `make phone` needs a paid Apple Developer team that can make the App Group and the two new bundle ids (`com.heysurfers.ios.share`, `com.heysurfers.ios.widget`); Xcode's automatic signing sets them up.
 
 ## Not there yet
 
@@ -99,13 +103,15 @@ The app icon is the black and white Surfers cat (solid head, eyes cut out, no ha
 | The Mac's data, as its API sends it | `Sources/Model/Types.swift` |
 | Unread rules, same as the Mac | `Sources/Model/Unread.swift` |
 | Calls to the Mac, through the relay | `Sources/Net/MacAPI.swift` |
+| The reply being written, word by word, and the page being made | `Sources/Model/LiveReply.swift`, `Sources/UI/LiveBubble.swift` |
 | Sign-in, devices and the relay connection | `Sources/Net/RelayLink.swift` |
 | Sealing (X25519, HKDF, ChaCha20-Poly1305) | `Sources/Net/RelayCrypto.swift` |
 | Secrets on the phone (Keychain) | `Sources/Net/Keychain.swift` |
 | Sign-in, waiting, notifications primer and set up your Mac screens | `Sources/UI/SignInView.swift` |
 | Settings (Mac pill): Notifications, Account, Sign out | `Sources/UI/SettingsSheet.swift` |
 | State, connection loop, actions | `Sources/App/AppStore.swift` |
-| Push notifications: permission, token, buttons, clearing | `Sources/App/Notifications.swift`, `Sources/Model/Push.swift` |
+| Push notifications: permission, token, buttons, clearing | `Sources/App/Notifications.swift`, `Sources/Model/Push.swift`, `Sources/Model/NoteButtons.swift` |
+| Talk from the Action button, Control Center, Shortcuts and Siri | `ExtensionShared/TalkIntent.swift`, `Sources/App/Shortcuts.swift` |
 | Colours (the Mac app's tokens), buttons, chips | `Sources/UI/Theme.swift` |
 | Which face a project wears, the thinking ring and the picker | `Sources/Model/Avatars.swift`, `Sources/UI/AvatarView.swift` |
 | New project or bot, settings, the Mac folder browser | `Sources/UI/ProjectForm.swift` |

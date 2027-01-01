@@ -8,10 +8,20 @@ import UIKit
 @MainActor
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
 
-    @State private var opening = true
+    @State private var opening: Bool
+    private let place: AccountPlace
+    private let side: Bool
 
-    init() { Opening.shared.begin() }
+    /// `place` and `side`: the account it shows, and whether you came to it from the sidebar (Accounts).
+    init(place: AccountPlace = .first, side: Bool = false) {
+        Opening.shared.begin()
+        // Once, as the app starts: going to another account is not opening the app.
+        _opening = State(initialValue: Opening.shared.on)
+        self.place = place
+        self.side = side
+    }
 
     private enum Stage { case signIn, waiting, refused, notify, setUpMac, home }
 
@@ -37,8 +47,12 @@ struct RootView: View {
             case .refused: RefusedView()
             case .notify: NotifyPrimerView()
             case .setUpMac: SetUpMacView()
-            case .home: HomeView()
+            case .home: HomeView(place: place, open: side)
             }
+        }
+        // Not signed in yet, or nothing to talk to: your other account is a tap away. The sign-in has its own bar.
+        .overlay(alignment: .topLeading) {
+            if stage == .waiting || stage == .refused || stage == .setUpMac { BackToAccount().padding(.leading, 20) }
         }
         .animation(.easeInOut(duration: 0.25), value: stage)
         // The logo iOS showed while the app started, on its way to your chat (Opening.swift).
@@ -48,6 +62,10 @@ struct RootView: View {
         // to the sign-in sheet. Already signed in, the link is ignored.
         .onOpenURL { url in
             if CatchUpLink.opens(url) { return store.wantsCatchUp = true }
+            if let work = WorkLink.key(url) {
+                guard let accounts else { return store.openTarget = .work(work) }
+                return accounts.open(work: work, in: WorkLink.account(url))
+            }
             guard let code = JoinLink.code(from: url), !store.signedIn else { return }
             store.join(code: code)
         }
@@ -61,13 +79,14 @@ struct RootView: View {
 @MainActor
 struct SignInView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     @Environment(\.colorScheme) private var scheme
     @State private var path: [Step] = []
     @State private var failed: String?
     /// The button that's working: "apple", "google" or "email".
     @State private var working: String?
     @State private var nonce = ""
-    @State private var email = UserDefaults.standard.string(forKey: "signInEmail") ?? ""
+    @State private var email = ""
     @State private var testCode: String?
 
     enum Step: Hashable { case email, code }
@@ -78,7 +97,7 @@ struct SignInView: View {
             VStack(spacing: 14) {
                 Spacer(minLength: 20)
                 Motto()
-                Text("Sign in to get started. Use the same account on your \(Desktop.word).")
+                Text(lede)
                     .font(.body)
                     .foregroundStyle(Theme.ink2)
                     .multilineTextAlignment(.center)
@@ -130,15 +149,18 @@ struct SignInView: View {
             .padding(24)
             .frame(maxWidth: 460, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .topLeading) { BackToAccount().padding(.leading, 20) }
             .screenBackground()
             .navigationDestination(for: Step.self) { step in
                 switch step {
                 case .email: EmailStep(email: $email, testCode: $testCode) { path.append(.code) }
-                case .code: CodeStep(email: email, testCode: $testCode) { path.removeLast() }
+                // Both as bindings: what is read right here is from when the stack was made, before you typed.
+                case .code: CodeStep(email: $email, testCode: $testCode) { path.removeLast() }
                 }
             }
         }
         .tint(Theme.ink)
+        .onAppear { if email.isEmpty { email = store.place.defaults.string(forKey: "signInEmail") ?? "" } }
         .task {
             await store.relay.loadOffers()
         }
@@ -149,6 +171,13 @@ struct SignInView: View {
                 failed = nil
             }
         }
+    }
+
+    private var lede: String {
+        guard let accounts, accounts.adding != nil, let back = accounts.back else {
+            return "Sign in to get started. Use the same account on your \(Desktop.word)."
+        }
+        return "Sign in to your other account. It has its own crew and its own computer, apart from \(accounts.name(back.id))."
     }
 
     /// Apple's own button and sheet (Face ID). A relay on your Mac has no Apple check, so its test sign-in stands in.
@@ -267,7 +296,7 @@ private struct EmailStep: View {
         Task { @MainActor in
             do {
                 testCode = try await store.relay.sendCode(to: email)
-                UserDefaults.standard.set(email, forKey: "signInEmail")
+                store.place.defaults.set(email, forKey: "signInEmail")
                 sent()
             } catch {
                 failed = MacAPI.why(error)
@@ -282,7 +311,7 @@ private struct EmailStep: View {
 @MainActor
 private struct CodeStep: View {
     @Environment(AppStore.self) private var store
-    let email: String
+    @Binding var email: String
     @Binding var testCode: String?
     let differentEmail: () -> Void
     @State private var code = ""
@@ -500,11 +529,18 @@ private struct Wave: View {
 
 // MARK: Waiting, refused, set up your Mac
 
+/// Back to the welcome, to sign in some other way.
+@MainActor
+private func startOver(_ accounts: Accounts?, _ store: AppStore) async {
+    if let accounts { await accounts.startOver() } else { await store.signOut() }
+}
+
 /// Signed in, but a device already on the account has to allow this iPhone. Moves on by itself once it's answered.
 /// "I don't have my other device" starts a 24-hour wait your devices can still say no to (the Mac's WaitSteps).
 @MainActor
 struct WaitingView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     @State var without = false
     @State private var starting = false
     @State private var failed: String?
@@ -556,7 +592,7 @@ struct WaitingView: View {
                     .foregroundStyle(Theme.ink3)
             }
             if !without || store.relay.waitUntil != nil {
-                Button("Use a different account") { Task { await store.signOut() } }
+                Button("Use a different account") { Task { await startOver(accounts, store) } }
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.work)
             }
@@ -630,6 +666,7 @@ enum JoinWait {
 @MainActor
 struct RefusedView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -644,7 +681,7 @@ struct RefusedView: View {
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
             Spacer()
-            Button("Try again") { Task { await store.signOut() } }
+            Button("Try again") { Task { await startOver(accounts, store) } }
                 .buttonStyle(BigInkButton())
         }
         .padding(24)
@@ -658,6 +695,7 @@ struct RefusedView: View {
 @MainActor
 struct SetUpMacView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
 
     /// Where the Mac app is downloaded.
     static let macLink = URL(string: "https://github.com/lucassimzq/surfers/releases/latest")!
@@ -697,7 +735,7 @@ struct SetUpMacView: View {
             .buttonStyle(BigInkButton())
             HStack(spacing: 4) {
                 Text("Used a different sign-in on your \(Desktop.word)?")
-                Button("Sign out") { Task { await store.signOut() } }
+                Button("Sign out") { Task { await startOver(accounts, store) } }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.work)
             }

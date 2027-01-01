@@ -34,6 +34,8 @@ struct ReplyText: View {
     /// A reply with several choice cards: the pick on each card so far (by card), until Send sends them together.
     /// Starts empty; tests pass some to draw picked cards.
     @State var picks: [Int: String] = [:]
+    /// Still being written (LiveBubble): read anew with every few words, and its bubbles grow smoothly.
+    var live = false
 
     var body: some View {
         Group {
@@ -65,13 +67,13 @@ struct ReplyText: View {
 
     @ViewBuilder
     private var bubbles: some View {
-        let grouped = ReplyCache.shared.bubbles(text)
+        let grouped = live ? ReplyFormat.bubbles(ReplyFormat.blocks(text)) : ReplyCache.shared.bubbles(text)
         let count = grouped.bubbles.count
         // The bubbles of one reply sit close, so a turn reads as one; turns are further apart (MessageList).
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(grouped.bubbles.enumerated()), id: \.offset) { index, bubble in
                 bubbleView(bubble, top: index == 0, bottom: index == count - 1)
-                    .modifier(FadeIn(on: grows && index > 0, order: index + 1))
+                    .modifier(FadeIn(on: grows && index > 0, order: live ? 0 : index + 1))
             }
             ForEach(Array(grouped.cards.enumerated()), id: \.offset) { index, card in
                 if grouped.cards.count > 1, let onPick {
@@ -106,6 +108,7 @@ struct ReplyText: View {
                 view(block, first: index == 0)
             }
         }
+        .modifier(GrowsDown(on: live, fromNothing: !top))
         .modifier(FadeIn(on: grows && top))
         .font(.callout)
         .textSelection(.enabled)

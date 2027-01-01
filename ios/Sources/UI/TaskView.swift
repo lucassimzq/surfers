@@ -451,11 +451,12 @@ struct TaskView: View {
 enum FoldedBriefs {
     static let key = "surfers.foldedBriefs"
     static let openKey = "surfers.openBriefs"
+    private static var box: UserDefaults { AccountPlace.front.defaults }
     static func contains(_ taskId: String) -> Bool {
-        (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(taskId)
+        (box.stringArray(forKey: key) ?? []).contains(taskId)
     }
     static func opened(_ taskId: String) -> Bool {
-        (UserDefaults.standard.stringArray(forKey: openKey) ?? []).contains(taskId)
+        (box.stringArray(forKey: openKey) ?? []).contains(taskId)
     }
     /// Whether the brief shows folded: as you left it, or folded once the task has replied.
     static func folded(_ taskId: String, replied: Bool) -> Bool {
@@ -468,10 +469,10 @@ enum FoldedBriefs {
         save(openKey, taskId, !folded)
     }
     private static func save(_ key: String, _ taskId: String, _ on: Bool) {
-        var list = (UserDefaults.standard.stringArray(forKey: key) ?? []).filter { $0 != taskId }
+        var list = (box.stringArray(forKey: key) ?? []).filter { $0 != taskId }
         if on { list.append(taskId) }
         // Newest last, capped so deleted tasks don't pile up forever.
-        UserDefaults.standard.set(Array(list.suffix(500)), forKey: key)
+        box.set(Array(list.suffix(500)), forKey: key)
     }
     /// The first line with text, shown when the brief is folded.
     static func preview(_ text: String) -> String {

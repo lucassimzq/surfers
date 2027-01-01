@@ -17,15 +17,29 @@ const JWT_FOR_MS = 40 * 60 * 1000;
 
 type PushEnv = 'sandbox' | 'production';
 
-/** PUT /v1/push: this device's APNs token. Registering again replaces it. */
+/** How many accounts one phone may say it is also on. */
+const ALSO_MAX = 8;
+
+/**
+ * PUT /v1/push: this device's APNs token. Registering again replaces it. `also` names this same phone's devices on its
+ * other accounts: those keep the token.
+ */
 export async function setToken(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = await readJson(req);
   const token = typeof body?.token === 'string' ? body.token.trim().toLowerCase() : '';
   if (!/^[0-9a-f]{64,200}$/.test(token)) return fail(400, 'bad_token', 'token must be the APNs device token in hex');
   const environment = body?.environment;
   if (environment !== 'sandbox' && environment !== 'production') return fail(400, 'bad_environment', 'environment must be "sandbox" or "production"');
-  // One phone per token: a token that moved to a fresh install is taken off the old device row.
-  await env.DB.prepare('UPDATE devices SET push_token = NULL, push_env = NULL WHERE push_token = ? AND id != ?').bind(token, me.id).run();
+  const also = body?.also ?? [];
+  if (!Array.isArray(also) || also.length > ALSO_MAX || !also.every((id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id))) {
+    return fail(400, 'bad_also', `also must be up to ${ALSO_MAX} device ids`);
+  }
+  // One phone per token: a token that moved to a fresh install, or to another account, is taken off the old device row.
+  // Only a row that has this very token can keep it, and only this phone knows the token.
+  const keep = [me.id, ...(also as string[])];
+  await env.DB.prepare(`UPDATE devices SET push_token = NULL, push_env = NULL WHERE push_token = ? AND id NOT IN (${keep.map(() => '?').join(', ')})`)
+    .bind(token, ...keep)
+    .run();
   await env.DB.prepare('UPDATE devices SET push_token = ?, push_env = ? WHERE id = ?').bind(token, environment, me.id).run();
   await tellRoom(env, me.account_id);
   return new Response(null, { status: 204 });
@@ -107,7 +121,7 @@ async function providerToken(env: Env, fresh = false): Promise<string> {
 
 /** POST /v1/push/send: one sealed notification from a device to another device of the same account. */
 export async function send(env: Env, me: DeviceRow, req: Request): Promise<Response> {
-  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return fail(503, 'push_not_set_up', 'This relay has no APNs key yet.');
+  if (!canPush(env)) return fail(503, 'push_not_set_up', 'This relay has no APNs key yet.');
   const p = parsePush(await readJson(req));
   if (typeof p === 'string') return fail(400, 'bad_push', p);
   const target = await env.DB.prepare('SELECT id, push_token, push_env FROM devices WHERE id = ? AND account_id = ?')
@@ -122,6 +136,93 @@ export async function send(env: Env, me: DeviceRow, req: Request): Promise<Respo
     return fail(410, 'no_push_token', 'Apple says that device token is gone.');
   }
   return fail(502, 'apns_refused', r.reason);
+}
+
+/* ───────────── Work on the Lock Screen (a Live Activity) ───────────── */
+
+/** True when this relay can send to Apple at all. */
+export const canPush = (env: Env) => !!(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID);
+
+/** How work on the Lock Screen stands. */
+export const LIVE_STATES = ['working', 'needs', 'ready', 'done', 'stopped'] as const;
+
+/** What the relay is told about work on a phone's Lock Screen: how it stands and how far it is, never what it is. */
+export interface LiveInput {
+  to: string;
+  /** This one Live Activity's own token. It comes with each call and is never kept here. */
+  token: string;
+  environment: PushEnv;
+  event: 'update' | 'end';
+  state: (typeof LIVE_STATES)[number];
+  step?: number;
+  of?: number;
+  /** How long it ran, in seconds, once it is over. */
+  took?: number;
+  /** Seconds from now until the phone says the computer went quiet, or until a finished one leaves the Lock Screen. */
+  staleIn?: number;
+  goneIn?: number;
+  /** Something changed, rather than "still going": Apple delivers it at once. */
+  now?: boolean;
+}
+
+/** Work can have gone on for a day before it is on the Lock Screen, where it stays 12 hours at most. */
+const LIVE_MAX_SEC = 48 * 60 * 60;
+
+export function parseLive(v: Record<string, unknown> | null): LiveInput | string {
+  if (!v) return 'body must be JSON';
+  const { to, environment, event, state } = v;
+  const token = typeof v.token === 'string' ? v.token.trim().toLowerCase() : '';
+  if (typeof to !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(to)) return 'to must be a device id';
+  if (!/^[0-9a-f]{64,400}$/.test(token)) return 'token must be the Live Activity’s push token in hex';
+  if (environment !== 'sandbox' && environment !== 'production') return 'environment must be "sandbox" or "production"';
+  if (event !== 'update' && event !== 'end') return 'event must be "update" or "end"';
+  const known = LIVE_STATES.find((x) => x === state);
+  if (!known) return `state must be one of ${LIVE_STATES.join(', ')}`;
+  const out: LiveInput = { to, token, environment, event, state: known, now: v.now === true };
+  for (const [key, max] of [['step', 99], ['of', 99], ['took', LIVE_MAX_SEC], ['staleIn', LIVE_MAX_SEC], ['goneIn', LIVE_MAX_SEC]] as const) {
+    const n = v[key];
+    if (n === undefined) continue;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > max) return `${key} must be a whole number from 0 to ${max}`;
+    out[key] = n;
+  }
+  return out;
+}
+
+/** What goes to Apple. The task's name and the crew's are on the phone already, and stay there. */
+export function livePayload(p: LiveInput, at = now()) {
+  const sec = Math.floor(at / 1000);
+  const { state, step, of, took } = p;
+  return {
+    aps: {
+      timestamp: sec,
+      event: p.event,
+      'content-state': { state, ...(step !== undefined ? { step } : {}), ...(of !== undefined ? { of } : {}), ...(took !== undefined ? { took } : {}) },
+      ...(p.event === 'update' && p.staleIn ? { 'stale-date': sec + p.staleIn } : {}),
+      ...(p.event === 'end' && p.goneIn !== undefined ? { 'dismissal-date': sec + p.goneIn } : {}),
+    },
+  };
+}
+
+/** POST /v1/push/live: how work shown on a phone's Lock Screen stands now, for another device of the same account. */
+export async function sendLive(env: Env, me: DeviceRow, req: Request): Promise<Response> {
+  if (!canPush(env)) return fail(503, 'push_not_set_up', 'This relay has no APNs key yet.');
+  const p = parseLive(await readJson(req));
+  if (typeof p === 'string') return fail(400, 'bad_push', p);
+  const target = await env.DB.prepare("SELECT id FROM devices WHERE id = ? AND account_id = ? AND kind = 'iphone' AND approved_at IS NOT NULL AND denied_at IS NULL")
+    .bind(p.to, me.account_id)
+    .first<{ id: string }>();
+  if (!target) return fail(404, 'no_such_device');
+  const topic = `${env.APNS_TOPIC || DEFAULT_TOPIC}.push-type.liveactivity`;
+  const r = await deliver(env, { id: target.id, push_token: p.token, push_env: p.environment }, JSON.stringify(livePayload(p)), (jwt) => ({
+    authorization: `bearer ${jwt}`,
+    'apns-topic': topic,
+    'apns-push-type': 'liveactivity',
+    // Only what changed counts against the few an hour Apple delivers at once.
+    'apns-priority': p.now ? '10' : '5',
+    'content-type': 'application/json',
+  }));
+  if (r.ok) return json({ sent: true });
+  return r.gone ? fail(410, 'no_push_token', 'That is no longer on the Lock Screen.') : fail(502, 'apns_refused', r.reason);
 }
 
 interface Target {
@@ -169,7 +270,7 @@ export async function askToAllow(env: Env, accountId: string, device: DeviceRow,
 
 /** One plain alert to every phone that is in, except `but`. The same collapse id replaces the one before. */
 export async function tellPhones(env: Env, accountId: string, payload: object, collapse: string, but = ''): Promise<void> {
-  if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return;
+  if (!canPush(env)) return;
   const phones = await env.DB.prepare(
     'SELECT id, push_token, push_env FROM devices WHERE account_id = ? AND id != ? AND approved_at IS NOT NULL AND push_token IS NOT NULL AND push_env IS NOT NULL',
   )

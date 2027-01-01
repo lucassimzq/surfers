@@ -93,7 +93,7 @@ Every call below sends `Authorization: Bearer <token>`. A removed device gets `4
 
 | Call | Answer |
 |---|---|
-| `GET /v1/me` | `{ status: "approved", account, device, devices: [...] }`. Each device: `{ id, name, kind, publicKey, createdAt, lastSeenAt, push, state, model, appVersion, osVersion, place, waitUntil, letInAt }`, plus `number` when `state` is `waiting`. `push` is true once the device signed up for notifications (the token itself is never sent). Only talk to devices whose `state` is `approved`. A device not allowed yet sees only itself (above) |
+| `GET /v1/me` | `{ status: "approved", account, device, devices: [...], can: [...] }`. `can` names what this relay does beyond the first version (`live`: `POST /v1/push/live`); an older relay leaves it out. Each device: `{ id, name, kind, publicKey, createdAt, lastSeenAt, push, state, model, appVersion, osVersion, place, waitUntil, letInAt }`, plus `number` when `state` is `waiting`. `push` is true once the device signed up for notifications (the token itself is never sent). Only talk to devices whose `state` is `approved`. A device not allowed yet sees only itself (above) |
 | `PUT /v1/me` `{ appVersion?, osVersion?, model?, ais? }` | What Surfers counts about this device. Send at launch and when it changes. `ais` is the names of the AIs connected (`["claude", "codex"]`, up to 12). `204` |
 | `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
 | `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |
@@ -165,9 +165,10 @@ The relay sends iPhone notifications with the app's own APNs key (relay secrets 
 
 | Call | Answer |
 |---|---|
-| `PUT /v1/push` `{ token, environment }` | The phone signs itself up: its APNs device token in hex, and `sandbox` (development builds, api.sandbox.push.apple.com) or `production` (TestFlight and App Store). Registering again replaces it; a token another device had is moved to this one. `204`, or `400 bad_token` / `bad_environment` |
+| `PUT /v1/push` `{ token, environment, also? }` | The phone signs itself up: its APNs device token in hex, and `sandbox` (development builds, api.sandbox.push.apple.com) or `production` (TestFlight and App Store). Registering again replaces it; a token another device had is moved to this one. `also` (up to 8 device ids) names the devices this same phone is on its other accounts: those keep the token, so a phone with a work and a personal account gets the notifications of both. A relay from before this ignores it, and the account that registered last gets them. `204`, or `400 bad_token` / `bad_environment` / `bad_also` |
 | `DELETE /v1/push` | Stop notifications to this device. `204`. Removing the device or signing out drops the token too |
 | `POST /v1/push/send` `{ to, type, id, sealed, badge, collapseId? }` | Send one to a device of the same account. `type` is `alert` or `clear`. `id` (1 to 64 of `A-Za-z0-9_-`) is the id the sender sealed with. `sealed` is base64url, at most 3000 characters. `badge` is a whole number. `collapseId` (same characters, 64 max) replaces an earlier alert with the same value. `200 { sent: true }`; `404 no_such_device` (not on your account); `410 no_push_token` (it never signed up, or Apple says the token is gone, and the relay forgot it); `502 apns_refused` with Apple's reason; `503 push_not_set_up` (no APNs key on this relay) |
+| `POST /v1/push/live` `{ to, token, environment, event, state, step?, of?, took?, staleIn?, goneIn?, now? }` | How work shown on a phone's Lock Screen and Dynamic Island (a Live Activity) stands, below. `to` is an iPhone of the same account; `token` is that one Live Activity's own push token, which the phone gave the Mac. `200 { sent: true }`; `400 bad_push`; `404 no_such_device`; `410 no_push_token` (it is no longer on the Lock Screen: stop); `502 apns_refused`; `503 push_not_set_up` |
 
 **What goes to Apple.** An alert, with `apns-push-type: alert`, priority 10 and `apns-collapse-id` when given:
 
@@ -177,6 +178,14 @@ The relay sends iPhone notifications with the app's own APNs key (relay secrets 
 ```
 
 The iPhone's notification service extension opens `sealed` and replaces the title, body, category and thread before it shows. If it can't (no keys yet, out of time), the generic line above shows. A clear goes as `apns-push-type: background`, priority 5: `{"aps": {"content-available": 1, "badge": 1}, "ao": {"from", "id", "sealed"}}`.
+
+**Work on the Lock Screen.** `GET /v1/me` lists `can: ["live"]` when this relay can send these (it has the route and an APNs key); the Mac offers it to phones only then, so with an older relay nothing starts that would stand still. Unlike notifications this part is not sealed, because iOS draws it straight from the push and no code of ours runs in between. So it carries no words: `event` is `update` or `end`, `state` is `working`, `needs`, `ready`, `done` or `stopped`, and the rest are whole numbers (`step`, `of`, `took` in seconds, at most 99, 99 and 48 hours). Anything else in the body is dropped. The task's name, the crew and its cat are put in by the phone when it starts the activity and never leave it. Sent with `apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`, priority 10 with `now` (something changed) and 5 without ("still going"):
+
+```json
+{"aps": {"timestamp": 1800000000, "event": "update", "content-state": {"state": "working", "step": 2, "of": 3}, "stale-date": 1800001500}}
+```
+
+`staleIn` (an update) is when the phone says the computer went quiet, `goneIn` (an end) when it leaves the Lock Screen, both in seconds from now. The token is used for that one call and never stored or logged. What the relay and Apple see: that something on that phone is being worked on, how many steps it has, which one it is on, and how it ended.
 
 **Opening it.** `open(key(from, me), sealed, from, me, id)` exactly like a room message, with the key shared with the `from` device (its public key is in `GET /v1/me`). The extension runs in its own process, so the phone's private key and the Mac's public key have to be where it can read them (an App Group keychain). Inside, JSON:
 

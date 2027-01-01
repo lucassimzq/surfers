@@ -14,18 +14,18 @@ enum Desktop {
         return "computer"
     }
 
-    /// For the computer on your account.
-    static var word: String { word(os: UserDefaults.standard.string(forKey: key)) }
+    /// For the computer on the account in front.
+    static var word: String { word(os: AccountPlace.front.defaults.string(forKey: key)) }
 
     /// The same word where it stands alone as a name: "Mac", "PC" or "Computer".
     static var title: String { word == "computer" ? "Computer" : word }
 
     /// Remembers which system the computer on your account runs. Nothing to remember when it didn't say.
-    static func note(os: String?) {
-        guard let os, !os.isEmpty, os != UserDefaults.standard.string(forKey: key) else { return }
-        UserDefaults.standard.set(os, forKey: key)
+    static func note(os: String?, in box: UserDefaults = AccountPlace.front.defaults) {
+        guard let os, !os.isEmpty, os != box.string(forKey: key) else { return }
+        box.set(os, forKey: key)
     }
 
     /// Signed out: the next account may have another kind of computer.
-    static func forget() { UserDefaults.standard.removeObject(forKey: key) }
+    static func forget(in box: UserDefaults = AccountPlace.front.defaults) { box.removeObject(forKey: key) }
 }

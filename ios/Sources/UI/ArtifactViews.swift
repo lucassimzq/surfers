@@ -13,8 +13,6 @@ struct ArtifactCard: View {
     let message: Message
     /// How many times it was shown in this chat with this title.
     var version = 1
-    /// The icon's column, growing with the text so a large title never runs into it.
-    @ScaledMetric(relativeTo: .subheadline) private var iconColumn: CGFloat = 20
 
     private var app: Bool { Apps.isApp(message) }
 
@@ -23,49 +21,76 @@ struct ArtifactCard: View {
             let kind = FileKind(name: file.name)
             let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             Button { store.artifactSmall = false; store.openArtifact = message } label: {
-                VStack(alignment: .leading, spacing: 0) {
+                ArtifactFace(
+                    title: message.text,
+                    line: app ? ArtifactWords.appMeta(version: version, at: message.at) : ArtifactWords.meta(kind: kind, version: version, at: message.at),
+                    updated: app ? version > 1 : nil
+                ) {
                     ArtifactThumb(message: message, file: file, kind: kind)
-                        .frame(height: ArtifactThumb.height)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
-                    HStack(spacing: 10) {
-                        if app {
-                            AppIcon(title: message.text, icon: store.index.appIcon(of: message), size: 30)
-                        } else {
-                            Image(systemName: ArtifactWords.icon(kind))
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.ink2)
-                                .frame(width: iconColumn)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            if app { AppTag(updated: version > 1) }
-                            Text(message.text)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            Text(app ? ArtifactWords.appMeta(version: version, at: message.at) : ArtifactWords.meta(kind: kind, version: version, at: message.at))
-                                .font(.footnote)
-                                .foregroundStyle(Theme.ink3)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
+                } mark: {
+                    if app {
+                        AppIcon(title: message.text, icon: store.index.appIcon(of: message), size: 30)
+                    } else {
+                        Image(systemName: ArtifactWords.icon(kind))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.raised)
-                .clipShape(shape)
-                .overlay { shape.strokeBorder(Theme.line) }
                 .contentShape(shape)
                 .background { CardSpot(id: message.id) }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityHint("Opens it full screen")
-            .onAppear { store.artifactShown(message) }
         }
+    }
+}
+
+/// How a page's card looks: the top of the page, then its mark, name and one quiet line. The finished one and the one
+/// being made (MakingCard) are drawn by this, so one takes the other's place without a move.
+@MainActor
+struct ArtifactFace<Top: View, Mark: View>: View {
+    let title: String
+    let line: String
+    /// An App: whether it is a newer version. Nil: not an App.
+    var updated: Bool? = nil
+    @ViewBuilder let top: Top
+    @ViewBuilder let mark: Mark
+    /// The icon's column, growing with the text so a large title never runs into it.
+    @ScaledMetric(relativeTo: .subheadline) private var iconColumn: CGFloat = 20
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            top
+                .frame(height: ArtifactThumb.height)
+                .frame(maxWidth: .infinity)
+                .clipped()
+            HStack(spacing: 10) {
+                if updated != nil {
+                    mark
+                } else {
+                    mark.font(.subheadline).foregroundStyle(Theme.ink2).frame(width: iconColumn)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    if let updated { AppTag(updated: updated) }
+                    Text(title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.ink3)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.raised)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Theme.line) }
     }
 }
 
@@ -86,6 +111,7 @@ struct ArtifactThumb: View {
     @State private var snap: UIImage?
     /// One made just now comes in behind frost, which lifts once its picture is there (the Mac's .art-thumb.frost).
     @State private var frosted: Bool
+    @State private var before: UIImage?
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.accessibilityReduceTransparency) private var solid
 
@@ -93,7 +119,9 @@ struct ArtifactThumb: View {
         self.message = message
         self.file = file
         self.kind = kind
-        _frosted = State(initialValue: Frost.shared.waits(message.id, at: message.at))
+        let new = Frost.shared.waits(message.id, at: message.at)
+        _frosted = State(initialValue: new)
+        _before = State(initialValue: new && kind == .html ? Frost.shared.making : nil)
     }
 
     /// Whether there is something to see behind the frost.
@@ -106,20 +134,18 @@ struct ArtifactThumb: View {
     }
 
     var body: some View {
-        let frost = frosted && !solid
         picture
-            .blur(radius: frost ? Frost.blur : 0)
-            // Past the card on every side, so the blur's own soft edge never shows.
-            .scaleEffect(frost && !calm ? 1.2 : 1)
-            .background(Theme.bg)
-            .clipped()
-            .accessibilityHidden(true)
+            // What was seen of it while it was made, until its own picture is there.
+            .overlay(alignment: .topLeading) {
+                if frosted, !there, let before { PageTop(image: before) }
+            }
+            .modifier(Frosted(on: frosted && !solid, calm: calm))
             .modifier(OnScreen(shown: $shown))
             .task(id: shown ? file.id + (scheme == .dark ? "|dark" : "|light") : "") {
                 guard shown else { return }
                 // Light and dark each have their own picture: a page drawn in one looked wrong in the other.
-                snap = kind == .html ? await ThumbCache.shared.snapshot(for: file.id, dark: scheme == .dark) : nil
-                if got == nil { got = await ThumbCache.shared.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
+                snap = kind == .html ? await store.thumbs.snapshot(for: file.id, dark: scheme == .dark) : nil
+                if got == nil { got = await store.thumbs.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
             }
             .task(id: there) {
                 guard frosted else { return }
@@ -127,6 +153,7 @@ struct ArtifactThumb: View {
                 if !there { try? await Task.sleep(for: .seconds(6)) }
                 guard !Task.isCancelled else { return }
                 Frost.shared.lifted(message.id)
+                Frost.shared.making = nil
                 withAnimation(calm ? Motion.calm : Motion.frost) { frosted = false }
             }
     }
@@ -143,7 +170,7 @@ struct ArtifactThumb: View {
                     GeometryReader { g in
                         // Laid out at twice the card's size and drawn at half, so it reads as the page's top, not a crop.
                         PageView(html: html, still: true, onSnapshot: { image in
-                            ThumbCache.shared.keepSnapshot(image, for: file.id, dark: scheme == .dark)
+                            store.thumbs.keepSnapshot(image, for: file.id, dark: scheme == .dark)
                             snap = image
                         })
                         // A new web view in the other look, for a picture in it.
@@ -194,6 +221,8 @@ final class Frost {
     /// How new "just now" is, in seconds. The Mac's clock and the phone's can differ a little either way.
     static let new: Double = 15
     private var done: Set<String> = []
+    /// The last picture of the page being made (MakingCard), for the finished card to start from.
+    var making: UIImage?
 
     func waits(_ id: String, at: Double, now: Date = Date()) -> Bool {
         !done.contains(id) && abs(now.timeIntervalSince1970 - at / 1000) < Self.new
@@ -218,7 +247,12 @@ private struct OnScreen: ViewModifier {
 /// Previews already fetched, kept while the app runs so scrolling back doesn't fetch again.
 @MainActor
 final class ThumbCache {
+    /// The first account's.
     static let shared = ThumbCache()
+
+    private let files: FileCache
+    init(files: FileCache = .shared) { self.files = files }
+
     enum Entry { case page(String), image(UIImage), text(String), failed }
     private var entries: [String: Entry] = [:]
 
@@ -241,7 +275,7 @@ final class ThumbCache {
     func snapshot(for id: String, dark: Bool) async -> UIImage? {
         let key = Self.snapKey(id, dark: dark)
         if let s = snapshots[key] { return s }
-        guard let url = FileCache.shared.cached(key, name: "page.png") else { return nil }
+        guard let url = files.cached(key, name: "page.png") else { return nil }
         let image = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value
         if let image { snapshots[key] = image }
         return image
@@ -250,8 +284,8 @@ final class ThumbCache {
     func keepSnapshot(_ image: UIImage, for id: String, dark: Bool) {
         let key = Self.snapKey(id, dark: dark)
         snapshots[key] = image
-        Task.detached(priority: .utility) {
-            if let png = image.pngData() { _ = try? FileCache.shared.store(png, key: key, name: "page.png") }
+        Task.detached(priority: .utility) { [files] in
+            if let png = image.pngData() { _ = try? files.store(png, key: key, name: "page.png") }
         }
     }
 
@@ -529,7 +563,7 @@ struct ArtifactScreen: View {
 
     /// A page takes a moment to draw. Until then its card's picture is there, so the card is what grows, not a blank.
     @ViewBuilder private var cardPicture: some View {
-        if !drawn, kind == .html, failed == nil, let file, let picture = ThumbCache.shared.picture(for: file.id, dark: scheme == .dark) {
+        if !drawn, kind == .html, failed == nil, let file, let picture = store.thumbs.picture(for: file.id, dark: scheme == .dark) {
             Color.clear
                 .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFit() }
                 .background(Theme.bg)
@@ -792,8 +826,8 @@ struct ArtifactScreen: View {
             return
         }
         // A page or document whose card already fetched it shows at once; the file still comes for Share.
-        if case .page(let t)? = ThumbCache.shared.cached(file.id), kind == .html { text = t }
-        if case .text(let t)? = ThumbCache.shared.cached(file.id), kind == .markdown { text = t }
+        if case .page(let t)? = store.thumbs.cached(file.id), kind == .html { text = t }
+        if case .text(let t)? = store.thumbs.cached(file.id), kind == .markdown { text = t }
         if store.reach == .live, let api = store.api {
             do {
                 let url = try await api.download(project: message.projectId, file: file)
@@ -920,6 +954,8 @@ struct PageView: UIViewRepresentable {
             c.lastTick = dataTick
             c.lastOnline = online
             c.marks = PageFrame.marks(commenting: commenting, pins: pins)
+            // More of a page being made: a picture of that too.
+            c.onSnapshot = onSnapshot
             web.loadHTMLString(PageFrame.framed(html), baseURL: nil)
             return
         }

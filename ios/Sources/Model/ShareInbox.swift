@@ -23,6 +23,11 @@ struct SharedItem: Codable, Equatable, Identifiable {
     var files: [File] = []
     /// When you shared it (ms since 1970).
     let at: Double
+    /// Whose crew it is for, when that isn't this phone's first account (AccountPlace).
+    var account: String?
+
+    /// Only the account it is for sends it.
+    func isFor(_ place: String) -> Bool { (account ?? "") == place }
 }
 
 enum ShareInbox {
@@ -57,7 +62,7 @@ enum ShareInbox {
     /// is never picked up. Files past the limits are left out. Returns nil when there is no shared folder or nothing to keep.
     @discardableResult
     static func add(target: String, group: Bool, targetName: String, text: String, files: [(name: String, mime: String, data: Data)],
-                    id: String = UUID().uuidString, at: Double = Date().timeIntervalSince1970 * 1000, base: URL? = SharedBox.dir) -> SharedItem? {
+                    id: String = UUID().uuidString, at: Double = Date().timeIntervalSince1970 * 1000, account: String = "", base: URL? = SharedBox.dir) -> SharedItem? {
         guard let root = dir(base) else { return nil }
         let kept = files.filter { $0.data.count <= maxFile && !$0.data.isEmpty }.prefix(maxFiles)
         guard !text.isEmpty || !kept.isEmpty else { return nil }
@@ -72,7 +77,7 @@ enum ShareInbox {
                 try f.data.write(to: home.appendingPathComponent(stored), options: .atomic)
                 out.append(.init(name: f.name, mime: f.mime, stored: stored))
             }
-            let item = SharedItem(id: id, target: target, group: group, targetName: targetName, text: text, files: out, at: at)
+            let item = SharedItem(id: id, target: target, group: group, targetName: targetName, text: text, files: out, at: at, account: account.isEmpty ? nil : account)
             try JSONEncoder().encode(item).write(to: home.appendingPathComponent("item.json"), options: .atomic)
             return item
         } catch {
@@ -101,9 +106,11 @@ enum ShareInbox {
         try? FileManager.default.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
     }
 
-    /// Signing out: nothing shared under one account goes out under the next.
-    static func clear(base: URL? = SharedBox.dir) {
+    /// Signing out: nothing shared under one account goes out under the next. What was for another account stays.
+    static func clear(_ account: String = "", base: URL? = SharedBox.dir) {
         guard let root = dir(base) else { return }
-        try? FileManager.default.removeItem(at: root)
+        let others = all(base: base).filter { !$0.isFor(account) }
+        guard !others.isEmpty else { try? FileManager.default.removeItem(at: root); return }
+        for item in all(base: base) where item.isFor(account) { remove(item.id, base: base) }
     }
 }

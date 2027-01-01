@@ -75,6 +75,7 @@ import { blankKeys } from './log-keys.js';
 import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
+import { LiveWork } from './live-work.js';
 import { awayFromMac } from './away.js';
 import { DaemonController, cleanOldDaemonBuilds, readBuildId, writeRestartIntent, type StagedBuild } from './daemon.js';
 
@@ -793,11 +794,12 @@ export async function startApp(opts: AppOptions = {}) {
   }
   accountsChanged = () => tell('accounts');
   orch.onDataChanged = (projectId) => tell(`data:${projectId}`);
-  // A reply being written (M06): to the Mac's own windows and connected desktop viewers, never to iPhone.
+  // A reply being written (M06): to the Mac's own windows, connected desktop viewers, and a phone that has its chat open.
+  relayLink.liveNow = () => orch.live.now();
   orch.onLive = (ev) => {
     const line = `data: live ${JSON.stringify(ev)}\n\n`;
     for (const c of clients) if (!c.writableEnded) c.write(line);
-    relayLink.pushLive(ev as unknown as { key?: string; done?: boolean } & Record<string, unknown>);
+    relayLink.pushLive(ev);
   };
   const summaryOfState = (): RemoteAccountSummary => {
     let working = 0;
@@ -869,6 +871,14 @@ export async function startApp(opts: AppOptions = {}) {
     opts.notifyGroupMs,
   );
   notifier.check(store.data);
+  // Work your phone shows on its Lock Screen, moved along through the relay.
+  const liveWork = new LiveWork({
+    data: () => store.data,
+    send: (to, p) => relayLink.workTo(to, p),
+    asks: (chat, since) => notifier.waits(chat, since),
+    file: path.join(dataDir, 'live-work.json'),
+  });
+  relayLink.work = liveWork;
   const deviceNews = new DeviceNews(
     (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
     (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
@@ -957,6 +967,7 @@ export async function startApp(opts: AppOptions = {}) {
       pending = null;
       tell('changed');
       notifier.check(store.data);
+      liveWork.check();
       if (relayLink.hasViewers()) relayLink.pushSummary(summaryOfState());
     }, 60);
   });
@@ -1604,6 +1615,11 @@ export async function startApp(opts: AppOptions = {}) {
       deleteCrew: Array.isArray(b.deleteCrew) ? b.deleteCrew.map(String) : undefined,
       keepHidden: b.keepHidden === true,
     })],
+    ['GET', /^\/api\/pages\/writing\/([\w-]+)$/, async (m) => {
+      const page = frames.soFar(m[1]);
+      if (!page) throw new HttpError(404, 'This page is gone.');
+      return page;
+    }],
     ['POST', /^\/api\/groups\/([\w-]+)\/messages$/, async (m, b) => orch.postInGroup(m[1], String(b.text || ''), b.attachments, b.models, typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined)],
     ['POST', /^\/api\/groups\/([\w-]+)\/seen$/, async (m) => orch.seenGroup(m[1])],
     ['POST', /^\/api\/threads\/([\w-]+)\/messages$/, async (m, b) => orch.postInThread(m[1], String(b.text || ''), b.attachments, b.models, typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined)],
@@ -2312,6 +2328,7 @@ export async function startApp(opts: AppOptions = {}) {
     if (dockTimer) clearTimeout(dockTimer);
     daemon.stop();
     notifier.stop();
+    liveWork.close();
     keepAwake.stop();
     clearInterval(heartbeat);
     for (const t of farChanged.values()) clearTimeout(t);

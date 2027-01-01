@@ -114,6 +114,8 @@ enum RelayInbox {
         case answer(status: Int, headers: [String: String], body: Data)
         /// A sandbox screen's stream (sbx_opened, sbx_data, sbx_closed), as JSON.
         case screen(Data)
+        /// A reply being written in the chat this phone has open (LiveReply).
+        case live(LiveWords)
     }
 
     /// Sealed text longer than this is opened off the main thread. Small ones stay in order on it.
@@ -124,6 +126,7 @@ enum RelayInbox {
               let j = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any] else { return nil }
         if j["t"] as? String == "event", let what = j["what"] as? String { return .event(what) }
         if (j["t"] as? String)?.hasPrefix("sbx_") == true { return .screen(plain) }
+        if j["t"] as? String == "live" { return (j["ev"] as? [String: Any]).flatMap(LiveWords.init).map { .live($0) } }
         guard j["t"] as? String == "res" else { return nil }
         let status = j["status"] as? Int ?? 0
         let headers = j["headers"] as? [String: String] ?? [:]
@@ -140,5 +143,57 @@ enum RelayInbox {
             return .answer(status: 502, headers: rest, body: Data(#"{"error":"Couldn't unpack your computer's answer. Try again."}"#.utf8))
         }
         return .answer(status: status, headers: rest, body: plain)
+    }
+}
+
+/// What the Mac says of a reply being written in the chat this phone has open (app/src/server/phone-live.ts).
+struct LiveWords: Equatable, Sendable {
+    /// The page being written for a card. `id`: where to read it so far (/api/pages/writing/<id>).
+    struct Page: Equatable, Sendable {
+        let title: String
+        var id: String? = nil
+    }
+
+    enum What: Equatable, Sendable {
+        /// More words, from `at` on: UTF-16 units into this text, 0 for a new one. `saved`: the message it became.
+        case words(at: Int, add: String, saved: String?)
+        /// It became a step's note, or the turn ended without it.
+        case gone
+        /// Nil: the page is written, or was dropped.
+        case page(Page?)
+    }
+
+    /// "lead:<crew member>" or "task:<task>".
+    let key: String
+    let turn: String
+    let what: What
+
+    init(key: String, turn: String, what: What) {
+        self.key = key
+        self.turn = turn
+        self.what = what
+    }
+
+    init?(_ j: [String: Any]) {
+        guard let key = j["key"] as? String, let turn = j["turn"] as? String else { return nil }
+        self.key = key
+        self.turn = turn
+        if j.keys.contains("page") {
+            let p = j["page"] as? [String: Any]
+            what = .page(p.map { Page(title: $0["title"] as? String ?? "", id: $0["id"] as? String) })
+        } else if j["clear"] as? Bool == true {
+            what = .gone
+        } else if let at = j["at"] as? Int, let add = j["add"] as? String {
+            what = .words(at: at, add: add, saved: j["replacedBy"] as? String)
+        } else {
+            return nil
+        }
+    }
+
+    /// A chat on the phone ("p:<crew member>", "t:<task>") as the Mac names it. Nil: nothing is written live there.
+    static func key(of chat: String) -> String? {
+        if chat.hasPrefix("p:") { return "lead:" + chat.dropFirst(2) }
+        if chat.hasPrefix("t:") { return "task:" + chat.dropFirst(2) }
+        return nil
     }
 }

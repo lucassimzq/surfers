@@ -8,6 +8,9 @@ struct APIError: LocalizedError {
     /// With "folder_in_use": the open tasks that use the repos being removed.
     var inUse: [FolderInUse] = []
     var errorDescription: String? { message }
+    /// It said no to this one call. Not: signed out, too slow or too many, or a clock that is off (the Mac's words for
+    /// it in relay-link.ts), which say nothing about the call itself.
+    var refusal: Bool { (400..<500).contains(status) && ![401, 403, 408, 425, 429].contains(status) && !message.hasPrefix("This request is too old") }
 }
 
 /// An open task that uses a repo you are taking off a crew member. only: it has no other folder, so Remove anyway closes it.
@@ -87,6 +90,41 @@ struct MacAPI {
         try Self.check(status, data)
     }
 
+    /// Which chat this phone has open ("lead:…", "task:…"; nil: none), so the words being written there come to it as
+    /// they are written. Answers what is being written there right now. A Mac from before this says 404.
+    /// `work`: it can also keep work on the Lock Screen up to date, and so can its relay (LockScreenWork).
+    func watchLive(_ key: String?) async throws -> (now: [LiveWords], work: Bool) {
+        let (b, h) = try json(["key": key ?? NSNull()])
+        let (status, data) = try await raw("POST", "/api/live/watch", body: b, headers: h)
+        try Self.check(status, data)
+        let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let now = said?["now"] as? [[String: Any]]
+        return ((now ?? []).compactMap(LiveWords.init), said?["work"] as? Bool ?? false)
+    }
+
+    /// Work this phone shows on its Lock Screen: which chat, and iOS's token to move it along with.
+    struct WorkShown {
+        let id: String
+        let key: String
+        let token: String
+        /// When it started, in ms.
+        let since: Double
+    }
+
+    /// Asks the Mac to move it along from now on, and answers how it stands. Nil: nothing is shown any more.
+    @discardableResult
+    func showWork(_ shown: WorkShown?) async throws -> WorkActivity.ContentState? {
+        let what: [String: Any] = shown.map { ["id": $0.id, "key": $0.key, "token": $0.token, "environment": Push.environment, "since": $0.since] } ?? [:]
+        let (b, h) = try json(what)
+        let (status, data) = try await raw("POST", "/api/live/work", body: b, headers: h)
+        try Self.check(status, data)
+        return shown == nil ? nil : try JSONDecoder().decode(WorkActivity.ContentState.self, from: data)
+    }
+
+    /// A page as far as it is written.
+    struct PageSoFar: Decodable { let html: String; let done: Bool }
+    func pageSoFar(_ id: String) async throws -> PageSoFar { try await get("/api/pages/writing/\(id)") }
+
     /// Reads this bot/project's live JSON data store (deflated over the relay).
     func readData(project: String) async throws -> Data {
         let (status, data) = try await raw("GET", "/api/projects/\(project)/data", headers: ["accept-encoding": "deflate"], timeout: 20)
@@ -156,13 +194,13 @@ extension MacAPI {
     }
 
     private func save(_ path: String, name: String, folder sub: String, key: String? = nil) async throws -> URL {
-        if let key, let kept = FileCache.shared.cached(key, name: name) { return kept }
+        if let key, let kept = relay.place.files.cached(key, name: name) { return kept }
         let (status, data) = try await raw("GET", path, timeout: 120)
         if !(200..<300).contains(status) {
             let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw APIError(status: status, message: said ?? "Couldn't get that file (\(status))")
         }
-        if let key { return try FileCache.shared.store(data, key: key, name: name) }
+        if let key { return try relay.place.files.store(data, key: key, name: name) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(sub, isDirectory: true)
         let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

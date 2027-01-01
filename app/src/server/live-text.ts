@@ -1,5 +1,6 @@
 // Replies word by word (M06). While an agent writes a text block, the words so far go to open windows as a small
-// passing event: never in the store, never in state.json, never in the delta history, never through the relay.
+// passing event: never in the store, never in state.json, never in the delta history. Through the relay it goes only,
+// sealed, to another computer of yours that shows this one, and to a phone that has the chat open (phone-live.ts).
 // When the block ends the real message is saved as before and the event names it, so the window swaps its live
 // bubble for the saved message without a jump. A tool call (the text may become a progress note) or the turn's end
 // clears it. Throttled: at most one event per chat every `every` ms, the newest text always sent last.

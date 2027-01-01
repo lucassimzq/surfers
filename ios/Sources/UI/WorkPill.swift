@@ -224,8 +224,10 @@ final class Arrivals {
     private var born: Set<String> = []
     private let opened = CACurrentMediaTime()
 
-    /// Looks at the newest messages, on each drawing of the chat.
-    func look(at rows: [Message]) {
+    /// Looks at the newest messages, on each drawing of the chat. `written`: one whose words were already on screen as
+    /// they were written, so it takes their place and doesn't come in.
+    func look(at rows: [Message], written: String? = nil) {
+        if let written { known?.insert(written) }
         let newest = rows.suffix(12)
         defer { known = (known ?? []).union(newest.map(\.id)) }
         guard let known, front, CACurrentMediaTime() - opened > ChatWindow.settle, UIApplication.shared.applicationState == .active else { return }
@@ -234,6 +236,16 @@ final class Arrivals {
     }
 
     func grows(_ m: Message) -> Bool { born.contains(m.id) }
+}
+
+private struct ReplyingKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The reply to this chat's running work is being written (LiveBubble).
+    var replying: Bool {
+        get { self[ReplyingKey.self] }
+        set { self[ReplyingKey.self] = newValue }
+    }
 }
 
 private struct GrowsKey: EnvironmentKey { static let defaultValue = false }

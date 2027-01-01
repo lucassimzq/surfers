@@ -53,7 +53,7 @@ struct SentFile: View {
         .accessibilityHint("Opens it")
         .task(id: file.id) {
             guard isImage, thumb == nil else { return }
-            if case .image(let image) = await ThumbCache.shared.entry(project: projectId, file: file, kind: .image, api: store.api) { thumb = image }
+            if case .image(let image) = await store.thumbs.entry(project: projectId, file: file, kind: .image, api: store.api) { thumb = image }
         }
         .sheet(item: $viewing) { f in SentPicture(name: file.name, url: f.url) }
         .quickLookPreview($preview)

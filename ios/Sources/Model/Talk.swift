@@ -90,6 +90,26 @@ import SwiftUI
         can = await Listen.language(for: Locale.preferredLanguages) != nil
     }
 
+    // MARK: From outside the app
+
+    /// The Action button, Control Center, the Lock Screen or Siri asked to talk (TalkIntent): the box in front starts to
+    /// listen once it is on screen (Composer.talkAsAsked).
+    private(set) var wanted: Date?
+    /// Asked longer ago than this, the app took too long to open: a microphone that opens late would only surprise you.
+    static let wantedFor: TimeInterval = 20
+
+    /// Asked again while it listens, it stops, as a second press of the same button should.
+    func want(now: Date = Date()) {
+        if key != nil, phase == .on || phase == .opening { done() } else { wanted = now }
+    }
+
+    /// The box in front takes it: one box only, and not after too long.
+    func takeWanted(now: Date = Date()) -> Bool {
+        guard let at = wanted else { return false }
+        wanted = nil
+        return now.timeIntervalSince(at) < Self.wantedFor
+    }
+
     /// For tests and pictures.
     func pretend(can: Bool) { asked = true; self.can = can }
 

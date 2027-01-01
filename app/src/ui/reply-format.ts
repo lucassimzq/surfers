@@ -1,6 +1,9 @@
 import type { AppSent } from '../shared/types';
 import { steers } from '../shared/app-sent';
-import { chooseQuestion } from '../shared/reply-text';
+import { type Choice, MOST_CHOICES, choiceText, parseChoice } from '../shared/choice';
+import { DEFAULT_QUESTION, chooseQuestion } from '../shared/reply-text';
+
+export { type Choice, choiceText, parseChoice };
 
 /**
  * Layout marks in agent replies, so long replies are easy to scan.
@@ -143,7 +146,7 @@ function alert(q: Node) {
       .flatMap((c) => (c.type === 'paragraph' ? textOf(c).split('\n') : [textOf(c)]))
       .map(parseChoice)
       .filter((c): c is Choice => !!c)
-      .slice(0, 5);
+      .slice(0, MOST_CHOICES);
     if (!choices.length) {
       // Nothing to pick from: a plain quote, with the question as its first line.
       if (title) q.children!.unshift({ type: 'paragraph', children: [{ type: 'text', value: title }] });
@@ -164,51 +167,6 @@ function alert(q: Node) {
   // NOTE and TIP: stay a plain quote, without the marker. A title becomes a bold first line.
   if (title) q.children!.unshift({ type: 'paragraph', children: [{ type: 'strong', children: [{ type: 'text', value: title }] }] });
 }
-
-/** One option in a `> [!CHOOSE]` block: "key · name: one line (recommended)". Key and line are optional. */
-export interface Choice {
-  key?: string;
-  name: string;
-  line?: string;
-  recommended?: boolean;
-}
-
-const DEFAULT_QUESTION = 'Which one?';
-
-/** Reads one option line. Empty lines give null. */
-export function parseChoice(raw: string): Choice | null {
-  let s = raw.replace(/\s+/g, ' ').trim();
-  s = s.replace(/^[-*+•]\s+/, '');
-  const REC = /\s*[([]\s*recommended\s*[)\]][.!]?\s*/i;
-  const rec = REC.test(s);
-  if (rec) s = s.replace(REC, ' ').replace(/\s+([:.,])/g, '$1').trim();
-  if (!s) return null;
-  const c: Choice = { name: s };
-  const dot = s.indexOf(' · ');
-  if (dot > 0) {
-    c.key = s.slice(0, dot).trim();
-    s = s.slice(dot + 3).trim();
-  } else {
-    // "A. Build it" or "B) Build it"
-    const k = /^([A-Za-z0-9])[.)]\s+(?=\S)/.exec(s);
-    if (k) {
-      c.key = k[1];
-      s = s.slice(k[0].length).trim();
-    }
-  }
-  const colon = s.indexOf(': ');
-  if (!s) return null;
-  if (colon > 0) {
-    c.name = s.slice(0, colon).trim();
-    c.line = s.slice(colon + 2).trim() || undefined;
-  } else c.name = s.replace(/:$/, '');
-  if (!c.line) delete c.line;
-  if (rec) c.recommended = true;
-  return c;
-}
-
-/** What tapping an option sends, as if typed: "B and C · Close at the top", or just the name. */
-export const choiceText = (c: Choice) => (c.key ? `${c.key} · ${c.name}` : c.name);
 
 /** Which option a message picked: the sent text, the name alone or the key alone. -1 when it is none of them. */
 export function matchChoice(choices: Choice[], text: string): number {
