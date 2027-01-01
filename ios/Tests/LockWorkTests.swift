@@ -15,10 +15,11 @@ final class LockWorkTests: XCTestCase {
         return m
     }
 
-    private func task(_ id: String, project: String = "shop", status: String = "working", at: Double = 100, thread: String? = nil) -> [String: Any] {
+    private func task(_ id: String, project: String = "shop", status: String = "working", at: Double = 100, thread: String? = nil, asked: String? = nil) -> [String: Any] {
         var t: [String: Any] = ["id": id, "projectId": project, "title": "Basket on small phones", "brief": "", "model": "", "effort": "medium", "status": status,
                                 "busy": status == "working", "line": "", "createdAt": at, "updatedAt": at]
         if let thread { t["threadId"] = thread }
+        if let asked { t["fromMessageId"] = asked }
         return t
     }
 
@@ -111,7 +112,7 @@ final class LockWorkTests: XCTestCase {
 
     /// A crew member with no repo is one conversation: its work has no name you have seen, so the chat itself shows.
     func testAPlainChatIsNamedAfterTheCrewMember() {
-        let s = store(tasks: [task("t1", project: "trips")], messages: [message("m1", project: "trips", task: "t1", run: run(["done", "live"]))])
+        let s = store(tasks: [task("t1", project: "trips", asked: "m0")], messages: [message("m1", project: "trips", task: "t1", run: run(["done", "live"]))])
         s.onScreen = "p:trips"
         XCTAssertEqual(s.workToShow, LockWork(key: "lead:trips", title: "Trips", face: "calico", since: 500, now: .init(step: 2, of: 2)))
         XCTAssertEqual(s.lockWork("task:t1")?.key, "lead:trips")
@@ -146,7 +147,7 @@ final class LockWorkTests: XCTestCase {
             XCTAssertNil(WorkLink.key(try XCTUnwrap(URL(string: bad))), bad)
         }
         let thread: [String: Any] = ["id": "th1", "groupId": "g1", "title": "Kyoto", "createdAt": 1, "lastActivity": 5]
-        let s = store(tasks: [task("t1"), task("t2", project: "trips"), task("t3", project: "trips", thread: "th1")], threads: [thread])
+        let s = store(tasks: [task("t1"), task("t2", project: "trips", asked: "m0"), task("t3", project: "trips", thread: "th1")], threads: [thread])
         XCTAssertEqual(s.path(toWork: "task:t1"), [.project("shop"), .task("t1")])
         XCTAssertEqual(s.path(toWork: "task:t2"), [.project("trips")])
         XCTAssertEqual(s.path(toWork: "task:t3"), [.group("g1"), .thread("th1")])

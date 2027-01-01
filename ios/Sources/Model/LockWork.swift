@@ -75,7 +75,7 @@ extension AppStore {
         case "lead":
             guard let p = project(id) else { return nil }
             let slice = index.project(id)
-            let own = slice.plain ? slice.ownTasks.last { $0.status == "working" } : nil
+            let own = slice.ownTasks.last { $0.status == "working" && CrewChat.plainTask($0, p) }
             guard p.leadBusy || own != nil else { return nil }
             let run = p.leadBusy ? LockWork.running(index.chat("p:" + id).messages) { $0.taskId == nil } : own.flatMap { LockWork.running(index.chat("t:" + $0.id).messages) }
             return LockWork(key: key, title: p.name, face: p.avatarId, since: run?.startedAt ?? own?.createdAt ?? Date().timeIntervalSince1970 * 1000, now: LockWork.state(run))
