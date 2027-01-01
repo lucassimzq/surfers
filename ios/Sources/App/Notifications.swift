@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         c.threadIdentifier = payload.projectId
         var part: [String: Any] = ["kind": payload.kind, "projectId": payload.projectId, "id": payload.id + "-failed"]
         if let t = payload.taskId { part["taskId"] = t }
+        if let m = payload.mac { part["mac"] = m }
         c.userInfo = [Push.key: part]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + "-failed", content: c, trigger: nil))
     }

@@ -24,10 +24,12 @@ final class NotificationReplyTests: XCTestCase {
     override func tearDown() async throws {
         store.forgetAccount()
         MacAPI.fake = nil
+        AppStore.fakeMac = "d_fake"
+        AppStore.fakeOthers = []
     }
 
-    private func payload() throws -> Push.Payload {
-        try XCTUnwrap(Push.Payload([Push.key: ["kind": "ready", "projectId": "p_cards", "taskId": "t_part", "id": "n_1"]]))
+    private func payload(from mac: String = "") throws -> Push.Payload {
+        try XCTUnwrap(Push.Payload([Push.key: ["kind": "ready", "projectId": "p_cards", "taskId": "t_part", "id": "n_1", "mac": mac]]))
     }
 
     func testAReplyWaitsToKnowWhereItBelongs() async throws {
@@ -90,6 +92,7 @@ final class NotificationReplyTests: XCTestCase {
         XCTAssertEqual(store.drafts["p:p_cards"], "About that")
         XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 1)
         // One for your other computer waits for that one, and isn't in the way.
+        AppStore.fakeOthers = ["d_other"]
         store.restoreOutbox(OfflineOutboxItem(id: "k_other", projectId: "p_far", text: "Ship it", createdAt: 1, mac: "d_other"), at: 0)
         // The same for one written in a chat that is gone by the time the Mac is back. A refusal alone isn't that.
         mac.refuse = ["/api/tasks/t_part/messages": 404]
@@ -103,5 +106,68 @@ final class NotificationReplyTests: XCTestCase {
         XCTAssertEqual(store.drafts["p:p_cards"], "And this\nAbout that")
         XCTAssertEqual(store.shown?.kind, .error)
         XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 2)
+        // That computer leaves the account: what was for it holds on to nothing either.
+        AppStore.fakeOthers = []
+        mac.refuse = ["/api/projects/p_far/messages": 404]
+        await store.flushOutbox()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(store.drafts["p:p_far"], "Ship it", "never lost")
+    }
+
+    /// The Mac says no to one (its group has nobody left, say): it stays in its chat with what came after it there, and
+    /// the other chats' messages go.
+    func testOneTheMacSaysNoToHoldsUpOnlyItsChat() async throws {
+        await store.refresh()
+        mac.refuse = ["/api/projects/p_cards/messages": 400]
+        for (id, project) in [("k_1", "p_cards"), ("k_2", "p_cards"), ("k_3", "p_movie")] {
+            store.enqueueOffline(projectId: project, taskId: nil, text: "Words of \(id)", id: id)
+        }
+        await store.flushOutbox()
+        XCTAssertEqual(store.outbox.map(\.id), ["k_1", "k_2"])
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_cards/messages").count, 1, "in the order you wrote them")
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_movie/messages").count, 1)
+        XCTAssertEqual(store.shown?.kind, .error)
+        // Said once, not each time it is tried.
+        store.say(nil)
+        await store.flushOutbox()
+        XCTAssertNil(store.shown)
+        mac.refuse = [:]
+        await store.flushOutbox()
+        XCTAssertEqual(mac.called("POST", "/api/projects/p_cards/messages").compactMap { $0["idempotencyKey"] as? String }, ["k_1", "k_1", "k_1", "k_2"])
+        XCTAssertTrue(store.outbox.isEmpty)
+    }
+
+    /// From your other computer: this one is not asked, and the words wait for that one.
+    func testWordsForYourOtherComputerWaitForIt() async throws {
+        await store.refresh()
+        AppStore.fakeOthers = ["d_other"]
+        let start = Date()
+        let went = await store.perform(.say(project: "p_cards", task: "t_part", text: "Yes please"), from: try payload(from: "d_other"))
+        XCTAssertFalse(went)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3, "nothing to wait for")
+        XCTAssertEqual(store.outbox.map(\.mac), ["d_other"])
+        XCTAssertTrue(mac.called("POST", "/messages").isEmpty)
+        // You switch to it.
+        AppStore.fakeMac = "d_other"
+        AppStore.fakeOthers = ["d_fake"]
+        await store.flushOutbox()
+        XCTAssertEqual(mac.called("POST", "/api/threads/th_1/messages").map { $0["text"] as? String }, ["@Cards Yes please"])
+        XCTAssertTrue(store.outbox.isEmpty)
+    }
+
+    /// You pick the other computer while this one is asked where the words belong: its answer says nothing about them.
+    func testPickingAnotherComputerMeanwhileLosesNothing() async throws {
+        mac.deltaDelay = 0.5
+        await store.refresh()
+        store.enqueueOffline(projectId: "p_cards", taskId: "t_gone", text: "About that", id: "k_1", unplaced: true)
+        store.enqueueOffline(projectId: "p_movie", taskId: nil, text: "Any good films?", id: "k_2")
+        let flush = Task { await store.flushOutbox() }
+        try await Task.sleep(for: .milliseconds(200))
+        AppStore.fakeMac = "d_other"
+        AppStore.fakeOthers = ["d_fake"]
+        await flush.value
+        XCTAssertEqual(store.outbox.map(\.id), ["k_1", "k_2"])
+        XCTAssertTrue(store.drafts.isEmpty)
+        XCTAssertTrue(mac.called("POST", "/messages").isEmpty)
     }
 }

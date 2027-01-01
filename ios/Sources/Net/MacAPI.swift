@@ -8,6 +8,8 @@ struct APIError: LocalizedError {
     /// With "folder_in_use": the open tasks that use the repos being removed.
     var inUse: [FolderInUse] = []
     var errorDescription: String? { message }
+    /// It said no to this one call. Not: signed out, too slow or too many, which say nothing about the call itself.
+    var refusal: Bool { (400..<500).contains(status) && ![401, 403, 408, 425, 429].contains(status) }
 }
 
 /// An open task that uses a repo you are taking off a crew member. only: it has no other folder, so Remove anyway closes it.
