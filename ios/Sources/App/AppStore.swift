@@ -761,6 +761,8 @@ final class AppStore {
             AppDelegate.tell("Not sent yet", "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload)
             return false
         }
+        // What you wait for now (LockWork).
+        lastAsked = task.map { id in self.task(id)?.threadId.map { "thread:" + $0 } ?? "task:" + id } ?? "lead:" + project
         return true
     }
 

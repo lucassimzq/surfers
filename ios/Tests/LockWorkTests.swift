@@ -145,6 +145,11 @@ final class LockWorkTests: XCTestCase {
         XCTAssertEqual(store(tasks: [task("t2", status: "needs", at: 200)]).lockWork("lead:shop", since: 150)?.now, .init(state: "needs"))
         XCTAssertNil(store(tasks: [task("t1", at: 100)]).lockWork("lead:shop", since: 150), "from before")
         XCTAssertNil(store(tasks: [task("t2", status: "ready", at: 200)]).lockWork("lead:shop", since: 150))
+        // Stopped by you: over, as its own task and as the crew member's work.
+        var stopped = task("t2", status: "needs", at: 200)
+        stopped["question"] = ["id": "q", "kind": "error", "text": "You stopped this task.", "options": ["Continue"]]
+        XCTAssertNil(store(tasks: [stopped]).lockWork("lead:shop", since: 150))
+        XCTAssertNil(store(tasks: [stopped]).lockWork("task:t2", since: 150))
         // It asks you something itself. What it asked before this work isn't about it.
         func choice(at: Double) -> [[String: Any]] { [["id": "m3", "projectId": "shop", "role": "assistant", "text": "> [!CHOOSE] Which one?\n> - Blue\n> - Green", "at": at]] }
         XCTAssertEqual(store(messages: choice(at: 300)).lockWork("lead:shop", since: 150)?.now, .init(state: "needs"))
