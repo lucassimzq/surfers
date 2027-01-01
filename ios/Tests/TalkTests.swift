@@ -67,6 +67,24 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(t.phase, .off)
     }
 
+    /// From the Action button or Control Center (TalkIntent): one box takes it, soon enough, and a second press stops.
+    func testAskedFromOutsideOneBoxListensAndASecondPressStops() async {
+        let t = talk()
+        t.want()
+        XCTAssertNotNil(t.wanted)
+        XCTAssertTrue(t.takeWanted())
+        XCTAssertFalse(t.takeWanted(), "the box behind it doesn't start too")
+        t.start(box())
+        await on(t)
+        t.want()
+        XCTAssertNil(t.wanted, "it was listening: the press is a stop")
+        let off = await Wait.until { t.phase == .off }
+        XCTAssertTrue(off)
+        // The app took too long to open: a microphone that opens late would only surprise you.
+        t.want(now: Date().addingTimeInterval(-60))
+        XCTAssertFalse(t.takeWanted())
+    }
+
     func testPauseTypingAndGoingOn() async {
         let t = talk()
         t.start(box())

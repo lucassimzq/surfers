@@ -125,7 +125,7 @@ final class SignUpTests: XCTestCase {
     }
 
     func testTheApprovalCategoryHasNoButtons() throws {
-        let c = try XCTUnwrap(AppDelegate.categories.first { $0.identifier == Push.Category.allowDevice })
+        let c = try XCTUnwrap(NoteButtons.fixed.first { $0.identifier == Push.Category.allowDevice })
         XCTAssertTrue(c.actions.isEmpty, "allowing means checking the number in the app")
     }
 

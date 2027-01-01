@@ -108,7 +108,7 @@ final class PushTests: XCTestCase {
 
     @MainActor
     func testCategoriesAndTheirButtons() throws {
-        let cats = Dictionary(uniqueKeysWithValues: AppDelegate.categories.map { ($0.identifier, $0) })
+        let cats = Dictionary(uniqueKeysWithValues: NoteButtons.fixed.map { ($0.identifier, $0) })
         let perm = try XCTUnwrap(cats["NEEDS_PERMISSION"])
         XCTAssertEqual(perm.actions.map(\.title), ["Allow", "Deny", "Open"])
         XCTAssertFalse(perm.actions[0].options.contains(.foreground), "Allow answers without opening the app")
@@ -120,6 +120,68 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(ready.actions.map(\.title), ["Review", "Merge"])
         XCTAssertTrue(ready.actions[1].options.contains(.authenticationRequired))
         XCTAssertEqual(cats["DONE"]?.actions.count, 0)
+        // With words to type: the phone unlocked for those too, and never without the buttons it had.
+        XCTAssertEqual(cats["NEEDS_REPLY"]?.actions.map(\.title), ["Type an answer…", "Open"])
+        XCTAssertEqual(cats["READY_REPLY"]?.actions.map(\.title), ["Review", "Merge", "Reply"])
+        XCTAssertEqual(cats["DONE_REPLY"]?.actions.map(\.title), ["Reply"])
+        for c in NoteButtons.fixed {
+            for a in c.actions where a is UNTextInputNotificationAction { XCTAssertTrue(a.options.contains(.authenticationRequired), c.identifier) }
+        }
+    }
+
+    // MARK: Answering from the notification
+
+    private func ask(_ answers: String, reply: String = "true", id: String = "needs:t_1:q_1", ask: String? = "q_1") throws -> Push.Payload {
+        let asks = ask.map { #""askId": "\#($0)","# } ?? ""
+        return try XCTUnwrap(Push.Payload(push("NEEDS", #"{"kind": "needs", "projectId": "p_1", "taskId": "t_1", \#(asks) "id": "\#(id)", "answers": \#(answers), "reply": \#(reply)}"#)))
+    }
+
+    func testAQuestionsAnswersAreItsButtons() throws {
+        let p = try ask(#"["No refund", "Half back", "Full refund"]"#)
+        let c = try XCTUnwrap(NoteButtons.category("NEEDS", for: p))
+        XCTAssertTrue(c.identifier.hasPrefix("ASK."))
+        XCTAssertEqual(c.actions.map(\.title), ["No refund", "Half back", "Full refund", "Type an answer…"])
+        XCTAssertTrue(c.actions.allSatisfy { $0.options.contains(.authenticationRequired) }, "only on an unlocked phone")
+        XCTAssertEqual(Push.route(p, action: c.actions[1].identifier), .answer(task: "t_1", ask: "q_1", with: "Half back"))
+        XCTAssertEqual(Push.route(p, action: Push.Action.reply, text: "  Ask them first \n"), .say(project: "p_1", task: "t_1", text: "Ask them first"))
+        XCTAssertEqual(Push.route(p, action: Push.Action.reply, text: " "), .nothing)
+        XCTAssertEqual(Push.route(p, action: "ANSWER.7"), .open(.task(project: "p_1", task: "t_1")), "not one of them: it opens")
+        // The same answers are the same kind, others another one.
+        XCTAssertEqual(NoteButtons.category("NEEDS", for: p)?.identifier, c.identifier)
+        XCTAssertNotEqual(NoteButtons.category("NEEDS", for: try ask(#"["Yes", "No"]"#))?.identifier, c.identifier)
+    }
+
+    func testAChoiceCardsPickIsAMessage() throws {
+        let p = try ask(#"["A · Drag only", "B · Button"]"#, id: "needs:choose:m_1", ask: nil)
+        XCTAssertEqual(NoteButtons.category("NEEDS", for: p)?.actions.map(\.title), ["Drag only", "Button", "Type an answer…"])
+        let picked = Push.route(p, action: "ANSWER.0")
+        XCTAssertEqual(picked, .say(project: "p_1", task: "t_1", text: "A · Drag only"), "said as a tap on it in the chat says it")
+        XCTAssertEqual(picked.said, "Drag only")
+    }
+
+    func testWhereWordsAnswerNothingThereIsNothingToType() throws {
+        XCTAssertEqual(NoteButtons.category("NEEDS", for: try ask("[]", reply: "false"))?.actions.map(\.title), ["Open"])
+        // An older Mac says nothing about it: by what the notification is about.
+        func older(_ category: String, _ id: String) throws -> [String]? {
+            let p = try XCTUnwrap(Push.Payload(push(category, #"{"kind": "\#(category.lowercased())", "projectId": "p_1", "id": "\#(id)"}"#)))
+            return NoteButtons.category(category, for: p)?.actions.map(\.title)
+        }
+        XCTAssertEqual(try older("NEEDS", "needs:t_1:q_1"), ["Type an answer…", "Open"])
+        XCTAssertEqual(try older("NEEDS", "needs:signin:m_1"), ["Open"])
+        XCTAssertEqual(try older("DONE", "done:reply:m_1"), ["Reply"])
+        XCTAssertEqual(try older("DONE", "group:p_1:abc"), [])
+        XCTAssertEqual(try older("READY", "ready:t_1:5"), ["Review", "Merge", "Reply"])
+    }
+
+    func testAnswersStayKnownWhileTheirNotificationShows() throws {
+        let first = try XCTUnwrap(NoteButtons.category("NEEDS", for: try ask(#"["Yes", "No"]"#)))
+        let second = try XCTUnwrap(NoteButtons.category("NEEDS", for: try ask(#"["Now", "Later"]"#)))
+        let one = NoteButtons.all([], shown: [], adding: first)
+        XCTAssertEqual(one.count, NoteButtons.fixed.count + 1)
+        XCTAssertEqual(NoteButtons.all(one, shown: [first.identifier], adding: second).count, NoteButtons.fixed.count + 2)
+        XCTAssertEqual(NoteButtons.all(one, shown: [], adding: second).filter { $0.identifier.hasPrefix("ASK.") }.map(\.identifier), [second.identifier])
+        XCTAssertEqual(NoteButtons.all(one, shown: [first.identifier], adding: nil).count, NoteButtons.fixed.count + 1, "the app starting keeps them")
+        XCTAssertEqual(NoteButtons.all([], shown: [], adding: NoteButtons.fixed.first).count, NoteButtons.fixed.count)
     }
 
     // MARK: Banners in the app

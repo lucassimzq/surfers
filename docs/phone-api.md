@@ -122,11 +122,16 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 - `ao.kind`: `needs`, `ready` or `done`. `taskId` is there for tasks, left out for a lead or bot. `askId` is there for questions: the task's `question.id` for a task (permission prompt, question or form), the form message's id for a lead or bot form. Left out for choice cards.
 - `ao.id`: the notification's id, stable for one thing. Keep it in the notification's `userInfo` so a clear can find it. Treat it as opaque. An update to the same thing replaces the old alert (the relay gets a hash of it as `apns-collapse-id`).
 
+- `ao.answers` (Macs since 2027-01-01): what can be picked as the answer, at most five or so and 600 bytes together; left out for permission prompts, forms and sign-ins, for a reply with several choice cards, and when they are longer than that. With an `askId`, one of them answers the question; without, it is what a tap on the choice card in the chat says ("A · Drag only").
+- `ao.reply`: whether words typed on the notification make sense. `false` for permission prompts, forms, sign-ins, a paused routine and several things at once. An older Mac sends neither; the phone then goes by `ao.id` (`Push.Payload.olderCanReply`).
+
 **Taking one back.** Once it's answered or seen anywhere (the Mac window, a Mac notification, the phone), a background push carries `{"t": "clear", "ids": ["needs:t_…:q_…"]}` and the badge. Remove delivered notifications whose `ao.id` is in `ids`, and set the badge. iOS may hold back background pushes, so the next alert's badge and fetching `/api/state` on open put things right too.
 
 **Buttons.** All through calls already listed above:
 
 - Allow, Deny: `POST /api/tasks/:taskId/answer` `{ questionId: askId, answer: "Allow" | "Deny" }`. 409 means it was already answered.
+- An answer: with `askId`, `POST /api/tasks/:taskId/answer` with that answer. Without, a message in its chat, like a typed reply.
+- Type an answer, Reply: `POST /api/tasks/:taskId/messages`, or `/api/projects/:projectId/messages` without a `taskId`; for a crew member's part of a group thread, `/api/threads/:id/messages` with its @name in front; for a plain crew's work, its chat. The answers' buttons are a category of their own, made by the notification service extension as it opens the push (`ios/Sources/Model/NoteButtons.swift`), because iOS only shows buttons it knows beforehand.
 - Merge: `POST /api/tasks/:taskId/merge-task`.
 - Review: open the task (its Next card is under its final reply). Open, or a tap: open the task, or the project's chat when there is no `taskId`. Opening marks it seen as usual (`POST /api/tasks/:id/seen`, `POST /api/projects/:id/seen`).
 

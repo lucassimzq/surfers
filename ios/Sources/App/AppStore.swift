@@ -698,25 +698,65 @@ final class AppStore {
         return api
     }
 
-    /// A tap or a button on a notification.
-    func perform(_ outcome: Push.Outcome, from payload: Push.Payload) async {
+    /// A tap or a button on a notification. True when it did what the button says.
+    @discardableResult
+    func perform(_ outcome: Push.Outcome, from payload: Push.Payload) async -> Bool {
         switch outcome {
         case .nothing:
-            break
+            return true
         case .open(let target):
             openTarget = target
+            return true
         case let .answer(task, ask, answer):
             // Checked again here (Push.route already drops them): the id goes into the path.
-            guard Push.safeId(task), Push.safeId(ask) else { break }
+            guard Push.safeId(task), Push.safeId(ask) else { return false }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/answer", body: ["questionId": ask, "answer": answer]) }) {
                 AppDelegate.tell("Couldn't answer", why, about: payload)
+                return false
             }
+            return true
         case .merge(let task):
-            guard Push.safeId(task) else { break }
+            guard Push.safeId(task) else { return false }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/merge-task", patient: true) }) {
                 AppDelegate.tell("Couldn't merge", why, about: payload)
+                return false
             }
+            return true
+        case let .say(project, task, text):
+            guard Push.safeId(project), task.map(Push.safeId) ?? true else { return false }
+            return await sayInChat(text, project: project, task: task, about: payload)
         }
+    }
+
+    /// Words from a notification, to the chat it is about, the same way the app sends them. With the Mac out of reach
+    /// they are kept like any message, and the notification says so.
+    private func sayInChat(_ text: String, project: String, task: String?, about payload: Push.Payload) async -> Bool {
+        let api = await waitUntilLive()
+        let sent: Bool
+        if let task, let t = self.task(task), let p = self.project(t.projectId) {
+            if let id = t.threadId, let th = thread(id) {
+                sent = await reply(in: th, Groups.stepMessage(p.name, text))
+            } else if CrewChat.plainTask(t, p) {
+                sent = await message(project: p, text)
+            } else {
+                sent = await message(task: t, text)
+            }
+        } else if task == nil, let p = self.project(project) {
+            sent = await message(project: p, text)
+        } else {
+            // Not in what this phone knows yet: the Mac does.
+            let path = task.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(project)/messages"
+            sent = await remote({ try await $0.send("POST", path, body: ["text": text]) }) == nil
+        }
+        if sent, api != nil { return true }
+        if sent {
+            AppDelegate.tell("Not sent yet", "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload)
+        } else {
+            let why = notice ?? "Open the app to try again."
+            notice = nil
+            AppDelegate.tell("Couldn't send", why, about: payload)
+        }
+        return false
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.

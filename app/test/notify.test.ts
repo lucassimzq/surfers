@@ -47,6 +47,13 @@ describe('what needs a notification', () => {
     expect(by('needs:choose:c1')).toMatchObject({ category: 'NEEDS', title: 'Route planner', body: 'Needs you: Which way should I go?' });
     expect(by('ready:t4:50')).toMatchObject({ kind: 'ready', category: 'READY', body: 'Ready: Added the stop list.' });
     expect(by('ready:t7:50')).toMatchObject({ kind: 'ready', category: 'NEEDS', body: 'Ready: Updated the landing page.' });
+    // Its answers go along, to be picked on the notification; a form has none, and a permission has its own buttons.
+    expect(by('needs:t2:q2')).toMatchObject({ answers: ['Yes', 'No'], reply: true });
+    expect(by('needs:choose:c1')).toMatchObject({ answers: ['A · Drag only', 'B · Button'], reply: true });
+    for (const k of ['needs:t1:q1', 'needs:t3:q3', 'needs:form:f2']) {
+      expect(by(k)).not.toHaveProperty('answers');
+      expect(by(k)).not.toHaveProperty('reply');
+    }
     // Closed: you did that yourself, so it is no news.
     expect(things.some((t) => t.taskId === 't5')).toBe(false);
     // A Ready task you already opened is not news.
@@ -186,7 +193,8 @@ describe('notifying', () => {
     const group = h.shown.find((s) => s.projectId === 'p1')!;
     expect(group).toMatchObject({ kind: 'ready', category: 'DONE', title: 'Route planner', body: '3 tasks are ready' });
     expect(group.taskId).toBeUndefined();
-    expect(h.shown.find((s) => s.projectId === 'p2')).toMatchObject({ id: 'ready:x:20', category: 'READY', body: 'Ready: Bot task' });
+    expect(group).not.toHaveProperty('reply');
+    expect(h.shown.find((s) => s.projectId === 'p2')).toMatchObject({ id: 'ready:x:20', category: 'READY', body: 'Ready: Bot task', reply: true });
     // The group goes once all three were opened, not before.
     h.n.check(snap({ tasks: [ready('b'), ready('c'), { ...ready('a'), seenAt: 30 }] }));
     expect(h.hidden).toEqual([['ready:x:20']]);

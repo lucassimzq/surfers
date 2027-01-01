@@ -1,8 +1,30 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// The widget itself: what it is called in the gallery and the sizes it comes in. Its look is GlanceWidgetView.
 @main
+struct SurfersWidgets: WidgetBundle {
+    var body: some Widget {
+        SurfersWidget()
+        if #available(iOS 18.0, *) { TalkControl() }
+    }
+}
+
+/// The microphone for Control Center, the Lock Screen's corners and the Action button.
+@available(iOS 18.0, *)
+struct TalkControl: ControlWidget {
+    static let kind = "SurfersTalk"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: Self.kind) {
+            ControlWidgetButton(action: TalkIntent()) { Label("Talk to your crew", systemImage: "mic") }
+        }
+        .displayName("Talk to your crew")
+        .description("Opens Surfers in your last chat, already listening.")
+    }
+}
+
+/// The widget itself: what it is called in the gallery and the sizes it comes in. Its look is GlanceWidgetView.
 struct SurfersWidget: Widget {
     /// The same name the app reloads (AppStore.widgetKind).
     static let kind = "SurfersGlance"
