@@ -89,9 +89,10 @@ function liveRun(msgs: Message[], mine: (m: Message) => boolean): Run | undefine
 
 /**
  * How the work behind `key` stands: "task:<id>", "lead:<project>" (the crew chat itself, and what it started since) or
- * "thread:<id>" in a group. `asks`: whether that chat waits on you, as the notifications see it. null: it is gone.
+ * "thread:<id>" in a group. `asks`: whether that chat waits on you with something it asked since, as the notifications see
+ * it: what it asked before has nothing to do with this work. null: it is gone. The phone's half is LockWork.swift.
  */
-export function workLook(data: Snapshot, key: string, since: number, asks: (chat: string) => boolean): WorkLook | null {
+export function workLook(data: Snapshot, key: string, since: number, asks: (chat: string, since: number) => boolean): WorkLook | null {
   const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
   const task = (t: Snapshot['tasks'][number]): WorkLook => {
     if (t.status === 'needs') return { state: t.question?.kind === 'error' && t.question.text === 'You stopped this task.' ? 'stopped' : 'needs' };
@@ -113,7 +114,7 @@ export function workLook(data: Snapshot, key: string, since: number, asks: (chat
   const p = data.projects.find((x) => x.id === id);
   if (!p) return null;
   if (p.leadBusy) return { state: 'working', ...stepsOf(liveRun(data.messages, (m) => m.projectId === id && !m.taskId)) };
-  if (asks('p:' + id)) return { state: 'needs' };
+  if (asks('p:' + id, since)) return { state: 'needs' };
   // A crew member with no repo is one conversation: its tasks never show by themselves, so they all count.
   const plain = chatShape(p) === 'plain';
   const started = data.tasks.filter((t) => t.projectId === id && !t.threadId && (t.createdAt >= since || (plain && t.status === 'working')));
@@ -130,8 +131,8 @@ export class LiveWork {
     private opts: {
       data: () => Snapshot;
       send: (device: string, push: WorkPush) => Promise<WorkSent>;
-      /** Whether a chat ("p:<project>") waits on you. */
-      asks?: (chat: string) => boolean;
+      /** Whether a chat ("p:<project>") waits on you with something it asked since then. */
+      asks?: (chat: string, since: number) => boolean;
       /** Kept here, so work that outlives a restart of Surfers still ends on the phone. */
       file?: string;
       stepGapMs?: number;
@@ -195,7 +196,7 @@ export class LiveWork {
     return this.watches.size;
   }
 
-  private asks = (chat: string) => this.opts.asks?.(chat) ?? false;
+  private asks = (chat: string, since: number) => this.opts.asks?.(chat, since) ?? false;
 
   private going(): Going {
     return { sentAt: 0, timer: null, sending: Promise.resolve() };

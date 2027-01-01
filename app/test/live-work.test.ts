@@ -51,8 +51,8 @@ describe('how work stands', () => {
     const old = [task('t1', { createdAt: 50 })];
     expect(workLook(snap({ tasks: old }), 'lead:p1', 100, no)).toEqual({ state: 'done' });
     expect(workLook(snap({ tasks: old, projects: [project({ folders: [] })] }), 'lead:p1', 100, no)).toEqual({ state: 'working' });
-    // Its reply ends in a question: as the notifications see it.
-    expect(workLook(snap(), 'lead:p1', 100, (chat) => chat === 'p:p1')).toEqual({ state: 'needs' });
+    // Its reply ends in a question: as the notifications see it, and only what it asked since.
+    expect(workLook(snap(), 'lead:p1', 100, (chat, since) => chat === 'p:p1' && since === 100)).toEqual({ state: 'needs' });
   });
 
   it('a thread: its plan, or the step of whoever works in it', () => {

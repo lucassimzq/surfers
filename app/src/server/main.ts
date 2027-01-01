@@ -875,7 +875,7 @@ export async function startApp(opts: AppOptions = {}) {
   const liveWork = new LiveWork({
     data: () => store.data,
     send: (to, p) => relayLink.workTo(to, p),
-    asks: (chat) => notifier.waits(chat),
+    asks: (chat, since) => notifier.waits(chat, since),
     file: path.join(dataDir, 'live-work.json'),
   });
   relayLink.work = liveWork;

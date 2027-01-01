@@ -72,7 +72,7 @@ final class LockScreenWork {
         guard showing, store.loaded, store.reach == .live, UIApplication.shared.applicationState == .active else { return }
         var left = false
         for a in Shown.activities {
-            if store.lockWork(a.attributes.key) == nil { end(a) } else { left = true }
+            if store.lockWork(a.attributes.key, since: a.attributes.since.timeIntervalSince1970 * 1000 - 1) == nil { end(a) } else { left = true }
         }
         if !left {
             showing = false
