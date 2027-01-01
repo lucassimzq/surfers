@@ -128,7 +128,9 @@ enum Push {
               j["t"] as? String == "notify",
               let title = j["title"] as? String,
               let body = j["body"] as? String,
-              let inner = part(j) else { return nil }
+              var inner = part(j) else { return nil }
+        // Which computer it came from: an account can have two, and words said on it are for this one.
+        inner["mac"] = Envelope(userInfo)?.from
         let category = j["category"] as? String ?? ""
         let threadId = j["threadId"] as? String ?? ""
         var sender: Sender?
@@ -180,6 +182,8 @@ enum Push {
         var answers: [String] = []
         /// Whether typed words answer it.
         var canReply = false
+        /// The computer it came from.
+        var mac: String?
 
         init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil, answers: [String] = [], canReply: Bool? = nil) {
             self.kind = kind
@@ -204,6 +208,7 @@ enum Push {
             category = (userInfo["aps"] as? [String: Any])?["category"] as? String
             answers = part["answers"] as? [String] ?? []
             canReply = part["reply"] as? Bool ?? Self.olderCanReply(id)
+            mac = (part["mac"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         }
 
         /// A Mac from before 2027 doesn't say: words answer a question and a reply, but not a sign-in, a form in the

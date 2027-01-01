@@ -245,7 +245,9 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(opened.category, "NEEDS_PERMISSION")
         XCTAssertEqual(opened.threadId, "p_1")
         XCTAssertNil(opened.sender, "older Macs send no sender: the plain notification shows")
-        XCTAssertEqual(opened.payload, Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q_1", id: "needs:t_1:q_1", category: "NEEDS_PERMISSION"))
+        var want = Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q_1", id: "needs:t_1:q_1", category: "NEEDS_PERMISSION")
+        want.mac = "mac_1"
+        XCTAssertEqual(opened.payload, want, "with the computer it came from")
 
         // Fallback resolution in the app also works if the extension didn't put the opened part in userInfo["surfers"].
         XCTAssertEqual(Push.resolvePayload(userInfo, key: phoneKey, peers: peers), opened.payload)
@@ -307,7 +309,8 @@ final class PushTests: XCTestCase {
             ]
             let sealed = try RelayCrypto.seal(shared, try JSONSerialization.data(withJSONObject: inside), from: "mac_1", to: "phone_1", id: "n_s")
             let userInfo: [AnyHashable: Any] = ["aps": ["mutable-content": 1], outer: ["from": "mac_1", "id": "n_s", "sealed": sealed]]
-            let want = Push.Payload(kind: "done", projectId: "p_1", taskId: "t_1", id: "done:t_1", category: "DONE")
+            var want = Push.Payload(kind: "done", projectId: "p_1", taskId: "t_1", id: "done:t_1", category: "DONE")
+            want.mac = "mac_1"
             let opened = try XCTUnwrap(Push.openAlert(userInfo, key: phoneKey, peers: peers), "\(outer)/\(innerKey)")
             XCTAssertEqual(opened.payload, want)
             XCTAssertEqual(Push.resolvePayload(userInfo, key: phoneKey, peers: peers), want)

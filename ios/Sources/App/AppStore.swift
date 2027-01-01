@@ -250,8 +250,13 @@ final class AppStore {
         relay.idle && sending.isEmpty && picks.isEmpty && !somethingWaits && !flushingOutbox && !sendingShared && !sendingKeptForms && !sendingWaiting
     }
 
-    /// Something of yours waits for this computer to wake: messages, answers to a form, changes in an App.
-    private var somethingWaits: Bool { outbox.contains(where: here) || formsWait || !liveCache.queued().isEmpty }
+    /// Something of yours waits for this computer to wake: messages, answers to a form, changes in an App. Not a message
+    /// it said no to, nor what waits behind that one: those wait for you.
+    private var somethingWaits: Bool { messagesWait || formsWait || !liveCache.queued().isEmpty }
+    private var messagesWait: Bool {
+        let stuck = Set(outbox.filter { refused.contains($0.id) }.map(\.key))
+        return outbox.contains { here($0) && !stuck.contains($0.key) }
+    }
     private var formsWait: Bool { !FormDrafts.none(place.defaults) && FormDrafts.all(place.defaults).values.contains { $0.send } }
 
     @ObservationIgnored private var sendingWaiting = false
@@ -289,6 +294,7 @@ final class AppStore {
             let computed = await Task.detached(priority: .userInitiated) { StateIndex.compute(saved.snap, looks: looks) }.value
             guard !self.loaded else { return }
             self.show(saved.snap, computed)
+            self.stateMac = mac
             self.keptAt = saved.at
             if self.deltaCursor == nil, let cursor {
                 self.deltaCursor = cursor
@@ -331,7 +337,9 @@ final class AppStore {
     }
 
     #if DEBUG
-    nonisolated static let fakeMac = "d_fake"
+    nonisolated(unsafe) static var fakeMac = "d_fake"
+    /// Tests only: the other computers on the account.
+    static var fakeOthers: Set<String> = []
     /// Tests only: as if the relay said the Mac came or went.
     func setReachForTests(_ r: Reach) { reach = r }
     /// Tests only: as if the Mac said this word over the relay ("changed").
@@ -361,6 +369,7 @@ final class AppStore {
         index.clear()
         deltaCursor = nil
         cursorMac = nil
+        stateMac = nil
         supportsDelta = true
         agents = nil
         loaded = false
@@ -479,6 +488,8 @@ final class AppStore {
                     let touched = before.map { StateIndex.touched(from: $0, to: computed, base: generation) }
                     return (delta.cursor, false, delta.full, next, computed, touched)
                 }.value
+                // You picked another computer meanwhile: its own state is on the way.
+                guard macId == mac else { return }
                 guard let parsed else { return noState(Self.unreadable) }
                 deltaCursor = parsed.cursor
                 cursorMac = mac
@@ -486,13 +497,13 @@ final class AppStore {
                     if !loaded { loaded = true }
                     if loadFailed != nil { loadFailed = nil }
                     if keptAt != nil { keptAt = nil }
-                    freshState()
+                    freshState(mac)
                     return
                 }
                 if let computed = parsed.computed { show(parsed.snap, computed, touched: parsed.touched) }
                 // Only when it was set: setting it again, even to the same nil, redrew whoever reads it.
                 if keptAt != nil { keptAt = nil }
-                freshState()
+                freshState(mac)
                 if parsed.full {
                     // Extract `state` slice for SnapshotCache by saving the full JSON when available via full endpoint,
                     // or save the delta response's state if full.
@@ -524,10 +535,11 @@ final class AppStore {
             guard let state = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
             return (state, StateIndex.compute(state, looks: looks))
         }.value
+        guard macId == mac else { return }
         guard let decoded else { return noState(Self.unreadable) }
         show(decoded.snap, decoded.computed)
         if keptAt != nil { keptAt = nil }
-        freshState()
+        freshState(mac)
         kept.saveAsync(data, mac: mac)
     }
 
@@ -748,6 +760,7 @@ final class AppStore {
         index.clear()
         deltaCursor = nil
         cursorMac = nil
+        stateMac = nil
         supportsDelta = true
         agents = nil
         loaded = false
@@ -864,22 +877,28 @@ final class AppStore {
     /// Words from a notification, to the chat it is about. They wait in the outbox from the first moment, which is on disk
     /// (iOS can end the app while it is still connecting), and go from there like any message that waited.
     private func sayInChat(_ text: String, project: String, task: String?, about payload: Push.Payload) async -> Bool {
+        let mac = payload.mac ?? stateMac
+        stuck = nil
         let raw = OfflineOutboxItem(id: UUID().uuidString, projectId: project, taskId: task, text: text, createdAt: Date().timeIntervalSince1970 * 1000, unplaced: task == nil ? nil : true)
         // In the chat they belong to, where you can see and take back what waits, when the phone knows which that is.
-        let item = place(raw) ?? raw
+        let item = mac == stateMac ? place(raw) ?? raw : raw
         let id = item.id
         ends[id] = .some(nil)
-        enqueueOffline(projectId: item.projectId, taskId: item.taskId, text: item.text, id: id, threadId: item.threadId, groupId: item.groupId, unplaced: item.unplaced == true)
+        enqueueOffline(projectId: item.projectId, taskId: item.taskId, text: item.text, id: id, threadId: item.threadId, groupId: item.groupId, unplaced: item.unplaced == true, mac: mac)
         connect()
         // iOS gives about 30 seconds, and something should be said before they are over.
         let start = Date()
         var next = start
-        while outbox.contains(where: { $0.id == id }) {
+        while let waiting = outbox.first(where: { $0.id == id }) {
             let now = Date()
             if now.timeIntervalSince(start) > (reach == .live ? 25 : 15) { break }
-            if reach == .live, api != nil, !flushingOutbox, now >= next {
-                next = now.addingTimeInterval(5)
-                Task { await flushOutbox() }
+            if reach == .live, api != nil {
+                // The phone talks to your other computer.
+                if !here(waiting) { break }
+                if !flushingOutbox, now >= next {
+                    next = now.addingTimeInterval(5)
+                    Task { await flushOutbox() }
+                }
             }
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -893,9 +912,12 @@ final class AppStore {
             AppDelegate.tell("Couldn't send", why, about: payload, in: place.id)
         case nil:
             // Taken back by you meanwhile, or signed out: nothing waits.
-            guard outbox.contains(where: { $0.id == id }) else { return false }
-            let why = reach == .live ? stuck : nil
-            AppDelegate.tell("Not sent yet", why.map { $0 + " Your words are kept here and go later." } ?? "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload, in: place.id)
+            guard let left = outbox.first(where: { $0.id == id }) else { return false }
+            let name = relay.macs.first { $0.id == left.mac }?.name ?? macName
+            let why = reach != .live ? "Can't reach \(name). Your words are kept here and go when it's back."
+                : !here(left) ? "This is for \(name). Your words are kept here and go when you switch to it."
+                : (stuck.map { $0 + " " } ?? "") + "Your words are kept here and go later."
+            AppDelegate.tell("Not sent yet", why, about: payload, in: place.id)
         }
         return false
     }
@@ -906,14 +928,16 @@ final class AppStore {
     /// Why the last message that waited didn't go, with the Mac there.
     @ObservationIgnored private var stuck: String?
 
-    /// When the Mac last said how things are.
+    /// When the Mac last said how things are, and which computer what is shown came from.
     @ObservationIgnored private var saidAt = Date.distantPast
+    @ObservationIgnored private var stateMac: String?
 
-    /// Asks the Mac for its state. True when it came: what is shown can be from before the app was last put away.
-    private func askState() async -> Bool {
+    /// Asks the Mac for its state. True when it came: what is shown can be from before the app was last put away, or
+    /// from your other computer, which you picked meanwhile.
+    private func askState(_ mac: String) async -> Bool {
         let was = Date()
         await loads.run()
-        return saidAt >= was
+        return saidAt >= was && stateMac == mac && macId == mac
     }
 
     /// Where words said from a notification go: they only know their task, which can be a hidden part of a group's thread
@@ -931,13 +955,15 @@ final class AppStore {
     }
 
     /// The same as it is about to go, asking the Mac when the phone doesn't know. Nil: not known yet, or given back.
-    private func placed(_ item: OfflineOutboxItem) async -> OfflineOutboxItem? {
-        guard item.unplaced == true else { return item }
-        var out = place(item)
+    private func placed(_ waiting: OfflineOutboxItem, _ mac: String) async -> OfflineOutboxItem? {
+        guard waiting.unplaced == true else { return waiting }
+        var item = waiting
+        var out = stateMac == mac ? place(item) : nil
         if out == nil {
-            guard await askState() else { return nil }
-            // You may have taken it out of the outbox meanwhile.
-            guard outbox.contains(where: { $0.id == item.id }) else { return nil }
+            guard await askState(mac) else { return nil }
+            // You may have changed it meanwhile, or taken it out of the outbox.
+            guard let now = outbox.first(where: { $0.id == item.id }) else { return nil }
+            item = now
             out = place(item)
         }
         guard let out else {
@@ -959,24 +985,28 @@ final class AppStore {
         return project(item.projectId) != nil
     }
 
-    /// Whether it is for the computer the phone talks to now.
-    private func here(_ item: OfflineOutboxItem) -> Bool { item.mac == nil || item.mac == macId }
+    /// Whether it is for the computer the phone talks to now, or for none that is still on the account.
+    private func here(_ item: OfflineOutboxItem) -> Bool {
+        guard let its = item.mac, its != macId else { return true }
+        #if DEBUG
+        if MacAPI.fake != nil { return !Self.fakeOthers.contains(its) }
+        #endif
+        return !relay.macs.contains { $0.id == its }
+    }
 
-    /// Its chat is gone, as the Mac has just said: out of the outbox, where it would hold up everything after it. The
-    /// words go in the message box of whose chat it was. With that one gone too, so is where you would have said them.
+    /// Its chat is gone, as the Mac has just said: out of the outbox, and the words go in the message box of whose chat it
+    /// was. With that one gone too they are kept all the same, and said in full.
     private func giveBack(_ item: OfflineOutboxItem) {
         outbox.removeAll { $0.id == item.id }
         saveOutbox()
-        let box: String? = item.groupId.map { group($0) != nil ? "g:" + $0 : nil } ?? (project(item.projectId) != nil ? "p:" + item.projectId : nil)
-        if let box {
-            let left = drafts[box] ?? ""
-            drafts[box] = left.isEmpty ? item.text : item.text + "\n" + left
-        }
-        let words = item.text.count > 40 ? item.text.prefix(40) + "…" : item.text
+        let box = item.groupId.map { "g:" + $0 } ?? "p:" + item.projectId
+        let left = drafts[box] ?? ""
+        drafts[box] = left.isEmpty ? item.text : item.text + "\n" + left
         let who = item.groupId.flatMap { group($0)?.name } ?? project(item.projectId)?.name
-        let why = who.map { "That chat is gone. What you wrote is in \($0)'s message box." } ?? "That chat is gone, so this wasn't sent: “\(words)”"
-        if ends[item.id] != nil { ends[item.id] = .some(.back(why)) }
-        fail(why)
+        let why = who.map { "That chat is gone. What you wrote is in \($0)'s message box." }
+        if ends[item.id] != nil { ends[item.id] = .some(.back(why ?? "That chat is gone, so this wasn't sent: “\(item.text)”")) }
+        let words = item.text.count > 40 ? item.text.prefix(40) + "…" : item.text
+        fail(why ?? "That chat is gone, so this wasn't sent: “\(words)”")
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.
@@ -1085,8 +1115,9 @@ final class AppStore {
     @ObservationIgnored private var sendingKeptForms = false
 
     /// A state fresh from the Mac is in: form answers kept on the phone can be checked against it and go.
-    private func freshState() {
+    private func freshState(_ mac: String) {
         saidAt = Date()
+        stateMac = mac
         guard !FormDrafts.none(place.defaults), !sendingKeptForms else { return }
         Task { await sendKeptForms() }
     }
@@ -1615,10 +1646,10 @@ final class AppStore {
     }
 
     /// `id`: the send's idempotency key when it was already tried, so the Mac takes it once.
-    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString, threadId: String? = nil, groupId: String? = nil, models: [String: ModelPick] = [:], unplaced: Bool = false) {
+    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString, threadId: String? = nil, groupId: String? = nil, models: [String: ModelPick] = [:], unplaced: Bool = false, mac: String? = nil) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !outbox.contains(where: { $0.id == id }) else { return }
-        let item = OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000, threadId: threadId, groupId: groupId, models: models.isEmpty ? nil : models, unplaced: unplaced ? true : nil, mac: macId)
+        let item = OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000, threadId: threadId, groupId: groupId, models: models.isEmpty ? nil : models, unplaced: unplaced ? true : nil, mac: mac ?? stateMac)
         Motion.flows { outbox.append(item) }
         saveOutbox()
     }
@@ -1627,6 +1658,7 @@ final class AppStore {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, let i = outbox.firstIndex(where: { $0.id == id }) else { return }
         outbox[i].text = clean
+        refused.remove(id)
         saveOutbox()
     }
 
@@ -1660,47 +1692,65 @@ final class AppStore {
         return await message(project: p, q.text, files: files)
     }
 
-    /// Sends any messages composed while offline, in order, using each item's UUID as idempotencyKey.
+    /// What the Mac said no to. It stays in its chat, where you can change it or take it back.
+    @ObservationIgnored private var refused: Set<String> = []
+    /// Asked for while one was running: what came since, or another computer's.
+    @ObservationIgnored private var flushAgain = false
+
+    /// Sends what waits for this computer, in order, using each item's UUID as idempotencyKey. Out of reach, everything
+    /// waits. One it says no to keeps what you wrote after it in that chat waiting, and the other chats' go on.
     func flushOutbox() async {
-        guard !flushingOutbox, reach == .live, let api, !outbox.isEmpty else { return }
+        guard !flushingOutbox else { flushAgain = true; return }
+        guard reach == .live, let api, !outbox.isEmpty else { return }
         flushingOutbox = true
-        defer { flushingOutbox = false }
         var rows: [String] = []
-        for waiting in outbox where here(waiting) {
-            guard let item = await placed(waiting) else {
+        var stays: Set<String> = []
+        for id in outbox.map(\.id) {
+            // Looked up again each time: while one goes you can take the next back, change it or pick another computer.
+            guard macId == api.mac else { break }
+            guard let waiting = outbox.first(where: { $0.id == id }), here(waiting) else { continue }
+            guard let item = await placed(waiting, api.mac) else {
                 // Given back, or taken out meanwhile: on to the next. Not known yet: nothing goes before it, or the order changes.
-                if outbox.contains(where: { $0.id == waiting.id }) { break }
+                if outbox.contains(where: { $0.id == id }) { break }
                 continue
             }
+            if stays.contains(item.key) { continue }
             // Its outline fills in: from here on it is a message on its way, like any other.
             var row: String?
             Motion.flows {
-                outboxGoing.insert(item.id)
+                outboxGoing.insert(id)
                 row = beginSending(item.text, files: [], in: item.key)
             }
-            defer { outboxGoing.remove(item.id) }
-            var body: [String: Any] = ["text": item.text, "idempotencyKey": item.id]
+            defer { outboxGoing.remove(id) }
+            var body: [String: Any] = ["text": item.text, "idempotencyKey": id]
             if let models = item.models { body["models"] = models.mapValues(\.json) }
             do {
                 try await api.send(item.call.method, item.call.path, body: body)
-                outbox.removeAll { $0.id == item.id }
+                outbox.removeAll { $0.id == id }
                 saveOutbox()
-                if ends[item.id] != nil { ends[item.id] = .some(.sent) }
+                refused.remove(id)
+                if ends[id] != nil { ends[id] = .some(.sent) }
                 if let row { rows.append(row) }
             } catch {
-                stuck = MacAPI.why(error)
-                // Stop on offline/network error so order is preserved; retry next time the Mac wakes.
+                let why = MacAPI.why(error)
+                stuck = why
                 if let row { Motion.flows { notSent(row) } }
-                // Unless its chat is gone: that one never goes, and everything after it would wait forever.
-                if (error as? APIError)?.status == 404, item.mac != nil, await askState(), !there(item), outbox.contains(where: { $0.id == item.id }) {
-                    giveBack(item)
+                guard let no = error as? APIError, no.refusal else { break }
+                if no.status == 404, await askState(api.mac), !there(item) {
+                    if outbox.contains(where: { $0.id == id }) { giveBack(item) }
                     continue
                 }
-                break
+                stays.insert(item.key)
+                if refused.insert(id).inserted, ends[id] == nil { fail(why + " Your message waits in its chat.") }
             }
         }
         await load()
         sending.removeAll { rows.contains($0.id) }
+        flushingOutbox = false
+        if flushAgain {
+            flushAgain = false
+            await flushOutbox()
+        }
     }
 
     /// Schedules a prompt on the Mac: at a time, after another task finishes, or saved paused.
