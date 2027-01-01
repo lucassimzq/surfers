@@ -211,7 +211,7 @@ export class GroupOrchestrator {
   }
 
   /** You posted in a group: a new thread, sent to the bots you @mentioned, or to the coordinator to plan. */
-  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown): Thread {
+  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown, key?: string): Thread {
     const g = this.group(groupId);
     const files = this.h.files.resolve(g.id, attachments);
     const words = String(text || '').trim() || (files.length ? filesLine(files) : '');
@@ -219,7 +219,7 @@ export class GroupOrchestrator {
     if (!membersOf(g, this.h.data.projects).length) throw new HttpError(400, 'Add a bot to this group first');
     const th: Thread = { id: newId('th'), groupId: g.id, title: threadTitle(words, membersOf(g, this.h.data.projects).map((b) => b.name)), createdAt: Date.now(), lastActivity: Date.now(), lastLine: replyLine(words), seenAt: Date.now(), steps: 0, stepLimit: STEP_LIMIT };
     this.threadList.push(th);
-    this.h.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files) });
+    this.h.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
     this.touchThread(g, th, 'You: ' + words);
     void this.routeOwner(g, th, words + filesNote(files), true, models);
     return th;

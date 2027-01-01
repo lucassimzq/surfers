@@ -365,6 +365,9 @@ final class StateIndex {
         var artifactVersionsById: [String: Int] = [:]
         var openFormProjects = Set<String>()
         var blockedByProject: [String: AgentBlock] = [:]
+        /// What a crew member's own chat waits for you with: open forms by their message, and a block by what it is. Its
+        /// message is a new one each time you write or try again, and it is the same block still.
+        var asksByProject: [String: Set<String>] = [:]
         var appMessagesByProject: [String: [Message]] = [:]
         /// By task id, for every task a message names (TaskMade.artifacts filled in).
         var made: [String: TaskMade] = [:]
@@ -571,9 +574,11 @@ final class StateIndex {
                         }
                         if m.role == "form" && m.form?.status == "open" {
                             f.openFormProjects.insert(m.projectId)
+                            f.asksByProject[m.projectId, default: []].insert(m.id)
                         }
                         if let blk = m.blocked {
                             f.blockedByProject[m.projectId] = blk
+                            f.asksByProject[m.projectId, default: []].insert("blocked:\(blk.agent):\(blk.why):\(blk.why == "error" ? blk.error ?? "" : "")")
                         }
                     }
                 }
@@ -758,7 +763,7 @@ final class StateIndex {
             let needs = !asking.isEmpty || itself
             let listed = plainChat ? 0 : asking.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
             if needs || leadUnread + taskUnread > 0 {
-                catchUp += CatchUp.items(of: p, tasks: pOwnTasks, new: { taskData[$0]?.new ?? 0 }, leadUnread: leadUnread, itself: itself, lastAt: leadMsgs.last?.at ?? p.lastActivity)
+                catchUp += CatchUp.items(of: p, tasks: pOwnTasks, new: { taskData[$0]?.new ?? 0 }, leadUnread: leadUnread, itself: itself, asks: itself ? facts.asksByProject[p.id] ?? [] : [], lastAt: leadMsgs.last?.at ?? p.lastActivity)
             }
             let apps = Apps.of(p.id, in: appMessagesByProject[p.id] ?? [])
             var icons: [String: String] = [:]
@@ -819,7 +824,7 @@ final class StateIndex {
                 let td = threadData[th.id]
                 unread += td?.unread ?? 0
                 let st = Groups.status(th, td?.tasks ?? [])
-                if let item = CatchUp.item(of: th, unread: td?.unread ?? 0, status: st, lastAt: td?.messages.last?.at ?? th.createdAt) { catchUp.append(item) }
+                if let item = CatchUp.item(of: th, tasks: td?.tasks ?? [], unread: td?.unread ?? 0, status: st, lastAt: td?.messages.last?.at ?? th.createdAt) { catchUp.append(item) }
                 if st == "needs" {
                     needs = true
                     asks = asks ?? asked(th.question?.text, or: th.title)

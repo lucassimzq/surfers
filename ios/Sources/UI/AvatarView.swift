@@ -10,9 +10,10 @@ struct AvatarView: View {
     var accessory: String? = nil
     var size: CGFloat = 44
     var blink: Bool = true
+    var asleep = false
 
     var body: some View {
-        CatAvatarView(id: id, accessory: accessory, size: size, blink: blink)
+        CatAvatarView(id: id, accessory: accessory, size: size, blink: blink, asleep: asleep)
     }
 }
 
@@ -21,16 +22,26 @@ struct AvatarView: View {
 struct ProjectAvatar: View {
     let project: Project
     var size: CGFloat = 44
-    /// Kept for callers from when the header's face moved; faces blink naturally now, so it changes nothing.
-    var live = false
     var running = false
+    var asleep = false
 
     var body: some View {
-        AvatarView(id: project.avatarId, accessory: project.avatarAccessoryId, size: size)
+        AvatarView(id: project.avatarId, accessory: project.avatarAccessoryId, size: size, asleep: asleep)
             .overlay(alignment: .bottomTrailing) {
                 if running { RunningDot(size: size) }
             }
     }
+}
+
+/// The face at the top of a chat. It closes its eyes while your computer is asleep. Its own view, so the chat isn't
+/// drawn again for it.
+@MainActor
+struct HeaderCat: View {
+    @Environment(AppStore.self) private var store
+    let project: Project
+    var size: CGFloat = 28
+
+    var body: some View { ProjectAvatar(project: project, size: size, asleep: store.reach == .down) }
 }
 
 /// The green running dot, ringed in the page colour so it looks cut out of the face. Green, never yellow (Needs you).

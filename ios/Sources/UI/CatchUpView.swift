@@ -43,6 +43,8 @@ private struct CatchUpSheet: View {
     @State private var steps = 0
     /// Between two cards, with Reduce Motion.
     @State private var faded = false
+    /// What you had seen as your answer went out. What is asked while it is on its way is not what you answered.
+    @State private var before: CatchUp.Run?
 
     static let end = "end"
     static let corner: CGFloat = 38
@@ -92,7 +94,7 @@ private struct CatchUpSheet: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
         .onAppear { Task { @MainActor in open() } }
-        .onChange(of: store.index.catchUp) { _, now in run.take(now) }
+        .onChange(of: store.index.catchUp) { _, now in took(now) }
         .onChange(of: front, initial: true) { _, id in came(to: id) }
         .task(id: front == Self.end) { if front == Self.end { await finish() } }
         .sensoryFeedback(.selection, trigger: steps)
@@ -134,7 +136,7 @@ private struct CatchUpSheet: View {
 
     private func card(_ item: CatchUp.Item) -> some View {
         CatchUpCard(item: item, opened: run.opened, front: front == item.id, marked: landed, markPlace: { if markPlace == nil { markPlace = $0 } },
-                    leave: { go(to: item) }, done: { done(item) })
+                    leave: { go(to: item) }, started: { before = run }, done: { done(item) })
     }
 
     private func head(ended: Bool) -> some View {
@@ -180,7 +182,7 @@ private struct CatchUpSheet: View {
     @ViewBuilder private func foot(ended: Bool) -> some View {
         if !ended, let item = run.current {
             HStack(alignment: .bottom, spacing: 0) {
-                CatchUpBox(item: item, sent: { if item.kind != .asks { return }; done(item) })
+                CatchUpBox(item: item, started: { before = run }, sent: { if item.kind != .asks { return }; done(item) })
                     .id(item.id)
                 Button(action: next) {
                     CentredSymbol("chevron.right", size: 17, weight: .semibold)
@@ -246,11 +248,24 @@ private struct CatchUpSheet: View {
 
     /// Answered, or sent on its way: the next one comes by itself, unless you have moved on already.
     private func done(_ item: CatchUp.Item) {
-        let at = run.at
+        // The card beside it can be the same chat, and hears of it too.
+        guard run.current?.id == item.id else { return }
+        let (at, was) = (run.at, before ?? run)
+        before = nil
         Task { @MainActor in
             try? await Task.sleep(for: Self.beat)
-            if run.current?.id == item.id { step(from: at) }
+            guard run.current?.id == item.id else { return }
+            // It asks the next thing already: its card shows that one.
+            if let now = store.index.catchUp.first(where: { $0.place == item.place }), !was.knows(now) { return }
+            step(from: at)
         }
+    }
+
+    /// What is new joins at the end. When that is where you are, it comes: nothing that waits for you is left behind.
+    private func took(_ now: [CatchUp.Item]) {
+        run.take(now)
+        guard front == Self.end, !closing, let item = run.current else { return }
+        withAnimation(calm ? Motion.calm : Motion.card) { front = item.id }
     }
 
     /// A card is in front: it counts as seen, as if you had opened its chat.
@@ -259,6 +274,8 @@ private struct CatchUpSheet: View {
         let was = run.at
         run.at = run.items.firstIndex { $0.id == id } ?? run.items.count
         if run.at != was { steps += 1 }
+        // The one in front is being seen, and the one before it may have asked something else since.
+        took(store.index.catchUp)
         guard let item = run.current else { return }
         switch item.place {
         case .task(let id): if let t = store.task(id) { store.seen(task: t) }

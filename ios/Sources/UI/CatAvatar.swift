@@ -8,6 +8,8 @@ struct CatAvatarView: View {
     var accessory: String? = nil
     var size: CGFloat = 44
     var blink: Bool = true
+    /// The computer it lives on is asleep: its eyes are closed, and open again when that wakes.
+    var asleep: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var eyeScaleY: CGFloat = 1
@@ -26,8 +28,10 @@ struct CatAvatarView: View {
         // (Tests/CatShotsTests). CatFace animates the blink by redrawing.
         CatFace(id: id, palette: pal, dark: look == .dark, unit: s, eyeScaleY: eyeScaleY)
         .frame(width: size, height: size)
-        .task(id: "\(id)-\(blink)-\(reduceMotion)") {
-            eyeScaleY = 1
+        .task(id: "\(id)-\(blink)-\(reduceMotion)-\(asleep)") {
+            let open: CGFloat = asleep ? 0.11 : 1
+            if eyeScaleY != open { withAnimation(reduceMotion ? nil : .easeInOut(duration: asleep ? 0.4 : 0.2)) { eyeScaleY = open } }
+            guard !asleep else { return }
             guard blink, !reduceMotion else { return }
             let idx = Avatars.ids.firstIndex(of: id) ?? 0
             let initialDelay = Double((idx * 730 + 900) % 4100) / 1000.0

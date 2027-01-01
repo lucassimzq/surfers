@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-// The Home Screen and Lock Screen widget: how many tasks need you, are working and are ready, as on Home.
+// The Home Screen and Lock Screen widget: how many things need you, and how many tasks are working and ready.
 // It reads the few numbers the app keeps in the shared folder (Glance) and never talks to the Mac itself. The app
 // asks for a redraw when a count changes; iOS decides when that happens, so the widget can be a little behind.
 

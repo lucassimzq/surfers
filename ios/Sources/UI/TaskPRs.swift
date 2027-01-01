@@ -65,12 +65,21 @@ struct PrsPill: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .sheet(isPresented: $open) { PrsSheet(taskId: task.id).onAppear { store.refreshPRs() } }
+            .sheet(isPresented: $open) { PrsSheet(taskId: task.id, only: Self.only(prs, task.worktrees ?? [])).onAppear { store.refreshPRs() } }
         }
     }
 }
 
-/// The list the pill opens: one row per pull request (a tap opens its page), work in no pull request yet, merged ones below a line.
+extension PrsPill {
+    /// The one pull request to open straight away: there is no other, and no changed repo without one.
+    static func only(_ prs: [PullRequest], _ copies: [WorktreeRef]) -> PullRequest? {
+        guard prs.count == 1, let pr = prs.first else { return nil }
+        return copies.contains { $0.merged != true && !($0.changed ?? []).isEmpty && $0.folderName != pr.folderName } ? nil : pr
+    }
+}
+
+/// What the pill opens: the pull request's own page when there is just the one, else a list. One row per pull request
+/// (a tap opens its page), work in no pull request yet, merged ones below a line.
 struct PrsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -80,18 +89,41 @@ struct PrsSheet: View {
     /// A group thread's: every pull request of its bots' hidden tasks.
     var threadId: String? = nil
 
-    init(taskId: String) { self.taskId = taskId }
-    init(threadId: String) {
+    /// Set as it opens, so the page you are reading isn't swapped for a list when a second one is opened.
+    @State private var only: PullRequest?
+
+    init(taskId: String, only: PullRequest? = nil) {
+        self.taskId = taskId
+        _only = State(initialValue: only)
+    }
+
+    init(threadId: String, only: PullRequest? = nil) {
         taskId = ""
         self.threadId = threadId
+        _only = State(initialValue: only)
     }
 
     var body: some View {
+        NavigationStack {
+            if let only {
+                PRDetailView(pr: only).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            } else {
+                list
+            }
+        }
+        .tint(Theme.ink)
+        // "Link copied" over the sheet: the one on the screen underneath is hidden by it.
+        .notices()
+        .presentationDetents(only == nil ? [.medium, .large] : [.large])
+        .presentationBackground(Theme.bg)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var list: some View {
         let prs = threadId.map { store.index.thread($0).prs } ?? store.prs(of: taskId)
         let open = prs.filter(\.isOpen)
         let done = prs.filter { !$0.isOpen }
-        NavigationStack {
-            ScrollView {
+        return ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(open) { row($0) }
                     ForEach(localRepos(prs), id: \.folderName) { localRow($0) }
@@ -108,13 +140,6 @@ struct PrsSheet: View {
             .navigationTitle(prs.isEmpty ? "Changes" : "Pull requests")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .tint(Theme.ink)
-        // "Link copied" over the sheet: the one on the screen underneath is hidden by it.
-        .notices()
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Theme.bg)
-        .presentationDragIndicator(.visible)
     }
 
     /// Repos of this task's copies with changes no open pull request has.
@@ -222,6 +247,9 @@ struct RepoPlan {
     var behind: [ReviewRepo] { mergeable.filter { ($0.behind ?? 0) > 0 } }
 
     var showsPr: Bool { canOpenPr && !mergeable.isEmpty }
+
+    /// One Merge: a repo with an open pull request is merged on that pull request, not here.
+    var mergesHere: Bool { mergeable.contains { repo in !prs.contains { $0.isOpen && $0.folderName == repo.folderName } } }
 
     var mergeTitle: String {
         if !dirty.isEmpty { return "Can't merge here yet" }

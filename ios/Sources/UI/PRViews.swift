@@ -66,6 +66,7 @@ final class Loader<T: Decodable & Sendable> {
 
 struct PRDetailView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     /// The pull request as it was when opened; `pr` follows the Mac's state, so autofix's chip and buttons stay live.
@@ -179,10 +180,15 @@ struct PRDetailView: View {
     private func head(_ d: PrDetails?, base: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(pr.title ?? pr.label).font(.headline).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                PrDot(pr: pr)
-                Text(pr.statusWord).fontWeight(.semibold).foregroundStyle(Theme.pr(pr.tone, words: true))
-                if let b = pr.branch { Text("· \(b) → \(base)").font(.caption.monospaced()).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle) }
+            // One line, or with large text the branch on a line of its own, so neither is squeezed.
+            let big = typeSize.isAccessibilitySize
+            let line = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+            line {
+                HStack(spacing: 6) {
+                    PrDot(pr: pr)
+                    Text(pr.statusWord).fontWeight(.semibold).foregroundStyle(Theme.pr(pr.tone, words: true))
+                }
+                if let b = pr.branch { Text((big ? "" : "· ") + "\(b) → \(base)").font(.caption.monospaced()).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle) }
             }
             .font(.footnote)
             if pr.state == "open", let af = pr.autofix { AutofixChip(autofix: af) }
@@ -287,7 +293,7 @@ struct PRDetailView: View {
         let stage = pr.stage
         return HStack(spacing: 8) {
             if pr.state == "open" {
-                barButton("merge", "Merge", symbol: "arrow.triangle.merge", tint: Theme.add, strong: true) { PRView.Ask.merge(pr) }
+                barButton("merge", "Merge", symbol: "arrow.triangle.merge", strong: true) { PRView.Ask.merge(pr) }
                     .disabled(stage == "fail" || stage == "conflicts" || stage == "draft")
                     .opacity(stage == "fail" || stage == "conflicts" || stage == "draft" ? 0.45 : 1)
             }
@@ -328,10 +334,10 @@ struct PRDetailView: View {
     }
 
     /// One of the bar's buttons that ask the crew: it waits two seconds with Undo, then goes once (TapButton.swift).
-    private func barButton(_ what: String, _ title: String, symbol: String? = nil, tint: Color = Theme.work, strong: Bool = false, send: (@MainActor (String) async -> Bool)? = nil, _ text: @escaping () -> String) -> some View {
+    private func barButton(_ what: String, _ title: String, symbol: String? = nil, strong: Bool = false, send: (@MainActor (String) async -> Bool)? = nil, _ text: @escaping () -> String) -> some View {
         let sending = store.picking(in: "pr:" + pr.id) == what
         let on = store.prAsking(pr, what)
-        return TapButton(chat: "pr:" + pr.id, label: what, radius: 25, height: 50, tap: {
+        return TapButton(chat: "pr:" + pr.id, label: what, radius: Theme.Radius.round, height: 44, tap: {
             let t = store.prTap(pr, what, text())
             store.tap(send.map { Tap(chat: t.chat, key: t.key, label: t.label, stale: t.stale, send: $0) } ?? t)
         }) { look in
@@ -339,10 +345,10 @@ struct PRDetailView: View {
                 if let symbol { Image(systemName: symbol) }
                 Text(sending ? "Sending…" : on ? "Asked the crew" : title)
             }
-            .foregroundStyle(look == .wait ? Theme.ink2 : strong || look == .fill ? Color.white : tint)
+            .foregroundStyle(look == .wait ? Theme.ink2 : strong || look == .fill ? Theme.onInk : Theme.ink)
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background { if look == .wait { Theme.edge } else if strong || look == .fill { tint } else { tint.opacity(0.15) } }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background { look == .wait ? Theme.edge : strong || look == .fill ? Theme.ink : Theme.hover }
             .clipShape(Capsule())
             .contentShape(Capsule())
         }

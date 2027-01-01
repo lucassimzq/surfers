@@ -148,7 +148,7 @@ struct SideView: View {
             } label: {
                 HStack(spacing: style == .classic ? SideLook.bigGap : SideLook.gap) {
                     AppIcon(title: app.title, icon: app.icon, size: SideLook.face - 4).frame(width: SideLook.column(style))
-                    Text(app.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(app.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink).nameLines()
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: SideLook.row)
@@ -468,7 +468,7 @@ private struct SideName: View {
             Text(row.name)
                 .font(bold ? .body.weight(.semibold) : .body.weight(.medium))
                 .foregroundStyle(Theme.ink)
-                .lineLimit(1)
+                .nameLines()
             if row.muted {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: 10, weight: .semibold))
@@ -551,7 +551,7 @@ private struct SideTask: View {
                 Text(title)
                     .font(new > 0 ? .callout.weight(.semibold) : .callout)
                     .foregroundStyle(mine || new > 0 ? Theme.ink : Theme.ink2)
-                    .lineLimit(1)
+                    .nameLines()
                 Spacer(minLength: 0)
                 if new > 0 { UnreadBadge(count: new) }
             }

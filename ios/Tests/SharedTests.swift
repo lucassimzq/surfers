@@ -66,18 +66,34 @@ final class SharedTests: XCTestCase {
     }
 
     func testTheStoreSaysWhoYouCanShareTo() async throws {
-        let store = await start(FakeMac(try fixture()))
+        var state = try fixture()
+        // The chat's own form waits for you: no task asks it, and the yellow mark still counts it.
+        var msgs = try XCTUnwrap(state["messages"] as? [[String: Any]])
+        let i = try XCTUnwrap(msgs.firstIndex { $0["role"] as? String == "form" && $0["taskId"] == nil })
+        var form = try XCTUnwrap(msgs[i]["form"] as? [String: Any])
+        form["status"] = "open"
+        form["sentAt"] = nil
+        msgs[i]["form"] = form
+        state["messages"] = msgs
+        let store = await start(FakeMac(state))
         let g = store.glance()
         XCTAssertEqual(g.rows.map(\.id), store.sideRows.map(\.id), "your order on Home")
         XCTAssertTrue(g.rows.contains { $0.id == bot && !$0.group })
         // Each one's face goes along, for the Share sheet: a real cat id, never empty.
         for row in g.rows { XCTAssertFalse((row.faces ?? []).isEmpty && !row.group, row.name) }
         for id in g.rows.flatMap({ $0.faces ?? [] }) { XCTAssertTrue(Avatars.isFace(id), id) }
-        XCTAssertEqual(g.needs, store.needsYou.count)
+        XCTAssertEqual(g.needs, store.index.catchUp.filter { $0.kind == .asks }.count, "everything the yellow mark stands for")
+        XCTAssertEqual(g.needs, 1, "the chat's own form counts, though no task asks it; a task's question from weeks ago doesn't, as in the sidebar")
         XCTAssertEqual(g.working, store.index.workingCount)
         XCTAssertEqual(g.ready, store.index.readyCount)
         store.saveGlance(to: base)
         XCTAssertEqual(store.lastGlance, g)
+    }
+
+    func testTheWidgetLeadsToCatchUp() throws {
+        XCTAssertTrue(CatchUpLink.opens(try XCTUnwrap(CatchUpLink.url)))
+        XCTAssertFalse(CatchUpLink.opens(try XCTUnwrap(URL(string: "surfers://join?code=abc"))))
+        XCTAssertNil(JoinLink.code(from: try XCTUnwrap(CatchUpLink.url)), "and is no invitation")
     }
 
     // MARK: Shared from another app

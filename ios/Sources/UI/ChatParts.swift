@@ -83,7 +83,9 @@ struct MessageList: View {
     private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
         let open = look.map { ready || primed || $0.rows.count <= 2 } ?? false
-        Group {
+        // One view whichever is in it. As a Group, what a screen puts on the chat (the message box too) was made again
+        // when the messages came: tapped as the chat opened, the box lost its keyboard.
+        ZStack {
             if let look, open { chatBody(look) } else { coming(look) }
         }
         // The shapes of a chat while it is read, and the chat comes through them.
@@ -207,6 +209,9 @@ struct MessageList: View {
             }
             // Open at the latest message, as the Mac does.
             .onAppear {
+                // Drawn, it stays drawn. A chat of one or two messages draws without waiting, and its third one used to
+                // send it back to its shapes for a moment, with a new message box and the keyboard gone.
+                if !ready { ready = true }
                 if firstShown == nil, !messages.isEmpty { firstShown = messages[ChatWindow.split(messages)].id }
                 // Opened from Search: to the message picked, marked for a moment. Otherwise to the latest.
                 if let id = store.focusMessage, let at = messages.firstIndex(where: { $0.id == id }) {
@@ -1525,7 +1530,8 @@ private struct SnippetCard: View {
     }
 }
 
-/// Queued prompts waiting behind a live turn (or paused/scheduled/offline outbox). Hidden when empty.
+/// Queued prompts waiting behind a live turn (or paused or scheduled). Hidden when empty. What waits for the computer to
+/// wake stands in the chat itself (WaitingBubble).
 @MainActor
 struct QueueTray: View {
     @Environment(AppStore.self) private var store
@@ -1537,7 +1543,6 @@ struct QueueTray: View {
     /// While typing: only the counts, one line each, so the chat keeps its room on a small phone.
     var collapsed = false
     @State private var editing: QueuedPrompt?
-    @State private var editingOutbox: OfflineOutboxItem?
     @State private var editDraft = ""
     /// Queued messages with a call on its way (Send now, Run now, Remove), and "resume" for Resume queue: their
     /// buttons wait, so a second tap can't send one twice.
@@ -1555,19 +1560,8 @@ struct QueueTray: View {
         }
     }
 
-    /// Takes a message that waits for the Mac out of the outbox. It was typed, so it isn't thrown away: its words go
-    /// back in the message box when that is empty, else the line at the bottom offers Undo.
-    private func remove(_ item: OfflineOutboxItem) {
-        let at = store.outbox.firstIndex { $0.id == item.id }
-        store.cancelOutbox(item.id)
-        if QueueRemove.backInBox(draft: store.drafts[boxKey], files: 0) {
-            store.drafts[boxKey] = item.text
-        } else {
-            store.say("Removed. It won't be sent.") { store.restoreOutbox(item, at: at) }
-        }
-    }
-
-    /// The same for a message queued on the Mac, once the Mac has taken it out.
+    /// Takes a message out of the Mac's queue. It was typed, so it isn't thrown away: its words go back in the message box
+    /// when that is empty, else the line at the bottom offers Undo.
     private func remove(_ q: QueuedPrompt) {
         run(q.id) {
             guard await store.cancelQueued(q.id) else { return false }
@@ -1595,43 +1589,9 @@ struct QueueTray: View {
 
     var body: some View {
         let items = store.queued(projectId: projectId, taskId: taskId)
-        let offline = store.outboxItems(projectId: projectId, taskId: taskId)
-        if !items.isEmpty || !offline.isEmpty {
+        if !items.isEmpty {
             let paused = items.contains { $0.paused == true || $0.kind == "paused" }
             VStack(alignment: .leading, spacing: 6) {
-                if !offline.isEmpty {
-                    HStack {
-                        Text("Waiting for \(store.macName) to wake · \(offline.count)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Theme.ink2)
-                        Spacer(minLength: 8)
-                    }
-                    if !collapsed { ForEach(offline) { item in
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Theme.ink3)
-                            Button {
-                                editingOutbox = item
-                                editDraft = item.text
-                            } label: {
-                                Text(item.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Edits the message")
-                            Button {
-                                remove(item)
-                            } label: { TrayRemove() }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Remove offline message")
-                        }
-                    } }
-                }
                 if !items.isEmpty {
                     HStack {
                         let scheduled = items.filter { $0.kind == "scheduled" || $0.kind == "after_task" }.count
@@ -1734,29 +1694,6 @@ struct QueueTray: View {
                                 let id = q.id
                                 editing = nil
                                 Task { @MainActor in await store.editQueued(id, text: t) }
-                            }
-                            .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                }
-                .notices()
-                .presentationDetents([.medium])
-                .presentationBackground(Theme.bg)
-            }
-            .sheet(item: $editingOutbox) { item in
-                NavigationStack {
-                    Form {
-                        TextField("Message", text: $editDraft, axis: .vertical)
-                            .lineLimit(3...8)
-                    }
-                    .navigationTitle("Edit offline message")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingOutbox = nil } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Save") {
-                                store.editOutbox(item.id, text: editDraft)
-                                editingOutbox = nil
                             }
                             .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
@@ -2098,6 +2035,8 @@ struct Composer: View {
         }
         // Everything in the box in one movement, however the words changed (typed, sent, a draft put back).
         .animation(calm ? nil : ComposerShape.motion, value: shape)
+        // The bars go back into the microphone though the box keeps its shape under words of two lines.
+        .animation(calm ? nil : ComposerShape.motion, value: talking)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -2190,9 +2129,9 @@ struct Composer: View {
                 HStack(spacing: 0) {
                     if projectId != nil, talk.can {
                         if talking, !talk.held {
-                            TalkControls(box: { talkBox }).transition(.identity)
+                            TalkControls(box: { talkBox }).transition(calm ? .identity : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
                         } else {
-                            TalkButton(box: { talkBox }).transition(.identity)
+                            TalkButton(box: { talkBox }).transition(calm ? .identity : .opacity)
                         }
                     }
                     if showStop, !talking {
@@ -2254,7 +2193,8 @@ struct Composer: View {
                         .transition(.identity)
                     }
                 }
-                if talking { TalkBar().transition(.opacity) }
+                // Out of the microphone, which was beside Send, and back into it.
+                TalkBar(out: talking ? 1 : 0, mic: boxWidth - RoundIcon.target * 2.5)
             }
             .sensoryFeedback(.impact(weight: .light), trigger: talk.turns)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -2517,7 +2457,8 @@ struct SendingWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: store.sending(in: key).count) { old, new in if new > old { more() } }
+            // One that waits for the computer counts too, and is the same one when it goes.
+            .onChange(of: store.sending(in: key).count + store.waiting(in: key).count) { old, new in if new > old { more() } }
             .accessibilityHidden(true)
     }
 }
@@ -2557,6 +2498,85 @@ struct SendingRows: View {
             }
         }
         if store.tapSent.contains(key) { TapStatus(sent: true) }
+        ForEach(store.waiting(in: key)) { WaitingBubble(item: $0).transition(.opacity) }
+    }
+}
+
+/// What you wrote while the computer is asleep, in its place in the chat: your bubble as an outline. It fills in when
+/// the computer wakes and takes it (AppStore.flushOutbox puts a sent message exactly where this stood). A tap changes the
+/// words; holding it takes it back.
+@MainActor
+struct WaitingBubble: View {
+    @Environment(AppStore.self) private var store
+    let item: OfflineOutboxItem
+    @State private var editing = false
+    @State private var draft = ""
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous)
+        Button {
+            draft = item.text
+            editing = true
+        } label: {
+            // The same measures as your bubble (MessageRow), so nothing moves as it fills in.
+            Text(item.text)
+                .font(.callout)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(Theme.ink2)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .overlay { shape.strokeBorder(Theme.ink4, lineWidth: 1) }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Change it", systemImage: "pencil") {
+                draft = item.text
+                editing = true
+            }
+            Button("Copy", systemImage: "doc.on.doc") { store.copy(item.text) }
+            Button("Don\u{2019}t send", systemImage: "xmark", role: .destructive, action: remove)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 44)
+        .accessibilityLabel("Waiting for your \(Desktop.word): \(item.text)")
+        .accessibilityHint("Changes the message")
+        .sheet(isPresented: $editing) { edit }
+    }
+
+    /// It was typed, so it isn't thrown away: its words go back in the message box when that is empty, else the line at
+    /// the bottom offers Undo.
+    private func remove() {
+        let at = store.outbox.firstIndex { $0.id == item.id }
+        store.cancelOutbox(item.id)
+        if QueueRemove.backInBox(draft: store.drafts[item.key], files: 0) {
+            store.drafts[item.key] = item.text
+        } else {
+            store.say("Removed. It won't be sent.") { [store, item] in store.restoreOutbox(item, at: at) }
+        }
+    }
+
+    private var edit: some View {
+        NavigationStack {
+            Form {
+                TextField("Message", text: $draft, axis: .vertical).lineLimit(3...8)
+            }
+            .navigationTitle("Waiting to send")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        store.editOutbox(item.id, text: draft)
+                        editing = false
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .notices()
+        .presentationDetents([.medium])
+        .presentationBackground(Theme.bg)
     }
 }
 

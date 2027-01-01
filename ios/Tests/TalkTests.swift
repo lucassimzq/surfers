@@ -164,6 +164,16 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(t.phase, .off)
     }
 
+    /// The bars stream out of the microphone, and back into it: all on its middle, then each in its own place.
+    func testTheBarsComeOutOfTheMicrophone() {
+        let mic: CGFloat = 270, last = Talk.bars - 1
+        for i in 0...last {
+            XCTAssertEqual(CGFloat(i) * TalkBar.step + 1 + TalkBar.shift(i, out: 0, mic: mic), mic, accuracy: 0.01, "bar \(i) starts in it")
+            XCTAssertEqual(TalkBar.shift(i, out: 1, mic: mic), 0, accuracy: 0.01, "bar \(i) ends in its place")
+        }
+        XCTAssertGreaterThan(TalkBar.way(0, out: 0.4), TalkBar.way(last, out: 0.4), "the far one leads, the near one is last out and first in")
+    }
+
     /// A picture of each state, and the round buttons level with each other. TEST_RUNNER_SURFERS_SHOTS=<folder> keeps them.
     func testTheBoxWhileItListens() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -205,6 +215,7 @@ final class TalkTests: XCTestCase {
             shared.pause()
             try await shot("paused")
             shared.done()
+            try await shot("done")
             shared.allowed = { false }
             shared.start(mine)
             try await shot("not-allowed")

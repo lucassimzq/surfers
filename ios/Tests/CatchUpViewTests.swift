@@ -79,6 +79,47 @@ final class CatchUpViewTests: XCTestCase {
         XCTAssertNil(button("Close", w))
     }
 
+    /// The last one is answered and asks the next thing: it comes back from the end by itself.
+    func testItComesBackFromTheEndForAnotherQuestion() async throws {
+        try XCTSkipUnless(spoken(true), "this iOS has no automation switch for accessibility")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        var state = SideShotsTests.state()
+        state["tasks"] = (state["tasks"] as? [[String: Any]])?.filter { $0["id"] as? String == "t_search" }
+        let mac = FakeMac(state)
+        MacAPI.fake = { m, p, b, t in try await mac.handle(m, p, b, t) }
+        defer { MacAPI.fake = nil }
+        store = AppStore()
+        store.setReachForTests(.live)
+        await store.refresh()
+        let side = Side(recent: ["p_movie"], open: false)
+        side.catchUp(store.index.catchUp.filter { $0.chat == "p_surfers" }, than: nil)
+        let w = UIWindow(windowScene: scene)
+        w.frame = scene.screen.bounds
+        w.rootViewController = UIHostingController(rootView: HomeView(side: side).environment(store))
+        w.makeKeyAndVisible()
+        window = w
+        func ask(_ id: String, _ options: [String]?) {
+            mac.change { s in
+                var tasks = s["tasks"] as? [[String: Any]] ?? []
+                tasks[0]["status"] = options == nil ? "working" : "needs"
+                tasks[0]["question"] = options.map { ["id": id, "kind": "question", "text": "And this?", "options": $0] }
+                s["tasks"] = tasks
+            }
+        }
+        try await until("the question") { self.button("Messages too", w) != nil }
+        XCTAssertTrue(try XCTUnwrap(button("Messages too", w)).accessibilityActivate())
+        try await until("sent") { !mac.called("POST", "/api/tasks/t_search/answer").isEmpty }
+        ask("", nil)
+        await store.refresh()
+        try await until("the end") { self.button("Finish", w) == nil && self.button("Next", w) == nil }
+        ask("q_9", ["Yes please", "Never"])
+        await store.refresh()
+        try await until("the next question") { self.button("Yes please", w) != nil }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertNotNil(side.catching, "it doesn't close with a question in front")
+        XCTAssertNotNil(button("Yes please", w))
+    }
+
     /// The way in: it starts exactly on the button's glass and ends as the sheet, round until it meets the bottom.
     func testItGrowsOutOfTheButton() {
         let sheet = CGRect(x: 0, y: 56, width: 420, height: 856), from = CGRect(x: 32, y: 80, width: 48, height: 20)

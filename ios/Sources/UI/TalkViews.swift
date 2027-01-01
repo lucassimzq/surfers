@@ -57,15 +57,47 @@ struct TalkCancel: View {
     }
 }
 
-/// How loud it is, and for how long. Its own view: only this draws again with every sound.
-struct TalkBar: View {
+/// How loud it is, and for how long. Its own view: only this draws again with every sound. The bars stream out of the
+/// microphone as it starts and go back into it when you stop, the one nearest to it last out and first in.
+///
+/// Always in the box, and nothing at all while they are in the microphone: a value handed down by a transition never
+/// reached them, so they stood in their places from the first frame.
+struct TalkBar: View, Animatable {
+    /// How far they are out of the microphone: 0 all in it, 1 each in its place.
+    var out: Double
+    /// From the bars' left end to the middle of the microphone.
+    var mic: CGFloat = 0
+
+    nonisolated var animatableData: Double {
+        get { out }
+        set { out = newValue }
+    }
+
+    static let step: CGFloat = 4
+
+    /// Where bar `i` is, from its own place, with the bars `out` of the microphone.
+    static func shift(_ i: Int, out: Double, mic: CGFloat) -> CGFloat {
+        (mic - CGFloat(i) * step - 1) * (1 - way(i, out: out))
+    }
+
+    static func way(_ i: Int, out: Double) -> Double {
+        let late = 0.3 * Double(i) / Double(max(1, Talk.bars - 1))
+        return min(1, max(0, (out - late) / 0.7))
+    }
+
     var body: some View {
+        if out > 0.001 { bars }
+    }
+
+    private var bars: some View {
         let talk = Talk.shared
         let on = talk.phase == .on
-        HStack(spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(Array(talk.levels.enumerated()), id: \.offset) { _, v in
+        return HStack(spacing: 10) {
+            HStack(spacing: Self.step - 2) {
+                ForEach(Array(talk.levels.enumerated()), id: \.offset) { i, v in
                     Capsule().frame(width: 2, height: max(2, 20 * CGFloat(v)))
+                        .offset(x: Self.shift(i, out: out, mic: mic))
+                        .opacity(min(1, Self.way(i, out: out) * 5))
                 }
             }
             .frame(height: 20)
@@ -75,6 +107,8 @@ struct TalkBar: View {
             Text(verbatim: String(format: "%d:%02d", talk.seconds / 60, talk.seconds % 60))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.ink2)
+                // Once the bars have gone past it.
+                .opacity(max(0, out * 8 - 7))
                 .accessibilityLabel(talk.phase == .paused ? "Paused" : "Listening")
         }
         .fixedSize()

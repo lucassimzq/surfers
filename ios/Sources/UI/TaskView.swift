@@ -81,14 +81,6 @@ struct TaskView: View {
             },
             footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
-                // The whole title: the pill in the bar only has room for its start.
-                Text(task.title)
-                    .font(.headline)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
                 BriefCard(taskId: task.id, text: task.brief, replied: ends?.replied ?? false)
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
@@ -313,7 +305,7 @@ struct TaskView: View {
                             repoAct("pr", task) { await store.openPullRequest($0) }
                         }
                     }
-                    Button("Merge here", systemImage: "arrow.triangle.merge") { askingMerge = true }
+                    if p.mergesHere { Button("Merge here", systemImage: "arrow.triangle.merge") { askingMerge = true } }
                     if let b = p.behind.first {
                         Button("Update from \(RepoPlan.branchName(b.baseBranch))", systemImage: "arrow.down.circle") { repoUpdate(task) }
                     }
@@ -599,7 +591,7 @@ struct BackToLead: View {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.body.weight(.semibold))
                 // The arrow has air of its own on the right: 4pt less, so the face sits as far from it as from the count.
-                if let project { ProjectAvatar(project: project, size: 24).padding(.leading, -4) }
+                if let project { OpeningCat(face: HeaderCat(project: project, size: 24)).padding(.leading, -4) }
                 // What's new elsewhere in the project, after the face and not on top of it. One mark, so the title
                 // keeps its room: the count, or the yellow dot when nothing is new but another task needs you.
                 if count > 0 { UnreadBadge(count: count) } else if needs { NeedsDot() }

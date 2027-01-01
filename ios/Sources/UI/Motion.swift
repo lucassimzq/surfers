@@ -4,6 +4,9 @@ import SwiftUI
 /// the picture follows; only what changed moves; anything can be caught midway; it plays once. With Reduce Motion each
 /// becomes a short fade.
 enum Motion {
+    /// One thing becoming the next, from code with no view around it (the store).
+    @MainActor static func flows(_ change: () -> Void) { withAnimation(UIAccessibility.isReduceMotionEnabled ? calm : flow, change) }
+
     /// Something answering a finger: a press, a chevron.
     static let tap = Animation.easeOut(duration: 0.14)
     /// Something finding its new place: the highlight, a row, a number.

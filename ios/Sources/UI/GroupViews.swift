@@ -294,9 +294,9 @@ struct GroupPost: View {
                 .foregroundStyle(Theme.onInk)
                 .lineLimit(6)
                 .multilineTextAlignment(.leading)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 10)
-                .background(Theme.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
             // Thread status, count pills and replies docked directly under your bubble with a quiet 2pt right rail (owner's pick, 2026-12-03).
             VStack(alignment: .trailing, spacing: 6) {
                 if let question {

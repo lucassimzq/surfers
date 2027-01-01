@@ -79,7 +79,7 @@ struct ProjectView: View {
                 // The avatar and name in the middle open settings and Memory, as the chat title does on the Mac.
                 ToolbarItem(placement: .principal) {
                     NamePill(title: project.name, spoken: "\(project.name), crew member settings and memory", chat: root ? id : nil) {
-                        ProjectAvatar(project: project, size: 28, live: true)
+                        HeaderCat(project: project)
                     } action: {
                         showSettings = true
                     }

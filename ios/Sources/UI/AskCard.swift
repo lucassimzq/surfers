@@ -51,6 +51,7 @@ struct AskCard: View {
                 self.kept = nil
                 said = nil
                 there = false
+                sending(false)
             }
         }
     }
@@ -126,7 +127,10 @@ struct AskCard: View {
         sending(true)
         withAnimation(calm ? Motion.calm : Motion.flow) { said = words }
         Task { @MainActor in
-            if await go() {
+            let ok = await go()
+            // It asked the next thing before this came back: the card is about that one now.
+            guard kept?.id == q.id else { return }
+            if ok {
                 there = true
                 answered()
             } else {

@@ -369,11 +369,17 @@ struct CodeBlock: View {
     @State private var copied = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(Self.coloured(code, lang: lang)).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
-        }
-        .background(ground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(alignment: .topTrailing) {
+        // Copy has a place of its own beside the code, never over it: long lines scroll under a soft edge before it.
+        HStack(alignment: .top, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(Self.coloured(code, lang: lang)).font(.system(.footnote, design: .monospaced)).padding(12)
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+                }
+            }
             Button {
                 UIPasteboard.general.string = code
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -399,6 +405,7 @@ struct CodeBlock: View {
             .accessibilityLabel(copied ? "Copied" : "Copy code")
             .animation(.easeOut(duration: 0.15), value: copied)
         }
+        .background(ground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 }
 

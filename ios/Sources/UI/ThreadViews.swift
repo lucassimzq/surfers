@@ -831,11 +831,13 @@ struct ThreadPills: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
             }
+            // The pills' shadow falls below the row; clipped, it ended in a hard line over the message box.
+            .scrollClipDisabled()
             .sheet(item: $sheet) { which in
                 switch which {
                 case .apps: GroupAppsSheet(group: group).notices()
                 case .artifacts: ThreadArtifactsSheet(made: made).notices()
-                case .prs: PrsSheet(threadId: thread.id)
+                case .prs: PrsSheet(threadId: thread.id, only: prs.count == 1 ? prs.first : nil)
                 case .progress: ThreadProgressSheet(threadId: thread.id).notices()
                 }
             }
