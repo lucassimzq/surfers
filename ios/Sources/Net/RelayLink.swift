@@ -638,8 +638,10 @@ final class RelayLink {
 
     /// Another account is in front: not connected, and not connecting again, until `wake`.
     private(set) var resting = false
-    /// Nothing asked of the computer is waiting for its answer.
-    var idle: Bool { pending.isEmpty }
+    /// Calls to the computer that haven't ended, from the moment they are made: a big one is sealed first.
+    @ObservationIgnored private var callsOut = 0
+    /// Nothing asked of the computer is on its way or waiting for its answer.
+    var idle: Bool { callsOut == 0 }
 
     func rest() {
         guard !resting else { return }
@@ -882,6 +884,8 @@ final class RelayLink {
             req["body"] = body.map { $0.base64EncodedString() } ?? NSNull()
             return try RelayCrypto.sendMessages(key, req, from: me, to: mac, id: id)
         }
+        callsOut += 1
+        defer { callsOut -= 1 }
         // A big body (an attached file) is encoded, sealed and split off the main thread, as big answers are opened.
         let msgs = (body?.count ?? 0) > RelayCrypto.bigBody ? try await Task.detached(priority: .userInitiated, operation: make).value : try make()
         let slow = timeout > Self.pingEvery

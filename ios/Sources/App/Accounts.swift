@@ -178,6 +178,10 @@ final class Accounts {
 
     private func join(_ store: AppStore) {
         store.accountChanged = { [weak self] in self?.changed($0) }
+        store.elsewhere = { [weak self, weak store] notice in
+            guard let self, let store, self.front !== store else { return }
+            self.front.say(Notice(text: [self.said(store.place.id), notice.text].compactMap { $0 }.joined(separator: ": "), kind: .error))
+        }
         store.otherPhones = { [weak self, weak store] in
             guard let self, let store else { return [] }
             return self.list.filter { $0.id != store.place.id }.compactMap { self.stores[$0.id]?.relay.deviceId }.sorted()

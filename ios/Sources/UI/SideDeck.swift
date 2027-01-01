@@ -41,7 +41,7 @@ final class Side {
         guard !new.isEmpty, catching == nil else { return }
         Keyboard.close()
         catchingFrom = spot
-        catching = CatchUp.Run(new, opened: TaskSections.ms())
+        catching = CatchUp.Run(new, opened: TaskSections.ms(), left: items.filter { $0.chat == chat })
         open = false
     }
 

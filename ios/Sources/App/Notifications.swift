@@ -172,12 +172,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// Signed out: nothing from that Mac should stay on the lock screen. Another account's notifications do.
     static func clearAll(of account: String) {
         let center = UNUserNotificationCenter.current()
-        guard PushSecrets.places.count > 1 else {
-            center.removeAllDeliveredNotifications()
-            center.setBadgeCount(0)
-            return
-        }
-        center.setBadgeCount(PushSecrets.badge(after: 0, account))
+        if let badge = PushSecrets.badge(without: account) { center.setBadgeCount(badge) }
+        guard PushSecrets.places != [account] else { return center.removeAllDeliveredNotifications() }
         Task {
             let ids = await center.deliveredNotifications()
                 .filter { ($0.request.content.userInfo[Push.accountKey] as? String ?? "") == account }

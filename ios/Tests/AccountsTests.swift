@@ -176,6 +176,58 @@ final class AccountsTests: XCTestCase {
         XCTAssertFalse(accounts.front.signedIn)
     }
 
+    /// A suggestion waits two seconds with Undo. Going to the other account in that time sends it, and the connection
+    /// stays until it got there.
+    func testWhatYouJustTappedStillGoes() async throws {
+        let accounts = try two()
+        let work = accounts.front
+        var go: CheckedContinuation<Bool, Never>?
+        work.tap(Tap(chat: "p:p1", key: "k", label: "Take screenshots") { _ in await withCheckedContinuation { go = $0 } })
+        accounts.go(to: "homebb")
+        XCTAssertFalse(work.relay.resting)
+        for _ in 0..<100 where go == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertFalse(work.relay.resting, "still on its way")
+        // It didn't get there, and you are told where you are now.
+        work.fail("Can't reach Studio Mac")
+        XCTAssertNil(work.shown)
+        XCTAssertEqual(accounts.front.shown?.text, "Work: Can't reach Studio Mac")
+        XCTAssertEqual(accounts.front.shown?.kind, .error)
+        try XCTUnwrap(go).resume(returning: false)
+        for _ in 0..<100 where !work.relay.resting { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(work.relay.resting)
+    }
+
+    /// "Your answers go when Studio Mac is back", whichever account you are in by then.
+    func testAnswersThatWaitKeepTheConnection() throws {
+        let accounts = try two()
+        let work = accounts.front
+        let d = work.place.defaults
+        FormDrafts.set("f1", FormDrafts.Kept(draft: [:], step: 0, send: true), d)
+        accounts.go(to: "homebb")
+        XCTAssertFalse(work.relay.resting)
+        accounts.go(to: "workaa")
+        // Half filled in, it waits for you and not for the computer.
+        FormDrafts.set("f1", FormDrafts.Kept(draft: [:], step: 0), d)
+        accounts.go(to: "homebb")
+        XCTAssertTrue(work.relay.resting)
+        accounts.go(to: "workaa")
+        _ = work.liveCache.enqueue(projectId: "p1", payload: ["op": "set"])
+        accounts.go(to: "homebb")
+        XCTAssertFalse(work.relay.resting, "a change in an App waits too")
+    }
+
+    /// You added an account you were signed in to already: it goes again, and your notifications and badge stay.
+    func testOneThatNeverJoinedTakesNothingWithIt() {
+        XCTAssertEqual(PushSecrets.badge(without: ""), 0, "the only one")
+        XCTAssertNil(PushSecrets.badge(without: "again1"))
+        PushSecrets.places = ["workaa", "homebb"]
+        PushSecrets.note(badge: 3, "workaa")
+        PushSecrets.note(badge: 2, "homebb")
+        XCTAssertNil(PushSecrets.badge(without: "again1"))
+        XCTAssertEqual(PushSecrets.badge(without: "homebb"), 3)
+    }
+
     /// Refused, or the wrong address: you wanted this account, so its sign-in comes back, with the other one behind it.
     func testStartingOverStaysOnTheAccountYouWereAdding() async throws {
         let accounts = try two()

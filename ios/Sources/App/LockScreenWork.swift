@@ -70,10 +70,11 @@ final class LockScreenWork {
 
     /// Every new state from the Mac, while you are in the app: what has ended has been seen.
     func settle(_ store: AppStore) {
-        guard showing, store.loaded, store.reach == .live, UIApplication.shared.applicationState == .active else { return }
+        // Another account can be asked for its state out of sight. What shows is the one in front's.
+        guard showing, store.place.id == AccountPlace.front.id, store.loaded, store.reach == .live, UIApplication.shared.applicationState == .active else { return }
         var left = false
         for a in Shown.activities where Self.of(store.place.id, a) {
-            if store.lockWork(a.attributes.key) == nil { end(a) } else { left = true }
+            if store.lockWork(a.attributes.key, since: a.attributes.since.timeIntervalSince1970 * 1000 - 1) == nil { end(a) } else { left = true }
         }
         if !left {
             showing = false
@@ -83,8 +84,10 @@ final class LockScreenWork {
 
     /// Signed out, or another computer: nothing of that one stays.
     func clear(_ account: String) {
-        can = false
-        showing = false
+        if account == AccountPlace.front.id {
+            can = false
+            showing = false
+        }
         for a in Shown.activities where Self.of(account, a) { end(a) }
     }
 

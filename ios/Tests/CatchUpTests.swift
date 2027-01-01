@@ -52,6 +52,7 @@ final class CatchUpTests: XCTestCase {
         XCTAssertNil(CatchUp.item(of: th, unread: 0, status: "working", lastAt: 9))
         XCTAssertEqual(CatchUp.item(of: th, unread: 2, status: "working", lastAt: 9)?.kind, .said)
         XCTAssertEqual(CatchUp.item(of: th, unread: 0, status: "needs", lastAt: 9)?.kind, .asks)
+        XCTAssertEqual(CatchUp.item(of: th, tasks: [(try? job("a", "needs", more: question)), (try? job("b", "working"))].compactMap { $0 }, unread: 0, status: "needs", lastAt: 9)?.asks, ["q"])
     }
 
     /// The number beside the two lines is how many cards there are to go through, without the chat you are in.
@@ -103,6 +104,32 @@ final class CatchUpTests: XCTestCase {
         run.at = 3
         XCTAssertTrue(run.ended)
         XCTAssertNil(run.current)
+    }
+
+    /// Allow, and the next permission is asked for right away: "That's everything" would leave it waiting.
+    func testSomethingElseAskedComesOnceMore() {
+        func asks(_ id: String, _ q: String, at: Double = 10) -> CatchUp.Item { .init(place: .task(id), kind: .asks, chat: "dev", at: at, since: 0, asks: [q]) }
+        func reply(_ id: String) -> CatchUp.Item { .init(place: .task(id), kind: .said, chat: "dev", at: 5, since: 0) }
+        var run = CatchUp.Run([asks("a", "q1"), reply("b")], opened: 100, left: [asks("here", "q0")])
+        run.take([asks("a", "q1"), reply("b"), asks("here", "q0")])
+        XCTAssertEqual(run.items.map(\.id), ["t:a", "t:b"], "what the chat you are in asked is known")
+        // Asked while it is in front: its card shows it.
+        run.take([asks("a", "q2"), reply("b")])
+        XCTAssertEqual(run.items.count, 2)
+        run.at = 1
+        // Passed over and still waiting: you know.
+        run.take([asks("a", "q2")])
+        XCTAssertEqual(run.items.count, 2)
+        // Something else, though its last words are older than this run. And one that starts to ask only now.
+        run.take([asks("a", "q3"), asks("c", "q9")])
+        XCTAssertEqual(run.items.map(\.id), ["t:a", "t:b", "t:a#1", "t:c"])
+        run.take([asks("a", "q4"), asks("c", "q9")])
+        XCTAssertEqual(run.items.count, 4, "still to come: its card will have what it asks by then")
+        XCTAssertEqual(run.items[2].place.key, "t:a", "the same chat and draft")
+        run.at = 4
+        XCTAssertTrue(run.ended)
+        run.take([asks("here", "q5")])
+        XCTAssertEqual(run.current?.place.key, "t:here")
     }
 
     func testTheIndexHasThemInOrder() throws {

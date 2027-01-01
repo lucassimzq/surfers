@@ -65,6 +65,8 @@ final class AppStore {
     }
 
     func say(_ notice: Notice?) {
+        // Something you sent just before going to your other account didn't get there: said where you are now.
+        if resting, let notice, notice.kind == .error { return elsewhere(notice) }
         shown = notice
         guard let notice else { return }
         if notice.kind == .error { UINotificationFeedbackGenerator().notificationOccurred(.error) }
@@ -145,6 +147,8 @@ final class AppStore {
 
     /// Another account of this phone is in front (Accounts): this one is out of sight and asks its computer for nothing.
     private(set) var resting = false
+    /// Says a failure in the account in front.
+    @ObservationIgnored var elsewhere: (Notice) -> Void = { _ in }
     /// Signed in, signed out, or its name became known: the list of accounts follows.
     @ObservationIgnored var accountChanged: (AppStore) -> Void = { _ in }
     /// This same iPhone's device ids on its other accounts, which keep getting notifications beside this one.
@@ -173,7 +177,7 @@ final class AppStore {
             // Not connected: asked again once it is (relayChanged).
             guard let self, let api = self.api, self.reach == .live else { return [] }
             let got = try await api.watchLive(key)
-            if !self.resting { LockScreenWork.shared.can = got.work }
+            if self.place.id == AccountPlace.front.id { LockScreenWork.shared.can = got.work }
             return got.now
         }
         if asleep {
@@ -213,7 +217,7 @@ final class AppStore {
         Task { [weak self] in
             while let self, self.resting {
                 if self.nothingOnItsWay { return self.relay.rest() }
-                try? await Task.sleep(for: self.outbox.isEmpty ? .milliseconds(300) : .seconds(2))
+                try? await Task.sleep(for: self.somethingWaits ? .seconds(2) : .milliseconds(300))
             }
         }
     }
@@ -228,13 +232,34 @@ final class AppStore {
         // A relay from before two accounts sends only to the one that registered last: the one you are in.
         pushSentTo = nil
         if !loaded, relay.signedIn, let mac = relay.mac?.id { startFromKept(mac: mac) }
+        // It may have been asked for while this was out of sight (sendWaiting). That isn't how things are now.
+        if loaded, keptAt == nil { keptAt = Date().timeIntervalSince1970 * 1000 }
         relay.wake()
         relayChanged()
         Task { await checkPrimer() }
     }
 
     private var nothingOnItsWay: Bool {
-        relay.idle && outbox.isEmpty && !flushingOutbox && !sendingShared && !sendingKeptForms
+        relay.idle && sending.isEmpty && picks.isEmpty && !somethingWaits && !flushingOutbox && !sendingShared && !sendingKeptForms && !sendingWaiting
+    }
+
+    /// Something of yours waits for this computer to wake: messages, answers to a form, changes in an App.
+    private var somethingWaits: Bool { !outbox.isEmpty || formsWait || !liveCache.queued().isEmpty }
+    private var formsWait: Bool { !FormDrafts.none(place.defaults) && FormDrafts.all(place.defaults).values.contains { $0.send } }
+
+    @ObservationIgnored private var sendingWaiting = false
+
+    /// The computer is back while another account is in front: what waited for it goes.
+    private func sendWaiting() async {
+        guard !sendingWaiting else { return }
+        sendingWaiting = true
+        defer { sendingWaiting = false }
+        await flushOutbox()
+        await flushOfflineDataQueue()
+        // Answers are checked against the computer's own state first, which is asked for only then.
+        guard formsWait else { return }
+        await loads.run()
+        await sendKeptForms()
     }
 
     /// Set while the kept state (with its delta cursor) is being read at launch: the first fetch waits for it.
@@ -365,7 +390,7 @@ final class AppStore {
             // Out of sight, only what waited for this computer goes.
             guard relay.macOnline else { return }
             reach = .live
-            Task { await flushOutbox() }
+            Task { await sendWaiting() }
             return
         }
         // Push tokens go to the relay, so register as soon as we're signed in and connected (even if the Mac is asleep).
@@ -829,35 +854,79 @@ final class AppStore {
         }
     }
 
+    /// The Mac's own state is in, not the copy kept on the phone.
+    private var fresh: Bool { loaded && keptAt == nil }
+
     /// Words from a notification, to the chat it is about, the same way the app sends them. With the Mac out of reach
     /// they are kept like any message, and the notification says so.
     private func sayInChat(_ text: String, project: String, task: String?, about payload: Push.Payload) async -> Bool {
         let api = await waitUntilLive()
-        let sent: Bool
+        func known() -> Bool { task.map { self.task($0) != nil } ?? (self.project(project) != nil) }
+        // Just opened, the connection is there before the state is. A task newer than what this phone kept could be part
+        // of a group's thread, and words sent to it directly would show nowhere.
+        let end = Date().addingTimeInterval(10)
+        while api != nil, !known(), !fresh, Date() < end { try? await Task.sleep(for: .milliseconds(200)) }
+        var box = "p:" + project
+        var sent: Bool
+        var waits = api == nil
         if let task, let t = self.task(task), let p = self.project(t.projectId) {
             if let id = t.threadId, let th = thread(id) {
+                box = "th:" + id
                 sent = await reply(in: th, Groups.stepMessage(p.name, text))
             } else if CrewChat.plainTask(t, p) {
                 sent = await message(project: p, text)
             } else {
+                box = "t:" + task
                 sent = await message(task: t, text)
             }
         } else if task == nil, let p = self.project(project) {
             sent = await message(project: p, text)
-        } else {
-            // Not in what this phone knows yet: the Mac does.
+        } else if api != nil, fresh {
+            // The Mac doesn't know it either: it says why.
             let path = task.map { "/api/tasks/\($0)/messages" } ?? "/api/projects/\(project)/messages"
-            sent = await remote({ try await $0.send("POST", path, body: ["text": text]) }) == nil
+            let why = await remote { try await $0.send("POST", path, body: ["text": text]) }
+            notice = why
+            sent = why == nil
+        } else {
+            let id = UUID().uuidString
+            enqueueOffline(projectId: project, taskId: task, text: text, id: id, unplaced: task != nil)
+            await flushOutbox()
+            waits = outbox.contains { $0.id == id }
+            sent = true
         }
-        if sent, api != nil { return true }
+        if sent, !waits { return true }
         if sent {
             AppDelegate.tell("Not sent yet", "Can't reach \(macName). Your words are kept here and go when it's back.", about: payload, in: place.id)
         } else {
-            let why = notice ?? "Open the app to try again."
+            let why = notice ?? "Something went wrong."
             notice = nil
-            AppDelegate.tell("Couldn't send", why, about: payload, in: place.id)
+            // There is no box to give them back to, so they wait in the chat's own.
+            let left = drafts[box] ?? ""
+            drafts[box] = left.isEmpty ? text : text + "\n" + left
+            AppDelegate.tell("Couldn't send", why + " Your words are in the chat's message box.", about: payload, in: place.id)
         }
         return false
+    }
+
+    /// Words that waited for a task this phone didn't know (sayInChat), now that the Mac's state says where it belongs.
+    private func placed(_ item: OfflineOutboxItem) async -> OfflineOutboxItem {
+        guard item.unplaced == true else { return item }
+        if !fresh { await loads.run() }
+        guard fresh else { return item }
+        var out = item
+        out.unplaced = nil
+        if let t = item.taskId.flatMap({ task($0) }), let p = project(t.projectId) {
+            if let id = t.threadId, let th = thread(id) {
+                out = OfflineOutboxItem(id: item.id, projectId: th.groupId, text: Groups.stepMessage(p.name, item.text), createdAt: item.createdAt, threadId: th.id, groupId: th.groupId)
+            } else if CrewChat.plainTask(t, p) {
+                out.taskId = nil
+            }
+        }
+        if let i = outbox.firstIndex(where: { $0.id == item.id }) {
+            outbox[i] = out
+            saveOutbox()
+        }
+        return out
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.
@@ -1489,10 +1558,10 @@ final class AppStore {
     }
 
     /// `id`: the send's idempotency key when it was already tried, so the Mac takes it once.
-    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString, threadId: String? = nil, groupId: String? = nil, models: [String: ModelPick] = [:]) {
+    func enqueueOffline(projectId: String, taskId: String?, text: String, id: String = UUID().uuidString, threadId: String? = nil, groupId: String? = nil, models: [String: ModelPick] = [:], unplaced: Bool = false) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !outbox.contains(where: { $0.id == id }) else { return }
-        let item = OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000, threadId: threadId, groupId: groupId, models: models.isEmpty ? nil : models)
+        let item = OfflineOutboxItem(id: id, projectId: projectId, taskId: taskId, text: clean, createdAt: Date().timeIntervalSince1970 * 1000, threadId: threadId, groupId: groupId, models: models.isEmpty ? nil : models, unplaced: unplaced ? true : nil)
         Motion.flows { outbox.append(item) }
         saveOutbox()
     }
@@ -1540,7 +1609,10 @@ final class AppStore {
         flushingOutbox = true
         defer { flushingOutbox = false }
         var rows: [String] = []
-        for item in outbox {
+        for waiting in outbox {
+            let item = await placed(waiting)
+            // Where it goes isn't known yet: nothing goes before it is, or the order would change.
+            guard item.unplaced != true else { break }
             // Its outline fills in: from here on it is a message on its way, like any other.
             var row: String?
             Motion.flows {

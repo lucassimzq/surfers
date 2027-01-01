@@ -126,6 +126,31 @@ final class LockWorkTests: XCTestCase {
         XCTAssertEqual(s.workToShow?.key, "task:t1")
     }
 
+    /// The crew member answered and went on with it as a task: that is what you wait for. Another task of its isn't.
+    func testWorkItStartedForYouCounts() {
+        let asked: [String: Any] = ["id": "m0", "projectId": "shop", "role": "user", "text": "Fix the basket", "at": 150]
+        let s = store(tasks: [task("t1", at: 100), task("t2", at: 200)], messages: [asked, message("m2", task: "t2", run: run(["done", "live", "todo"]))])
+        s.onScreen = "p:trips"
+        s.lastAsked = "lead:shop"
+        XCTAssertEqual(s.workToShow?.key, "task:t2")
+        XCTAssertNil(store(tasks: [task("t1", at: 100)], messages: [asked]).lockWork("lead:shop"))
+    }
+
+    /// On the Lock Screen as the crew member, it stays there for as long as the Mac says so (workLook).
+    func testWhatIsThereStaysWhileItGoesOn() {
+        XCTAssertNotNil(store(busy: ["shop"]).lockWork("lead:shop", since: 150))
+        let going = store(tasks: [task("t2", at: 200)], messages: [message("m2", task: "t2", run: run(["done", "live", "todo"]))])
+        XCTAssertEqual(going.lockWork("lead:shop", since: 150)?.now, .init(step: 2, of: 3))
+        XCTAssertEqual(going.lockWork("lead:shop", since: 150)?.key, "lead:shop")
+        XCTAssertEqual(store(tasks: [task("t2", status: "needs", at: 200)]).lockWork("lead:shop", since: 150)?.now, .init(state: "needs"))
+        XCTAssertNil(store(tasks: [task("t1", at: 100)]).lockWork("lead:shop", since: 150), "from before")
+        XCTAssertNil(store(tasks: [task("t2", status: "ready", at: 200)]).lockWork("lead:shop", since: 150))
+        // It asks you something itself. What it asked before this work isn't about it.
+        func choice(at: Double) -> [[String: Any]] { [["id": "m3", "projectId": "shop", "role": "assistant", "text": "> [!CHOOSE] Which one?\n> - Blue\n> - Green", "at": at]] }
+        XCTAssertEqual(store(messages: choice(at: 300)).lockWork("lead:shop", since: 150)?.now, .init(state: "needs"))
+        XCTAssertNil(store(messages: choice(at: 100)).lockWork("lead:shop", since: 150))
+    }
+
     func testAThreadShowsItsPlan() {
         let thread: [String: Any] = ["id": "th1", "groupId": "g1", "title": "What will Kyoto cost?", "createdAt": 1, "lastActivity": 5]
         let s = store(tasks: [task("t1", project: "trips", thread: "th1")], messages: [message("m1", project: "trips", task: "t1", run: run(["done", "live", "todo"]))], threads: [thread])

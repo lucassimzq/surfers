@@ -358,6 +358,14 @@ enum PushSecrets {
         return all.reduce(0) { $0 + badge($1) }
     }
 
+    /// The badge once this account is signed out. Nil: it was never one of this phone's accounts, as when you add one you
+    /// are signed in to already, so nothing changes.
+    static func badge(without place: String) -> Int? {
+        let all = places
+        guard all.contains(place) else { return nil }
+        return all.count > 1 ? badge(after: 0, place) : 0
+    }
+
     static func savePeers(deviceId: String?, peers: [String: String], _ place: String = "") {
         guard let deviceId, !deviceId.isEmpty else { return clearPeers(place) }
         guard let data = try? JSONEncoder().encode(Push.Peers(deviceId: deviceId, peers: peers)),
