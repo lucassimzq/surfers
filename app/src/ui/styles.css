@@ -195,34 +195,28 @@ section:hover > .side-h > .side-h-keys { opacity: 1; }
 .prow-name { flex: 0 1 auto; min-width: 0; font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { color: var(--ink); font-weight: 500; }
 .prow input.rename { margin: -1px -5px; font-size: 14px; font-weight: 500; }
-/* Classic (Settings, General; owner's pick 2027-01-01): few rows, big and far apart. A 40px face, the name, and under it
-   the chat's last words on one soft line. Everything keeps three lines of its own: faces and your own face centre 40px
-   from the window's edge, names start at 76px, and marks and New centre 30px from the sidebar's right edge. What is left
-   out stands behind a quiet line, and unfolds as Compact's rows on those same lines. */
+/* Classic (Settings, General; owner's picks 2027-01-01): everyone in one list, pins on top. A 36px face, the name, and
+   under it the chat's last words on one soft line. A name is grey until its chat is the open one or has something for
+   you, so those stand out in a full list. Three lines down the whole sidebar: faces and your own face centre 34px from
+   the window's edge, names start at 64px, and marks and New centre 26px from the sidebar's right edge, as in Compact. */
 .side.classic .side-scroll { padding-top: 12px; padding-bottom: 20px; }
-.side.classic .side-scroll section + section { margin-top: 28px; }
-.side.classic .prow { padding: 0 13px 0 12px; gap: 16px; }
-.side.classic .prow-av { width: 40px; }
-.prow.big { height: 64px; border-radius: 18px; }
-.prow.big .prow-av { height: 40px; }
-.plist:has(> .side-item > .pgroup > .big) { gap: 8px; }
+.side.classic .prow-av { width: 36px; }
+.prow.big { height: 56px; border-radius: 14px; }
+.prow.big .prow-av { height: 36px; }
+.plist:has(> .side-item > .pgroup > .big) { gap: 2px; }
 .prow-w { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .prow-n { min-width: 0; display: flex; align-items: center; gap: 12px; }
-.prow.big .prow-name { font-size: 15px; line-height: 22px; color: var(--ink); }
+.prow.big .prow-name { font-size: 15px; line-height: 22px; }
 .prow-says { overflow: hidden; white-space: nowrap; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .prow-says.long { mask-image: linear-gradient(to right, var(--mask) calc(100% - 40px), transparent); }
-.prow.has-new .prow-says { color: var(--ink2); }
 .prow.big input.rename { font-size: 15px; }
 /* With nothing at its end, the words have the whole row. */
 .prow.big:not(:hover) .prow-end:not(:has(.row-mark)) { display: none; }
-.side.classic .more { padding-left: 68px; }
+.side.classic .more { padding-left: 56px; }
 .more .prow-name { color: var(--ink3); }
 .more:hover .prow-name { color: var(--ink); }
-.side.classic .side-foot { padding-bottom: 8px; }
-.side.classic .side-foot-wrap { padding: 0 12px; }
-.side.classic .me-btn { padding-left: 16px; gap: 16px; }
-.side.classic .me-t { margin-left: 8px; }
-.side.classic .side-empty { padding-left: 12px; }
+.side.classic .me-btn { padding-left: 14px; }
+.side.classic .me-t { margin-left: 6px; }
 /* The muted mark sits right after the name. */
 .prow-pin { flex: none; margin-left: -4px; color: var(--ink3); }
 .prow-end { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }

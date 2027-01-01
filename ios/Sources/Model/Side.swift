@@ -99,7 +99,7 @@ enum SideList {
     /// …and never more than this many just because they moved today, so a busy day stays a short list.
     static let most = 6
 
-    /// Classic's list (owner's pick 2027-01-01; the Mac's is classicList in app/src/shared/side.ts, keep in step): your
+    /// Classic's list (owner's pick 2027-01-01; the Mac's Classic has everyone in the list instead, see DESIGN.md): your
     /// pins, then the latest chats, as big rows; everything else behind one line, and the Apps behind another. A chat
     /// with something for you always shows, and so does the open one, unless the rest is out: then it stays where you
     /// tapped it.

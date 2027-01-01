@@ -15,7 +15,7 @@ import { Badge, Icon, NeedMark, RowPin, when } from './ui';
 export const SIDE_FACE = 24;
 
 /** The face on Classic's big rows. */
-export const BIG_FACE = 40;
+export const BIG_FACE = 36;
 
 /** What pointing at a row says: its last words. */
 export const rowTip = (line: string) => clip(line, 160);
@@ -78,7 +78,7 @@ export function RowWords({ name, says }: { name: ReactNode; says: string }) {
   );
 }
 
-/** Classic's quiet line for what it leaves out ("10 more", "4 Apps"). A press unfolds it right there. */
+/** Classic's quiet line for the Apps ("4 Apps"). A press unfolds them right there. */
 export function MoreRow({ label, open, onToggle }: { label: string; open: boolean; onToggle: () => void }) {
   return (
     <button type="button" className="prow more" data-press data-list-item aria-expanded={open} onClick={onToggle}>

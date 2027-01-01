@@ -163,7 +163,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
             ))}
           </div>
         </SetRow>
-        <SetRow title="Sidebar" info="Classic shows your pins and latest chats with their last words, and keeps the rest one press away. Compact shows every chat on one line.">
+        <SetRow title="Sidebar" info="Classic shows every chat with its last words, your pins on top. Compact shows every chat on one line, in sections.">
           <div className="set-seg set-theme" role="radiogroup" aria-label="Sidebar">
             {LOOKS.map((l) => (
               <button key={l.id} type="button" role="radio" aria-checked={look === l.id} aria-selected={look === l.id} onClick={() => setSideLook(l.id)}>

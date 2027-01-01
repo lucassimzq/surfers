@@ -16,7 +16,7 @@ import { Badge, Icon, NeedMark } from './ui';
 import { BIG_FACE, MoreRow, NeedsBelow, RowEnd, RowWords, SIDE_FACE, SideHead, rowTip, rowWhen } from './side-list';
 import { useSideLook } from './side-look';
 import { MENU_EVENT } from './menu-bar';
-import { allApps, classicList, foldedRaw, foldedSections, lastWords, sideSections, type SideItem, type SideLook, type SideSection } from '../shared/side';
+import { allApps, foldedRaw, foldedSections, lastWords, sideSections, type SideItem, type SideLook, type SideSection } from '../shared/side';
 import { appOwner, type BotApp } from '../shared/apps';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, editNext, useMinute } from './views';
@@ -150,7 +150,7 @@ const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 // empty strip).
 const SIDE_MIN_W = 272;
 /** What it opens at until you drag it. Classic's rows have a line of words, so they get a little more. */
-const SIDE_DEFAULT_W: Record<SideLook, number> = { classic: 304, compact: SIDE_MIN_W };
+const SIDE_DEFAULT_W: Record<SideLook, number> = { classic: 280, compact: SIDE_MIN_W };
 const SIDE_MAX_W = 404;
 // Dragging the sidebar narrower than this closes it.
 const SIDE_SNAP_CLOSE = 190;
@@ -172,7 +172,6 @@ interface Place {
   column: Column;
   groupPanelOpen: boolean;
   shut: SideSection[];
-  moreOut: boolean;
   memOpen: string;
   skillOpen: string;
   newSince: { pid: string; at: number } | null;
@@ -268,8 +267,6 @@ export function App() {
     setShut(next);
     keep(SECTIONS_KEY, foldedRaw(next));
   };
-  // Classic: whether what stands behind "10 more" is out. Every start begins with the short list.
-  const [moreOut, setMoreOut] = useState(false);
   const [sideSnapZone, setSideSnapZone] = useState(false);
   useEffect(() => {
     remember(SIDE_W_KEY, sideOwnW ? String(sideOwnW) : null);
@@ -558,7 +555,6 @@ export function App() {
         setColumn((c) => back?.column || (c.details || c.peek ? { ...c, details: false, peek: false } : c));
         setGroupPanelOpen(!!back?.groupPanelOpen);
         setShut(back ? back.shut : foldedSections(nextId ? null : recall(SECTIONS_KEY)));
-        setMoreOut(!!back?.moreOut);
         setNewSince(back ? back.newSince : null);
         setMemWant((w) => (back?.view === 'memory' && back.memOpen ? { id: back.memOpen, n: (w?.n || 0) + 1 } : undefined));
         setSkillWant((w) => (back?.view === 'skills' && back.skillOpen ? { id: back.skillOpen, n: (w?.n || 0) + 1 } : undefined));
@@ -1118,7 +1114,7 @@ export function App() {
   // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
   useMinute();
 
-  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, moreOut, memOpen, skillOpen, newSince, art: null };
+  placeNow.current = { profile: activeRemoteId, pid, gid, threadId, taskId, view, taskComputerFor, browser, column, groupPanelOpen, shut, memOpen, skillOpen, newSince, art: null };
 
   if (!token) {
     return (
@@ -1452,15 +1448,9 @@ export function App() {
     return { needs: out.some(itemNeeds), fresh: out.reduce((n, y) => n + itemNew(y), 0) };
   };
   const classic = look === 'classic';
-  const short = classicList(sideItems, {
-    waits: (x) => itemNeeds(x) || itemNew(x) > 0 || marked((x.p || x.g)!, false),
-    open: group ? group.id : project?.id,
-    unfolded: moreOut,
-    now: Date.now(),
-  });
   // What the keys step through, and everything that can wait on you, both in the order it is drawn.
-  const listItems = classic ? [...short.pinned, ...short.latest, ...(moreOut ? short.more : [])] : [...pinnedItems, ...shownIn('crews'), ...shownIn('projects')];
-  const everyItem = classic ? [...short.pinned, ...short.latest, ...short.more] : [...pinnedItems, ...bySection.crews, ...bySection.projects];
+  const listItems = classic ? sideItems : [...pinnedItems, ...shownIn('crews'), ...shownIn('projects')];
+  const everyItem = classic ? sideItems : [...pinnedItems, ...bySection.crews, ...bySection.projects];
   const apps = perList(appMessages(snapNow.messages), 'allApps', () => allApps(appMessages(snapNow.messages)));
   // An App opens in its owner's chat, so what you ask to change goes to whoever made it.
   const openApp = (a: BotApp) => {
@@ -1524,7 +1514,6 @@ export function App() {
     ) : x.p ? (
       row(x.p, big)
     ) : null;
-  const bigRow = (x: SideItem) => sideRow(x, true);
   // What + adds, for the whole list or one section of it. Crew you hid, or who are only in a group, are offered too.
   const newMenu = (x?: 'crews' | 'projects'): MenuItem[] => {
     const again = (s: 'crews' | 'projects'): MenuItem[] =>
@@ -1576,22 +1565,15 @@ export function App() {
   );
   const sideClassic = (
     <>
-      {short.pinned.length > 0 && (
-        <section data-section="pinned" aria-label="Pinned">
-          <LatestList items={short.pinned} row={bigRow} />
+      {sideItems.length > 0 && (
+        <section data-section="chats" aria-label="Chats">
+          <LatestList items={sideItems} row={(x) => sideRow(x, true)} />
         </section>
       )}
-      {short.latest.length > 0 && (
-        <section data-section="latest" aria-label="Latest">
-          <LatestList items={short.latest} row={bigRow} />
-        </section>
-      )}
-      {(short.more.length > 0 || apps.length > 0) && (
-        <section data-section="more" aria-label="More">
-          {short.more.length > 0 && <MoreRow label={moreOut ? 'Fewer' : `${short.more.length} more`} open={moreOut} onToggle={() => setMoreOut(!moreOut)} />}
-          {moreOut && <LatestList items={short.more} row={(x) => sideRow(x)} />}
-          {apps.length > 0 && <MoreRow label={shut.includes('apps') ? (apps.length === 1 ? '1 App' : `${apps.length} Apps`) : 'Hide Apps'} open={!shut.includes('apps')} onToggle={() => foldSection('apps')} />}
-          {apps.length > 0 && appRows}
+      {apps.length > 0 && (
+        <section data-section="apps" aria-label="Apps">
+          <MoreRow label={shut.includes('apps') ? (apps.length === 1 ? '1 App' : `${apps.length} Apps`) : 'Hide Apps'} open={!shut.includes('apps')} onToggle={() => foldSection('apps')} />
+          {appRows}
         </section>
       )}
       {emptySide}
