@@ -7,21 +7,26 @@ import XCTest
 final class AccountsTests: XCTestCase {
     private let defaults = UserDefaults(suiteName: "accounts-tests")!
     private var made: [String] = []
-    private var relay: String?
+
+    /// Nobody answers there: signed in, and never through to a real relay. For the whole class: a store can outlive its
+    /// test for a moment, and a real relay's "signed out" then took the next test's account with it.
+    nonisolated(unsafe) private static var relay: String?
+    override class func setUp() {
+        relay = UserDefaults.standard.string(forKey: "relayURL")
+        UserDefaults.standard.set("http://127.0.0.1:9", forKey: "relayURL")
+    }
+
+    override class func tearDown() { UserDefaults.standard.set(relay, forKey: "relayURL") }
 
     override func setUp() async throws {
         defaults.removePersistentDomain(forName: "accounts-tests")
         Keychain.fake = [:]
-        // Nobody answers there: signed in, and never through to a real relay.
-        relay = UserDefaults.standard.string(forKey: "relayURL")
-        UserDefaults.standard.set("http://127.0.0.1:9", forKey: "relayURL")
     }
 
     override func tearDown() async throws {
         for id in made {
             AccountPlace(id).erase()
         }
-        UserDefaults.standard.set(relay, forKey: "relayURL")
         Keychain.fake = nil
         AccountPlace.front = .first
         GlanceAccounts.save([])

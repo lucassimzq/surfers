@@ -35,6 +35,11 @@ struct LockWork: Equatable {
     }
 }
 
+private extension AgentTask {
+    /// It waits on you. One you stopped yourself has that status too, and is over (workLook).
+    var waitsOnYou: Bool { status == "needs" && !(question?.kind == "error" && question?.text == "You stopped this task.") }
+}
+
 extension AppStore {
     /// The work to show when you leave the app: what the chat in front waits for, or the chat you wrote in last.
     var workToShow: LockWork? {
@@ -67,7 +72,7 @@ extension AppStore {
             guard let t = task(id), let p = project(t.projectId) else { return nil }
             // A crew member with no repo is one conversation: its tasks have no names anyone has seen.
             if CrewChat.plainTask(t, p) { return lockWork("lead:" + p.id, since: since) }
-            guard t.status == "needs" || t.status == "working" || t.busy || t.appStep != nil else { return nil }
+            guard t.waitsOnYou || t.status == "working" || t.busy || t.appStep != nil else { return nil }
             let run = LockWork.running(index.chat("t:" + id).messages)
             return LockWork(key: key, title: t.title, crew: p.name, face: p.avatarId, since: run?.startedAt ?? t.createdAt,
                             now: t.status == "needs" ? .init(state: "needs") : LockWork.state(run))
@@ -97,7 +102,7 @@ extension AppStore {
                 guard let asked = chat.last(where: { $0.role == "user" })?.at, let t = tasks.last(where: { $0.status == "working" && $0.createdAt >= asked }), !CrewChat.plainTask(t, p) else { return nil }
                 return lockWork("task:" + t.id)
             }
-            let asks = LockWork.asks(chat, since: since) || tasks.contains { $0.status == "needs" && ($0.createdAt >= since || (CrewChat.plainTask($0, p) && $0.updatedAt >= since)) }
+            let asks = LockWork.asks(chat, since: since) || tasks.contains { $0.waitsOnYou && ($0.createdAt >= since || (CrewChat.plainTask($0, p) && $0.updatedAt >= since)) }
             if asks { return LockWork(key: key, title: p.name, face: p.avatarId, since: since, now: .init(state: "needs")) }
             guard let t = own ?? tasks.last(where: { ($0.status == "working" || $0.busy || $0.appStep != nil) && $0.createdAt >= since }) else { return nil }
             return look(LockWork.running(index.chat("t:" + t.id).messages), at: t.createdAt)
