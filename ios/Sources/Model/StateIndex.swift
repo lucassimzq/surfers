@@ -578,7 +578,7 @@ final class StateIndex {
                         }
                         if let blk = m.blocked {
                             f.blockedByProject[m.projectId] = blk
-                            f.asksByProject[m.projectId, default: []].insert("blocked:\(blk.agent):\(blk.why)")
+                            f.asksByProject[m.projectId, default: []].insert("blocked:\(blk.agent):\(blk.why):\(blk.why == "error" ? blk.error ?? "" : "")")
                         }
                     }
                 }
