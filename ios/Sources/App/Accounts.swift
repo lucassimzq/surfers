@@ -180,7 +180,7 @@ final class Accounts {
         store.accountChanged = { [weak self] in self?.changed($0) }
         store.elsewhere = { [weak self, weak store] notice in
             guard let self, let store, self.front !== store else { return }
-            self.front.say(Notice(text: [self.said(store.place.id), notice.text].compactMap { $0 }.joined(separator: ": "), kind: .error))
+            self.front.say(Notice(text: [self.said(store.place.id), notice.text].compactMap { $0 }.joined(separator: ": "), kind: .error, copy: notice.copy))
         }
         store.otherPhones = { [weak self, weak store] in
             guard let self, let store else { return [] }
