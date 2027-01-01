@@ -82,7 +82,7 @@ export class SdkEngine implements Engine {
           const out = await t.run(args);
           if (typeof out === 'string') return { content: [{ type: 'text' as const, text: out }] };
           return { content: [{ type: 'text' as const, text: out.text }, ...(out.image ? [{ type: 'image' as const, data: out.image, mimeType: out.mime || 'image/jpeg' }] : [])] };
-        }),
+        }, t.atHand ? { alwaysLoad: true } : undefined),
       ),
     });
     // What the folder it starts in may set (never its settings file), and the app's rules, asked first in every mode.

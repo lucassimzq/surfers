@@ -23,6 +23,8 @@ export interface ToolSpec {
   shape: ZodRawShape;
   /** Text, or text with a screenshot (JPEG, base64) for tools that look at a screen. */
   run(args: any): Promise<string | { text: string; image?: string; mime?: string }>;
+  /** Claude Code looks most tools up before it first uses them. This one it has at hand from the start. */
+  atHand?: boolean;
 }
 
 export type Permission = { allow: true } | { allow: false; message: string };
@@ -138,6 +140,8 @@ export interface SaidMidTurn {
   /** The app's id for it (onHeard says it back). */
   id: string;
   text: string;
+  /** Only a word from the app: it waits for the step the AI is in, and never moves a command aside. */
+  quiet?: boolean;
   files?: AttachedFile[];
 }
 
@@ -208,11 +212,32 @@ export class AgentRouter implements Engine {
 }
 
 /**
+ * Claude 5.5 and 5.6 models give back what they write to you before a tool call, when it is longer than a sentence or
+ * two, as a thinking block of its own: after the block with the reasoning, right before the call (Anthropic's docs,
+ * "progress updates"). Taken for thinking, it never reached the chat, and that was most answers to a question asked in
+ * the middle of work. So the second of two thinking blocks in a row that a tool call follows is a text. One alone can
+ * be either, and stays thinking: for those there is tell_owner (orchestrator.ts).
+ */
+const lastBlock = new WeakMap<TurnRequest, { id?: string; thinking: boolean; held?: string }>();
+/** What stands in such a block when the reply was cut off. */
+const CUT_OFF = 'This part of the response was interrupted before it finished.';
+
+function settleHeld(req: TurnRequest) {
+  const b = lastBlock.get(req);
+  if (!b?.held) return;
+  const words = b.held;
+  b.held = undefined;
+  if (words !== CUT_OFF) req.onThinking?.(words);
+}
+
+/**
  * Passes one Claude Code message (the same shape from the Agent SDK and from `claude -p --output-format stream-json`)
  * on to the turn: replies, summarized thinking and one plain step per tool call. Subagents' messages are skipped.
  */
 export function forwardMessage(m: any, req: TurnRequest) {
   req.onActivity?.();
+  // Anything but the next block of the same reply: what was held back was thinking after all.
+  if (m?.type === 'result' || (m?.type === 'assistant' && !m.parent_tool_use_id && m.message?.id !== lastBlock.get(req)?.id)) settleHeld(req);
   if (m?.type === 'result') {
     const total = totalsOf(m);
     if (total) req.onTokens?.(typeof m.session_id === 'string' ? m.session_id : undefined, total);
@@ -240,9 +265,26 @@ export function forwardMessage(m: any, req: TurnRequest) {
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
   const context = contextOf(m.message?.usage);
   if (context) req.onContext?.(context);
+  // Claude Code sends each block of a reply as a message of its own, with the reply's id.
+  const id = m.message?.id;
   for (const block of (m.message?.content || []) as any[]) {
+    const before = lastBlock.get(req);
+    if (block.type === 'thinking') {
+      const words = typeof block.thinking === 'string' ? block.thinking.trim() : '';
+      // The second thinking block in a row may be words for you: what comes next tells.
+      const second = !!id && before?.id === id && before?.thinking;
+      settleHeld(req);
+      if (words && !second) req.onThinking?.(block.thinking);
+      lastBlock.set(req, { id, thinking: true, ...(words && second ? { held: words } : {}) });
+      continue;
+    }
+    if (block.type === 'tool_use' && before?.held && before.held !== CUT_OFF) {
+      const words = before.held;
+      before.held = undefined;
+      req.onText(words);
+    } else settleHeld(req);
+    lastBlock.set(req, { id, thinking: false });
     if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) req.onText(block.text);
-    if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) req.onThinking?.(block.thinking);
     if (block.type === 'tool_use') {
       req.onToolUse?.(block.name, block.input || {});
       const s = stepFor(block.name, block.input || {});
@@ -273,6 +315,8 @@ export function stepFor(name: string, input: Record<string, any>): string | null
   switch (ownToolName(name)) {
     case 'set_plan':
     case 'update_checklist':
+    // Its words show in the chat themselves.
+    case 'tell_owner':
     // Memory looks after itself: a note saved or removed is no step, and shows on the Memory screen only.
     case 'remember':
     case 'forget':
@@ -1242,7 +1286,9 @@ async function fakeLongCheck(req: TurnRequest, sessionId: string): Promise<TurnR
         moved = true;
         if (m.id) req.onHeard?.(m.id);
         await wait(300);
-        if (m.id) await say(req, 'It covers the unit tests. The check keeps running while we talk.');
+        const tell = req.tools.find((t) => t.name === 'tell_owner');
+        if (m.id && /\bprogress\b/i.test(m.text.split('\n').pop() || '') && tell) await tell.run({ text: 'The change is built. The unit tests are running now, and after them only the summary is left.' });
+        else if (m.id) await say(req, 'It covers the unit tests. The check keeps running while we talk.');
       });
       return true;
     },

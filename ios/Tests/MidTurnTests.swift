@@ -10,7 +10,8 @@ final class MidTurnTests: XCTestCase {
         XCTAssertEqual(MidTurn.waitLine("sent", at: 0, agent: nil, now: 4000), "Claude reads this after its current step")
         XCTAssertEqual(MidTurn.waitLine("sent", at: 0, agent: "antigravity", now: 4000), "Antigravity reads this once its command steps aside, about 10s")
         XCTAssertEqual(MidTurn.waitLine("held", at: 0, agent: "codex", now: 4000), "ChatGPT reads this when it finishes what it’s doing")
-        XCTAssertNil(MidTurn.waitLine("read", at: 0, agent: "claude", now: 9000))
+        XCTAssertNil(MidTurn.waitLine("read", at: 0, agent: "claude", now: 9000), "it may be answering")
+        XCTAssertEqual(MidTurn.waitLine("read", at: 0, agent: "claude", now: 16000), "Claude has read this, no answer yet")
         XCTAssertNil(MidTurn.waitLine(nil, at: 0, agent: "claude", now: 9000), "an older Mac says nothing")
     }
 
