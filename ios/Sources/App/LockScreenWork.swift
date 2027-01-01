@@ -35,13 +35,13 @@ final class LockScreenWork {
         guard can, store.reach == .live, let work = store.workToShow, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let content = ActivityContent(state: work.now, staleDate: Date().addingTimeInterval(Self.quietAfter))
         let all = Shown.activities
-        if let same = all.first(where: { $0.attributes.key == work.key && $0.activityState == .active }) {
+        if let same = all.first(where: { $0.attributes.key == work.key && Self.of(store.place.id, $0) && $0.activityState == .active }) {
             Task { await same.update(content) }
             return
         }
         for other in all { end(other) }
         let what = WorkActivity(key: work.key, title: quiet ? "Surfers" : work.title, crew: quiet ? "" : work.crew, face: work.face,
-                                since: Date(timeIntervalSince1970: work.since / 1000), desktop: Desktop.word)
+                                since: Date(timeIntervalSince1970: work.since / 1000), desktop: Desktop.word, account: store.place.id.isEmpty ? nil : store.place.id)
         guard let new = try? Shown.request(attributes: what, content: content, pushType: .token) else { return }
         showing = true
         time = MoreTime()
@@ -59,7 +59,8 @@ final class LockScreenWork {
         let all = Shown.activities
         // Over, and seen: you are in the app now.
         for a in all where a.activityState == .ended || a.content.state.over { end(a) }
-        let going = Shown.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+        // Another account's stays as it is: its own computer moves it along.
+        let going = Shown.activities.filter { Self.of(store.place.id, $0) && ($0.activityState == .active || $0.activityState == .stale) }
         // From a run of the app before this one: iOS may have given it a new token since.
         for a in going where following[a.id] == nil { follow(a, store) }
         if showing, going.isEmpty { stopped(store) }
@@ -71,7 +72,7 @@ final class LockScreenWork {
     func settle(_ store: AppStore) {
         guard showing, store.loaded, store.reach == .live, UIApplication.shared.applicationState == .active else { return }
         var left = false
-        for a in Shown.activities {
+        for a in Shown.activities where Self.of(store.place.id, a) {
             if store.lockWork(a.attributes.key) == nil { end(a) } else { left = true }
         }
         if !left {
@@ -81,11 +82,20 @@ final class LockScreenWork {
     }
 
     /// Signed out, or another computer: nothing of that one stays.
-    func clear() {
+    func clear(_ account: String) {
         can = false
         showing = false
-        for a in Shown.activities { end(a) }
+        for a in Shown.activities where Self.of(account, a) { end(a) }
     }
+
+    /// Another account came in front: whether its computer and relay can is asked again, and its own work is followed.
+    func changed(to store: AppStore) {
+        can = false
+        showing = false
+        back(store)
+    }
+
+    private static func of(_ account: String, _ a: Shown) -> Bool { (a.attributes.account ?? "") == account }
 
     private func end(_ a: Shown) {
         following.removeValue(forKey: a.id)?.cancel()

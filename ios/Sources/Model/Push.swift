@@ -24,6 +24,14 @@ enum Push {
         (d[key] as? [String: Any]) ?? (d[legacyKey] as? [String: Any])
     }
 
+    /// Whose notification it is (AccountPlace), written beside our part by the extension once it is open. Missing: it has
+    /// not been opened yet, or there was one account.
+    static let accountKey = "account"
+
+    static func account(_ userInfo: [AnyHashable: Any]) -> String? {
+        (userInfo[accountKey] as? String) ?? PushSecrets.load(for: userInfo)?.place
+    }
+
     /// The device an "Allow this Mac?" notification is about (surfers.allow), or nil for any other notification.
     static func allowDevice(_ userInfo: [AnyHashable: Any]) -> String? {
         guard let id = part(userInfo)?["allow"] as? String, !id.isEmpty else { return nil }
@@ -312,23 +320,71 @@ enum PushSecrets {
     static let service = "com.heysurfers.ios.relay"
     private static let keyAccount = "key"
     private static let peersAccount = "push-peers"
+    private static let placesAccount = "accounts"
+    private static let badgeAccount = "badge"
 
-    static func savePeers(deviceId: String?, peers: [String: String]) {
-        guard let deviceId, !deviceId.isEmpty else { return clearPeers() }
+    /// What an account (AccountPlace) calls something here. The first one's names are the ones from before there could be two.
+    static func name(_ base: String, _ place: String) -> String { place.isEmpty ? base : base + "." + place }
+
+    /// The accounts on this phone, for the extension, which has nothing but the Keychain to ask.
+    static var places: [String] {
+        get {
+            guard let text = Keychain.read(service: service, account: placesAccount),
+                  let list = try? JSONDecoder().decode([String].self, from: Data(text.utf8)), !list.isEmpty else { return [""] }
+            return list
+        }
+        set {
+            guard newValue != places else { return }
+            guard newValue != [""], let data = try? JSONEncoder().encode(newValue) else { return Keychain.delete(service: service, account: placesAccount) }
+            Keychain.write(String(decoding: data, as: UTF8.self), service: service, account: placesAccount)
+        }
+    }
+
+    /// How many things need you in one account, as its computer last said. The app's badge is all of them together.
+    static func badge(_ place: String) -> Int {
+        Keychain.read(service: service, account: name(badgeAccount, place)).flatMap(Int.init) ?? 0
+    }
+
+    static func note(badge n: Int, _ place: String) {
+        guard n != badge(place) else { return }
+        if n > 0 { Keychain.write(String(n), service: service, account: name(badgeAccount, place)) } else { Keychain.delete(service: service, account: name(badgeAccount, place)) }
+    }
+
+    /// The badge for the app, once this account says `n`. With one account it is simply that.
+    static func badge(after n: Int, _ place: String) -> Int {
+        let all = places
+        guard all.count > 1 else { return n }
+        note(badge: n, place)
+        return all.reduce(0) { $0 + badge($1) }
+    }
+
+    static func savePeers(deviceId: String?, peers: [String: String], _ place: String = "") {
+        guard let deviceId, !deviceId.isEmpty else { return clearPeers(place) }
         guard let data = try? JSONEncoder().encode(Push.Peers(deviceId: deviceId, peers: peers)),
               let text = String(data: data, encoding: .utf8) else { return }
-        Keychain.write(text, service: service, account: peersAccount)
+        Keychain.write(text, service: service, account: name(peersAccount, place))
     }
 
-    static func clearPeers() {
-        Keychain.delete(service: service, account: peersAccount)
+    static func clearPeers(_ place: String = "") {
+        Keychain.delete(service: service, account: name(peersAccount, place))
     }
 
-    static func load() -> (key: Curve25519.KeyAgreement.PrivateKey, peers: Push.Peers)? {
-        guard let k = Keychain.read(service: service, account: keyAccount),
+    typealias Creds = (key: Curve25519.KeyAgreement.PrivateKey, peers: Push.Peers)
+
+    /// What opens this notification, and whose it is: the account that knows the device it came from.
+    static func load(for userInfo: [AnyHashable: Any]) -> (place: String, creds: Creds)? {
+        guard let from = Push.Envelope(userInfo)?.from else { return nil }
+        for place in places {
+            if let creds = load(place), creds.peers.peers[from] != nil { return (place, creds) }
+        }
+        return nil
+    }
+
+    static func load(_ place: String = "") -> Creds? {
+        guard let k = Keychain.read(service: service, account: name(keyAccount, place)),
               let raw = B64URL.decode(k),
               let priv = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw),
-              let pText = Keychain.read(service: service, account: peersAccount),
+              let pText = Keychain.read(service: service, account: name(peersAccount, place)),
               let peers = try? JSONDecoder().decode(Push.Peers.self, from: Data(pText.utf8)) else { return nil }
         return (priv, peers)
     }

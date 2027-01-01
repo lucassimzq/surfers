@@ -26,8 +26,12 @@ final class Side {
     /// Open and at rest: only then do rows glide. What moved while it was closed is just where it is now.
     var settled = false
 
-    init(recent: [String] = RecentChats.load(), open: Bool = false) {
-        self.recent = recent
+    /// Where the chats you were in are kept: each account has its own (AccountPlace).
+    @ObservationIgnored private let place: AccountPlace
+
+    init(recent: [String]? = nil, open: Bool = false, place: AccountPlace = .first) {
+        self.place = place
+        self.recent = recent ?? RecentChats.load(place.defaults)
         self.open = open
     }
 
@@ -45,7 +49,7 @@ final class Side {
         let next = RecentChats.add(id, to: recent)
         guard next != recent else { return }
         recent = next
-        RecentChats.save(next)
+        RecentChats.save(next, place.defaults)
     }
 }
 

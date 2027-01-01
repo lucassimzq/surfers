@@ -51,6 +51,26 @@ describe('signing up for notifications', () => {
     expect(after.devices.every((d) => d.push === false)).toBe(true);
   });
 
+  it('keeps a phone signed up on two accounts only when it says so', async () => {
+    const work = await signIn('push-work@example.com', 'iphone');
+    const home = await signIn('push-home@example.com', 'iphone');
+    const old = await signIn('push-old@example.com', 'iphone');
+    const token = 'ef'.repeat(32);
+    const put = (who: string, also?: unknown) => call('/v1/push', { method: 'PUT', body: JSON.stringify({ token, environment: 'sandbox', ...(also === undefined ? {} : { also }) }) }, who);
+    const on = async (who: string) => ((await (await call('/v1/me', {}, who)).json()) as { devices: { push: boolean }[] }).devices[0]!.push;
+    expect((await put(old.token)).status).toBe(204);
+    expect((await put(work.token)).status).toBe(204);
+    expect([await on(old.token), await on(work.token)]).toEqual([false, true]);
+    // The same phone, now on a second account as well. An account it says nothing of is one it left.
+    expect((await put(old.token, [work.device.id])).status).toBe(204);
+    expect((await put(home.token, [work.device.id])).status).toBe(204);
+    expect([await on(old.token), await on(work.token), await on(home.token)]).toEqual([false, true, true]);
+    // Left out again: signed out there.
+    expect((await put(home.token)).status).toBe(204);
+    expect([await on(work.token), await on(home.token)]).toEqual([false, true]);
+    for (const bad of ['d_1', [1], ["d' OR 1=1"], Array(9).fill('d_1')]) expect((await put(home.token, bad)).status).toBe(400);
+  });
+
   it('says so when the relay has no APNs key', async () => {
     const mac = await signIn('push-nokey@example.com', 'mac');
     const res = await call('/v1/push/send', { method: 'POST', body: JSON.stringify({ to: mac.device.id, type: 'alert', id: 'p1', sealed: SEALED, badge: 1 }) }, mac.token);

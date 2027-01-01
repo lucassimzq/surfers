@@ -13,10 +13,13 @@ final class NotificationService: UNNotificationServiceExtension {
             return contentHandler(request.content)
         }
         bestAttemptContent = content
-        guard let creds = PushSecrets.load(),
+        // Whichever account on this phone knows the computer it came from.
+        guard let (account, creds) = PushSecrets.load(for: content.userInfo),
               let opened = Push.openAlert(content.userInfo, key: creds.key, peers: creds.peers) else {
             return deliver(content)
         }
+        if let badge = content.badge { content.badge = NSNumber(value: PushSecrets.badge(after: badge.intValue, account)) }
+        content.userInfo[Push.accountKey] = account
         content.title = opened.title
         content.body = opened.body
         if !opened.threadId.isEmpty { content.threadIdentifier = opened.threadId }

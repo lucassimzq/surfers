@@ -46,6 +46,8 @@ struct WorkActivity: ActivityAttributes, Hashable {
     let since: Date
     /// "Mac", "PC" or "computer".
     let desktop: String
+    /// Whose work it is, when that isn't this phone's first account (AccountPlace).
+    var account: String?
 
     /// "Garden shop, step 2 of 3". `stale`: nothing was heard from the computer for a long time.
     func line(_ now: ContentState, stale: Bool = false) -> String {
@@ -72,9 +74,14 @@ struct WorkActivity: ActivityAttributes, Hashable {
 
 /// Where a tap on it goes: the chat it is about.
 enum WorkLink {
-    static func url(_ key: String) -> URL? {
+    static func url(_ key: String, account: String? = nil) -> URL? {
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
-        return parts.count == 2 ? URL(string: "surfers://work/\(parts[0])/\(parts[1])") : nil
+        return parts.count == 2 ? URL(string: "surfers://work/\(parts[0])/\(parts[1])" + (account.map { "?in=" + $0 } ?? "")) : nil
+    }
+
+    /// The account it names, or the first one. Only an account already on this phone opens (Accounts).
+    static func account(_ url: URL) -> String {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "in" }?.value ?? ""
     }
 
     /// The chat's key again, or nil for any other link. Ids only: the link can come from outside the app.

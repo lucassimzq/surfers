@@ -91,7 +91,7 @@ final class RelayLink {
     private(set) var deviceId: String?
     private(set) var devices: [RelayDevice] = [] {
         // Which system your computer runs, for "your Mac" or "your PC" in every sentence (Desktop).
-        didSet { Desktop.note(os: mac?.osVersion) }
+        didSet { Desktop.note(os: mac?.osVersion, in: place.defaults) }
     }
     /// The key each device was first seen with, by device id (firstKeys).
     private var known: [String: String] = [:]
@@ -118,12 +118,12 @@ final class RelayLink {
         return devices.filter { d in d.approved && d.id != deviceId && (d.letInAt ?? 0) > since && !mine.contains(d.id) }
     }
     /// Those you said are yours ("It's mine"), so they're not asked about again here.
-    private var mine: Set<String> = Set(UserDefaults.standard.stringArray(forKey: RelayLink.mineKey) ?? [])
+    private var mine: Set<String>
     private static let mineKey = "relayMine"
 
     func know(_ device: RelayDevice) {
         mine.insert(device.id)
-        UserDefaults.standard.set(Array(mine), forKey: Self.mineKey)
+        place.defaults.set(Array(mine), forKey: Self.mineKey)
     }
 
     /// Waiting: when this iPhone is in without your other device, if nobody says no.
@@ -141,13 +141,13 @@ final class RelayLink {
     }
 
     /// The computer picked in the menu of your face, kept across launches. Nil until one is picked.
-    private(set) var pickedMac: String? = UserDefaults.standard.string(forKey: RelayLink.pickedKey)
+    private(set) var pickedMac: String?
     nonisolated static let pickedKey = "pickedMac"
 
     /// Talk to this computer from now on, until another is picked (AppStore.use(mac:)).
     func pick(mac id: String?) {
         pickedMac = id
-        UserDefaults.standard.set(id, forKey: Self.pickedKey)
+        place.defaults.set(id, forKey: Self.pickedKey)
     }
 
     /// The Mac this phone talks to: the one picked in the menu of your face while it's still on the account, else a
@@ -202,12 +202,18 @@ final class RelayLink {
     private static let service = "com.heysurfers.ios.relay"
     private static let savedKey = "relay"
 
-    init() {
-        token = Keychain.read(service: Self.service, account: "token")
-        if let k = Keychain.read(service: Self.service, account: "key"), let raw = B64URL.decode(k) {
+    /// Which account on this phone it is, and where that keeps its things.
+    let place: AccountPlace
+
+    init(place: AccountPlace = .first) {
+        self.place = place
+        mine = Set(place.defaults.stringArray(forKey: Self.mineKey) ?? [])
+        pickedMac = place.defaults.string(forKey: Self.pickedKey)
+        token = Keychain.read(service: Self.service, account: place.secret("token"))
+        if let k = Keychain.read(service: Self.service, account: place.secret("key")), let raw = B64URL.decode(k) {
             key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
         }
-        if let d = UserDefaults.standard.data(forKey: Self.savedKey), let s = try? JSONDecoder().decode(Saved.self, from: d) {
+        if let d = place.defaults.data(forKey: Self.savedKey), let s = try? JSONDecoder().decode(Saved.self, from: d) {
             account = s.account
             deviceId = s.deviceId
             devices = s.devices
@@ -229,16 +235,16 @@ final class RelayLink {
 
     private func save() {
         let s = Saved(account: account, deviceId: deviceId, devices: devices, standing: standing, known: known)
-        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: Self.savedKey)
+        place.defaults.set(try? JSONEncoder().encode(s), forKey: Self.savedKey)
         syncPushPeers()
     }
 
     /// Keeps this phone's id and every other device's public key in the shared Keychain so the Notification Service
     /// Extension can open sealed notifications even when the app isn't running.
     private func syncPushPeers() {
-        guard deviceId != nil, token != nil else { return PushSecrets.clearPeers() }
+        guard deviceId != nil, token != nil else { return PushSecrets.clearPeers(place.id) }
         let map = Dictionary(peers.map { ($0.id, $0.publicKey) }, uniquingKeysWith: { a, _ in a })
-        PushSecrets.savePeers(deviceId: deviceId, peers: map)
+        PushSecrets.savePeers(deviceId: deviceId, peers: map, place.id)
     }
 
     // MARK: Signing in
@@ -434,8 +440,8 @@ final class RelayLink {
     private func signedIn(_ data: Data, key newKey: Curve25519.KeyAgreement.PrivateKey) throws {
         struct Finished: Decodable { let status: String?; let token: String; let account: RelayAccount; let device: RelayDevice }
         let finished = try JSONDecoder().decode(Finished.self, from: data)
-        Keychain.write(finished.token, service: Self.service, account: "token")
-        Keychain.write(B64URL.encode(newKey.rawRepresentation), service: Self.service, account: "key")
+        Keychain.write(finished.token, service: Self.service, account: place.secret("token"))
+        Keychain.write(B64URL.encode(newKey.rawRepresentation), service: Self.service, account: place.secret("key"))
         token = finished.token
         key = newKey
         account = finished.account
@@ -452,10 +458,10 @@ final class RelayLink {
     /// While waiting to be allowed: asks the relay every 2 seconds until the answer changes. Called again when the app
     /// comes back to the front.
     func watchStanding() {
-        guard standing == .waiting, token != nil, watching == nil else { return }
+        guard standing == .waiting, token != nil, watching == nil, !resting else { return }
         watching = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, self.token != nil, self.standing == .waiting else { break }
+                guard let self, self.token != nil, self.standing == .waiting, !self.resting else { break }
                 await self.refreshDevices()
                 if self.standing != .waiting { break }
                 // Less often over a day than while someone may be about to allow it.
@@ -526,9 +532,9 @@ final class RelayLink {
         watching?.cancel()
         watching = nil
         standing = .approved
-        Keychain.delete(service: Self.service, account: "token")
-        Keychain.delete(service: Self.service, account: "key")
-        Desktop.forget()
+        Keychain.delete(service: Self.service, account: place.secret("token"))
+        Keychain.delete(service: Self.service, account: place.secret("key"))
+        Desktop.forget(in: place.defaults)
         token = nil
         key = nil
         account = nil
@@ -572,9 +578,13 @@ final class RelayLink {
     }
 
     /// Signs this iPhone up for push notifications on the relay (PUT /v1/push).
-    func registerPush(token pushToken: String, environment: String) async throws {
+    /// `also`: the devices this same iPhone is on its other accounts. The relay takes a token off every other device (a
+    /// phone that signed in anew mustn't get the old account's), but not off these. An older relay doesn't know the word.
+    func registerPush(token pushToken: String, environment: String, also: [String] = []) async throws {
         guard token != nil else { return }
-        let (status, data) = try await raw("PUT", "/v1/push", ["token": pushToken, "environment": environment])
+        var body: [String: Any] = ["token": pushToken, "environment": environment]
+        if !also.isEmpty { body["also"] = also }
+        let (status, data) = try await raw("PUT", "/v1/push", body)
         if status == 401 {
             forget()
             throw RelayError(message: "Signed out.")
@@ -626,8 +636,31 @@ final class RelayLink {
 
     // MARK: The room
 
+    /// Another account is in front: not connected, and not connecting again, until `wake`.
+    private(set) var resting = false
+    /// Nothing asked of the computer is waiting for its answer.
+    var idle: Bool { pending.isEmpty }
+
+    func rest() {
+        guard !resting else { return }
+        resting = true
+        hangUp("Another account is open.")
+        online = []
+    }
+
+    func wake() {
+        guard resting else { return }
+        resting = false
+        backoff = 1
+        retried = false
+        // Allowed, refused or removed meanwhile, or another computer: asked beside connecting, as on coming back.
+        if token != nil { Task { await refreshDevices() } }
+        connect()
+    }
+
     /// Connects to the account's room, or does nothing when already connected. Called at launch and on return to the app.
     func connect() {
+        guard !resting else { return }
         guard let token, standing == .approved else { return watchStanding() }
         guard socket == nil else { return }
         guard let url = URL(string: Self.base.replacingOccurrences(of: "http", with: "ws", options: .anchored) + "/v1/connect") else { return }
@@ -738,13 +771,13 @@ final class RelayLink {
         connect()
     }
 
-    private func hangUp() {
+    private func hangUp(_ why: String = "Signed out.") {
         listening?.cancel()
         pinger?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         connected = false
-        failAll(RelayError(message: "Signed out."))
+        failAll(RelayError(message: why))
     }
 
     private func failAll(_ e: Error) {

@@ -6,7 +6,7 @@ import UserNotifications
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// Made here, not in the App, so a notification that opens the app cold has a store to act on.
-    let store = AppStore()
+    let accounts = Accounts()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // MARK: The token
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        store.pushTokenChanged(Push.hex(deviceToken))
+        accounts.pushTokenChanged(Push.hex(deviceToken))
     }
 
     /// Usually the simulator, or a build signed without the Push Notifications capability. Nothing to do: no token, no pushes.
@@ -61,26 +61,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // MARK: Silent clear pushes
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        let creds = PushSecrets.load()
-        guard let clear = Push.openClear(userInfo, key: creds?.key, peers: creds?.peers) else { return completionHandler(.noData) }
+        let found = PushSecrets.load(for: userInfo)
+        guard let clear = Push.openClear(userInfo, key: found?.creds.key, peers: found?.creds.peers) else { return completionHandler(.noData) }
         Task { @MainActor in
-            await Self.apply(clear)
+            await Self.apply(clear, of: found?.place ?? "")
+            self.accounts.look()
             completionHandler(.newData)
         }
     }
 
     /// Takes away the notifications the Mac names (answered or seen there) and sets the badge.
-    static func apply(_ clear: Push.Clear) async {
+    static func apply(_ clear: Push.Clear, of account: String = "") async {
         let center = UNUserNotificationCenter.current()
         let ids = Set(clear.ids)
-        let creds = PushSecrets.load()
+        let creds = PushSecrets.load(account)
         let delivered = await center.deliveredNotifications()
         let gone = delivered.filter { n in
             ids.contains(n.request.identifier)
                 || Push.resolvePayload(n.request.content.userInfo, key: creds?.key, peers: creds?.peers).map { ids.contains($0.id) } == true
         }
         center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
-        if let badge = clear.badge { try? await center.setBadgeCount(badge) }
+        if let badge = clear.badge { try? await center.setBadgeCount(PushSecrets.badge(after: badge, account)) }
     }
 
     // MARK: Showing and acting
@@ -90,9 +91,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = notification.request.content.userInfo
         // The app asks by itself while it's open ("Allow a new Mac?"), so no banner on top of it.
         if Push.allowDevice(userInfo) != nil { return completionHandler([.list]) }
-        let payload = Push.resolvePayload(userInfo, secrets: PushSecrets.load)
+        let payload = Push.resolvePayload(userInfo) { PushSecrets.load(for: userInfo)?.creds }
+        let account = Push.account(userInfo)
         Task { @MainActor in
-            if let payload, Push.isOnScreen(payload, screen: self.store.onScreen) {
+            self.accounts.look()
+            let front = self.accounts.front
+            if let payload, account ?? front.place.id == front.place.id, Push.isOnScreen(payload, screen: front.onScreen) {
                 completionHandler([.badge])
             } else {
                 completionHandler([.banner, .list, .sound, .badge])
@@ -106,18 +110,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         if let device = Push.allowDevice(userInfo) {
             Task { @MainActor in
-                if action != UNNotificationDismissActionIdentifier { self.store.review(device: device) }
+                if action != UNNotificationDismissActionIdentifier { await self.accounts.review(device: device) }
                 completionHandler()
             }
             return
         }
-        let payload = Push.resolvePayload(userInfo, secrets: PushSecrets.load)
+        let payload = Push.resolvePayload(userInfo) { PushSecrets.load(for: userInfo)?.creds }
+        let account = Push.account(userInfo)
         Task { @MainActor in
             guard let payload else { return completionHandler() }
             // Answering and merging can outlast the moment iOS gives a button; ask for more time.
             let more = MoreTime()
             let outcome = Push.route(payload, action: action, text: typed)
-            if await self.store.perform(outcome, from: payload), let words = outcome.said, UIApplication.shared.applicationState != .active {
+            if await self.accounts.perform(outcome, from: payload, in: account), let words = outcome.said, UIApplication.shared.applicationState != .active {
                 await Self.tellSaid(words, on: response.notification.request.content, payload)
             }
             completionHandler()
@@ -126,14 +131,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// A notification of the phone's own, for a button that didn't work. Tapping it opens the same screen.
-    static func tell(_ title: String, _ body: String, about payload: Push.Payload) {
+    static func tell(_ title: String, _ body: String, about payload: Push.Payload, in account: String = "") {
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.threadIdentifier = payload.projectId
         var part: [String: Any] = ["kind": payload.kind, "projectId": payload.projectId, "id": payload.id + "-failed"]
         if let t = payload.taskId { part["taskId"] = t }
-        c.userInfo = [Push.key: part]
+        c.userInfo = [Push.key: part, Push.accountKey: account]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + "-failed", content: c, trigger: nil))
     }
 
@@ -151,7 +156,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         c.interruptionLevel = .passive
         var part = Push.part(note.userInfo) ?? [:]
         part["id"] = payload.id + saidMark
-        c.userInfo = [Push.key: part]
+        var info: [AnyHashable: Any] = [Push.key: part]
+        info[Push.accountKey] = note.userInfo[Push.accountKey]
+        c.userInfo = info
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + saidMark, content: c, trigger: nil))
     }
 
@@ -162,11 +169,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
-    /// Signed out: nothing from that Mac should stay on the lock screen.
-    static func clearAll() {
+    /// Signed out: nothing from that Mac should stay on the lock screen. Another account's notifications do.
+    static func clearAll(of account: String) {
         let center = UNUserNotificationCenter.current()
-        center.removeAllDeliveredNotifications()
-        center.setBadgeCount(0)
+        guard PushSecrets.places.count > 1 else {
+            center.removeAllDeliveredNotifications()
+            center.setBadgeCount(0)
+            return
+        }
+        center.setBadgeCount(PushSecrets.badge(after: 0, account))
+        Task {
+            let ids = await center.deliveredNotifications()
+                .filter { ($0.request.content.userInfo[Push.accountKey] as? String ?? "") == account }
+                .map(\.request.identifier)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
     }
 }
 

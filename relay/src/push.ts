@@ -17,15 +17,29 @@ const JWT_FOR_MS = 40 * 60 * 1000;
 
 type PushEnv = 'sandbox' | 'production';
 
-/** PUT /v1/push: this device's APNs token. Registering again replaces it. */
+/** How many accounts one phone may say it is also on. */
+const ALSO_MAX = 8;
+
+/**
+ * PUT /v1/push: this device's APNs token. Registering again replaces it. `also` names this same phone's devices on its
+ * other accounts: those keep the token.
+ */
 export async function setToken(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = await readJson(req);
   const token = typeof body?.token === 'string' ? body.token.trim().toLowerCase() : '';
   if (!/^[0-9a-f]{64,200}$/.test(token)) return fail(400, 'bad_token', 'token must be the APNs device token in hex');
   const environment = body?.environment;
   if (environment !== 'sandbox' && environment !== 'production') return fail(400, 'bad_environment', 'environment must be "sandbox" or "production"');
-  // One phone per token: a token that moved to a fresh install is taken off the old device row.
-  await env.DB.prepare('UPDATE devices SET push_token = NULL, push_env = NULL WHERE push_token = ? AND id != ?').bind(token, me.id).run();
+  const also = body?.also ?? [];
+  if (!Array.isArray(also) || also.length > ALSO_MAX || !also.every((id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id))) {
+    return fail(400, 'bad_also', `also must be up to ${ALSO_MAX} device ids`);
+  }
+  // One phone per token: a token that moved to a fresh install, or to another account, is taken off the old device row.
+  // Only a row that has this very token can keep it, and only this phone knows the token.
+  const keep = [me.id, ...(also as string[])];
+  await env.DB.prepare(`UPDATE devices SET push_token = NULL, push_env = NULL WHERE push_token = ? AND id NOT IN (${keep.map(() => '?').join(', ')})`)
+    .bind(token, ...keep)
+    .run();
   await env.DB.prepare('UPDATE devices SET push_token = ?, push_env = ? WHERE id = ?').bind(token, environment, me.id).run();
   await tellRoom(env, me.account_id);
   return new Response(null, { status: 204 });

@@ -3,7 +3,15 @@ import Security
 
 /// Secrets kept on this phone only: the relay token and this iPhone's private key.
 enum Keychain {
+    #if DEBUG
+    /// Tests only: kept in here instead. The Keychain takes nothing from an app that isn't signed, as in the tests.
+    nonisolated(unsafe) static var fake: [String: String]?
+    #endif
+
     static func read(service: String, account: String) -> String? {
+        #if DEBUG
+        if let fake { return fake[account] }
+        #endif
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -17,6 +25,9 @@ enum Keychain {
     }
 
     static func write(_ value: String, service: String, account: String) {
+        #if DEBUG
+        if fake != nil { return fake![account] = value }
+        #endif
         delete(service: service, account: account)
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -30,6 +41,9 @@ enum Keychain {
     }
 
     static func delete(service: String, account: String) {
+        #if DEBUG
+        if fake != nil { fake![account] = nil; return }
+        #endif
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

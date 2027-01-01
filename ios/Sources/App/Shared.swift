@@ -31,17 +31,21 @@ extension AppStore {
         let countsMoved = !now.sameCounts(as: lastGlance)
         lastGlance = now
         guard dir != nil else { return }
+        let account = place.id
         Task.detached(priority: .utility) {
-            guard now.save(to: dir), countsMoved else { return }
+            guard now.save(account, to: dir), countsMoved else { return }
             WidgetCenter.shared.reloadTimelines(ofKind: AppStore.widgetKind)
         }
     }
 
+    /// Another account is in front: the widget counts that one.
+    func redrawWidget() { WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind) }
+
     /// Signing out: the widget goes back to empty and nothing shared stays behind.
     func forgetShared(in dir: URL? = SharedBox.dir) {
         lastGlance = nil
-        Glance.clear(in: dir)
-        ShareInbox.clear(base: dir)
+        Glance.clear(place.id, in: dir)
+        ShareInbox.clear(place.id, base: dir)
         WidgetCenter.shared.reloadTimelines(ofKind: AppStore.widgetKind)
     }
 
@@ -50,7 +54,7 @@ extension AppStore {
     /// Something that can't go yet (the Mac is asleep) stays and is tried again next time.
     func sendShared(base: URL? = SharedBox.dir, wait: Double = 15) async {
         guard !sendingShared, signedInOrFake else { return }
-        let items = ShareInbox.all(base: base)
+        let items = ShareInbox.all(base: base).filter { $0.isFor(place.id) }
         guard !items.isEmpty else { return }
         sendingShared = true
         defer { sendingShared = false }

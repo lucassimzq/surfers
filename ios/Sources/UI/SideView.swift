@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 struct SideView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     @Environment(\.accessibilityReduceMotion) private var calm
     let side: Side
     /// The chat on screen.
@@ -176,28 +177,48 @@ struct SideView: View {
             Button(action: search) {
                 HStack(spacing: 8) {
                     CentredSymbol("magnifyingglass", size: 16, weight: .semibold)
-                    Text(SearchSheet.prompt).font(.body)
-                    Spacer(minLength: 0)
+                    // With two accounts it says which one this is. The sidebar's only sign of it, so never cut short:
+                    // a point smaller when that is all it takes, and a longer name stands alone beside the glass.
+                    ViewThatFits(in: .horizontal) {
+                        Text(SearchSheet.prompt(in: accounts?.said(store.place.id))).font(.body)
+                        Text(SearchSheet.prompt(in: accounts?.said(store.place.id))).font(.callout)
+                        Text(accounts?.said(store.place.id) ?? SearchSheet.prompt(in: nil)).font(.body)
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .foregroundStyle(Theme.ink2)
-                .padding(.horizontal, 14)
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
                 .frame(height: SideLook.circle)
                 .modifier(SideGlass(shape: Capsule()))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Search")
+            .accessibilityLabel(SearchSheet.prompt(in: accounts?.said(store.place.id)))
             newMenu
         }
         .chromeTextCap()
         .padding(.horizontal, SideLook.foot(style))
     }
 
-    /// You, with the computer's state as a dot. The menu picks which computer to talk to, and opens Settings.
+    /// You, with the computer's state as a dot. The menu picks the account (once there are two) and which computer to talk
+    /// to, and opens Settings.
     private var youMenu: some View {
         let macs = store.relay.macs
         let current = store.relay.mac?.id
         return Menu {
+            if let accounts, accounts.list.count > 1 {
+                Section("Account") {
+                    ForEach(accounts.list) { a in
+                        Button { accounts.go(to: a.id, fromSide: true) } label: {
+                            Text(accounts.name(a.id))
+                            if let line = accounts.line(a.id) { Text(line) }
+                            if a.id == accounts.front.place.id { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
             if !macs.isEmpty {
                 Section(Desktop.title) {
                     ForEach(macs) { m in
@@ -212,13 +233,16 @@ struct SideView: View {
                 }
             }
             Section {
+                if let accounts {
+                    Button("Add account", systemImage: "person.crop.circle.badge.plus") { accounts.add() }
+                }
                 Button("Settings", systemImage: "gearshape", action: settings)
                 Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", action: signOut)
             }
         } label: {
-            YouFace(reach: store.reach)
+            YouFace(reach: store.reach, needs: accounts?.needsYou(otherThan: store.place.id) == true)
         }
-        .accessibilityLabel("You, \(store.relay.mac?.name ?? Desktop.title) \(YouFace.spoken(store.reach))")
+        .accessibilityLabel("You, \(accounts?.said(store.place.id).map { $0 + ", " } ?? "")\(store.relay.mac?.name ?? Desktop.title) \(YouFace.spoken(store.reach))\(accounts?.needsYou(otherThan: store.place.id) == true ? ", your other account needs you" : "")")
     }
 
     /// Always opens: out of reach, or with nobody to group yet, its rows say why they wait. Greyed out with no word, it
