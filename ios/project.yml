@@ -20,6 +20,8 @@ targets:
       # Talk instead of type: the listening is one file, shared with the Mac's helper.
       - path: ../app/src-tauri/talk/Listen.swift
         group: Shared
+      # The button in Control Center and on the Lock Screen is the widget's; what it does is the app's.
+      - path: ExtensionShared/TalkIntent.swift
     dependencies:
       - target: NotifyExtension
       - target: ShareExtension
@@ -85,6 +87,7 @@ targets:
     sources:
       - path: NotifyExtension
       - path: Sources/Model/Push.swift
+      - path: Sources/Model/NoteButtons.swift
       - path: Sources/Net/RelayCrypto.swift
       - path: Sources/Net/Keychain.swift
       # The crew member's cat, drawn as the notification's face (NotifyExtension/Sender.swift).
@@ -120,6 +123,7 @@ targets:
     sources:
       - path: ShareExtension
       - path: ExtensionShared
+        excludes: [TalkIntent.swift]
       - path: Sources/Model/Glance.swift
       - path: Sources/Model/ShareInbox.swift
       # The crew's cats beside their names (ShareFace in ShareViewController.swift).

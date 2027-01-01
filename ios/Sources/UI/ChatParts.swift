@@ -1982,6 +1982,19 @@ struct Composer: View {
         )
     }
 
+    /// Asked from the Action button or Control Center: this box listens as soon as it is the one in front and the app is
+    /// open. Where the phone can't turn talk into words, the keyboard comes up instead, with its own microphone.
+    private func talkAsAsked() async {
+        guard talk.wanted != nil else { return }
+        await talk.ready()
+        while talk.wanted != nil, !(UIApplication.shared.applicationState == .active && !Opening.shared.on && talkBox.shows()) {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        guard talk.takeWanted() else { return }
+        if projectId != nil, talk.can { talk.start(talkBox) } else { sizer.typeHere?.becomeFirstResponder() }
+    }
+
     /// The quieter Stop beside Send while you type.
     private static let quietStop: CGFloat = 32
 
@@ -2098,6 +2111,7 @@ struct Composer: View {
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .medium), trigger: stops)
         .task { await talk.ready() }
+        .task(id: talk.wanted) { await talkAsAsked() }
         .onDisappear { talk.left(draftKey, sizer) }
         .onChange(of: draftKey) { was, _ in talk.left(was, sizer) }
         .onChange(of: busy) { if !busy { stopping = false } }
@@ -2598,6 +2612,8 @@ struct WaitingBubble: View {
         .accessibilityLabel("Waiting for your \(Desktop.word): \(item.text)")
         .accessibilityHint("Changes the message")
         .sheet(isPresented: $editing) { edit }
+        .onChange(of: editing) { _, on in store.change(waiting: on ? item.id : nil) }
+        .onDisappear { if editing { store.change(waiting: nil) } }
     }
 
     /// It was typed, so it isn't thrown away: its words go back in the message box when that is empty, else the line at

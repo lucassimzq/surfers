@@ -11,27 +11,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.setNotificationCategories(Self.categories)
+        TalkAsk.ask = { Talk.shared.want() }
+        // Beside the answers of questions still on the Lock Screen, which the extension added.
+        Task { await NoteButtons.know(nil) }
         return true
     }
-
-    /// The buttons on each kind. Allow, Deny and Merge work without opening the app. Allow and Merge need the phone
-    /// unlocked (owner's call, 2026-11-30): anyone holding a locked phone could otherwise let a command run. Deny doesn't.
-    static let categories: Set<UNNotificationCategory> = {
-        let open = UNNotificationAction(identifier: Push.Action.open, title: "Open", options: [.foreground])
-        let allow = UNNotificationAction(identifier: Push.Action.allow, title: "Allow", options: [.authenticationRequired])
-        let deny = UNNotificationAction(identifier: Push.Action.deny, title: "Deny", options: [.destructive])
-        let review = UNNotificationAction(identifier: Push.Action.review, title: "Review", options: [.foreground])
-        let merge = UNNotificationAction(identifier: Push.Action.merge, title: "Merge", options: [.authenticationRequired])
-        return [
-            UNNotificationCategory(identifier: Push.Category.needsPermission, actions: [allow, deny, open], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Push.Category.needs, actions: [open], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Push.Category.ready, actions: [review, merge], intentIdentifiers: []),
-            UNNotificationCategory(identifier: Push.Category.done, actions: [], intentIdentifiers: []),
-            // No buttons: allowing a device means checking its number in the app first.
-            UNNotificationCategory(identifier: Push.Category.allowDevice, actions: [], intentIdentifiers: []),
-        ]
-    }()
 
     /// Registers for pushes when notifications are on. Called when Home first shows and whenever the app becomes
     /// active while signed in, so turning notifications on later in iOS Settings registers right away. iOS's question
@@ -50,6 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         default:
             break
         }
+        await clearSaid()
     }
 
     /// Where notifications stand, for Settings.
@@ -117,6 +102,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
         let action = response.actionIdentifier
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
         if let device = Push.allowDevice(userInfo) {
             Task { @MainActor in
                 if action != UNNotificationDismissActionIdentifier { self.store.review(device: device) }
@@ -129,7 +115,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             guard let payload else { return completionHandler() }
             // Answering and merging can outlast the moment iOS gives a button; ask for more time.
             let more = MoreTime()
-            await self.store.perform(Push.route(payload, action: action), from: payload)
+            let outcome = Push.route(payload, action: action, text: typed)
+            if await self.store.perform(outcome, from: payload), let words = outcome.said, UIApplication.shared.applicationState != .active {
+                await Self.tellSaid(words, on: response.notification.request.content, payload)
+            }
             completionHandler()
             more.end()
         }
@@ -143,8 +132,34 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         c.threadIdentifier = payload.projectId
         var part: [String: Any] = ["kind": payload.kind, "projectId": payload.projectId, "id": payload.id + "-failed"]
         if let t = payload.taskId { part["taskId"] = t }
+        if let m = payload.mac { part["mac"] = m }
         c.userInfo = [Push.key: part]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + "-failed", content: c, trigger: nil))
+    }
+
+    /// What a confirmation's id ends with.
+    nonisolated static let saidMark = "-said"
+
+    /// Answered from the notification: it stays as "You said: …", without a sound, until the crew's next word or until
+    /// you open the app. The notification itself goes as soon as a button is pressed, so without this nothing says it went.
+    private static func tellSaid(_ words: String, on note: UNNotificationContent, _ payload: Push.Payload) async {
+        guard let c = note.mutableCopy() as? UNMutableNotificationContent else { return }
+        c.body = "You said: " + words
+        c.sound = nil
+        c.badge = nil
+        c.categoryIdentifier = ""
+        c.interruptionLevel = .passive
+        var part = Push.part(note.userInfo) ?? [:]
+        part["id"] = payload.id + saidMark
+        c.userInfo = [Push.key: part]
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + saidMark, content: c, trigger: nil))
+    }
+
+    /// In the app you see your answer in the chat itself.
+    private static func clearSaid() async {
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasSuffix(saidMark) }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
     /// Signed out: nothing from that Mac should stay on the lock screen.

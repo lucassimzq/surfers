@@ -11,16 +11,29 @@ describe('what the phone opens', () => {
       body: 'Needs you: npm publish',
       category: 'NEEDS_PERMISSION',
       threadId: 'p1',
-      surfers: { kind: 'needs', projectId: 'p1', taskId: 't1', askId: 'q1', id: 'needs:t1:q1' },
+      surfers: { kind: 'needs', projectId: 'p1', taskId: 't1', askId: 'q1', id: 'needs:t1:q1', reply: false },
     });
     // Optional ids are left out, long titles are cut.
     const lead = alertInside({ id: 'done:reply:m1', kind: 'done', category: 'DONE', projectId: 'p2', title: 'x'.repeat(150), body: 'Done: Found 3 jobs' });
-    expect(lead.surfers).toEqual({ kind: 'done', projectId: 'p2', id: 'done:reply:m1' });
+    expect(lead.surfers).toEqual({ kind: 'done', projectId: 'p2', id: 'done:reply:m1', reply: false });
     expect(lead.title).toHaveLength(100);
     expect(lead).not.toHaveProperty('sender');
     // The crew member it's from, so the phone shows their face.
     expect(alertInside({ ...note, sender: { name: 'Surfers Dev', avatar: 'calico' } }).sender).toEqual({ name: 'Surfers Dev', avatar: 'calico' });
     expect(clearInside(['a'])).toEqual({ t: 'clear', ids: ['a'] });
+  });
+
+  it('takes the answers along, unless they are too long for a push', () => {
+    const ask: PushNote = { id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Booking', body: 'Needs you: money back?', answers: ['No refund', 'Half back'], reply: true };
+    expect(alertInside(ask).surfers).toMatchObject({ askId: 'q1', answers: ['No refund', 'Half back'], reply: true });
+    const long = alertInside({ ...ask, answers: Array.from({ length: 5 }, () => '一个很长的答案'.repeat(10)) }).surfers;
+    expect(long).not.toHaveProperty('answers');
+    expect(long).toMatchObject({ reply: true });
+    // The longest one that can be: sealed (28 bytes, then base64url) it stays under the relay's 3,000 letters.
+    const most = { ...ask, title: '长'.repeat(200), body: 'Needs you: ' + '长'.repeat(140), answers: ['长'.repeat(98), '长'.repeat(98)], sender: { name: '长'.repeat(120), avatar: 'british-shorthair' } };
+    const bytes = Buffer.byteLength(JSON.stringify(alertInside(most)));
+    expect(alertInside(most).surfers).toHaveProperty('answers');
+    expect(Math.ceil(((bytes + 28) * 4) / 3)).toBeLessThan(3000);
   });
 
   it('collapses updates with an opaque id the relay accepts', () => {

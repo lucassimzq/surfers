@@ -37,6 +37,10 @@ enum Push {
         static let open = "OPEN"
         static let review = "REVIEW"
         static let merge = "MERGE"
+        /// Words typed on the notification.
+        static let reply = "REPLY"
+        /// One of the question's answers, followed by which (NoteButtons).
+        static let answer = "ANSWER."
     }
 
     /// The token the relay sends to Apple, as hex. APNs wants it lower case, two digits a byte.
@@ -116,7 +120,9 @@ enum Push {
               j["t"] as? String == "notify",
               let title = j["title"] as? String,
               let body = j["body"] as? String,
-              let inner = part(j) else { return nil }
+              var inner = part(j) else { return nil }
+        // Which computer it came from: an account can have two, and words said on it are for this one.
+        inner["mac"] = Envelope(userInfo)?.from
         let category = j["category"] as? String ?? ""
         let threadId = j["threadId"] as? String ?? ""
         var sender: Sender?
@@ -164,14 +170,22 @@ enum Push {
         /// The notification's own id, which a clear push names. The Mac also uses it as apns-collapse-id.
         let id: String
         var category: String?
+        /// What can be picked as the answer (newer Macs): the question's own, or a choice card's, which are said in the chat.
+        var answers: [String] = []
+        /// Whether typed words answer it.
+        var canReply = false
+        /// The computer it came from.
+        var mac: String?
 
-        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil) {
+        init(kind: String, projectId: String, taskId: String? = nil, askId: String? = nil, id: String, category: String? = nil, answers: [String] = [], canReply: Bool? = nil) {
             self.kind = kind
             self.projectId = projectId
             self.taskId = taskId
             self.askId = askId
             self.id = id
             self.category = category
+            self.answers = answers
+            self.canReply = canReply ?? Self.olderCanReply(id)
         }
 
         /// Nil when it isn't one of the Mac's (no "surfers" or "ao", or a clear push).
@@ -184,6 +198,15 @@ enum Push {
             askId = (part["askId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             self.id = id
             category = (userInfo["aps"] as? [String: Any])?["category"] as? String
+            answers = part["answers"] as? [String] ?? []
+            canReply = part["reply"] as? Bool ?? Self.olderCanReply(id)
+            mac = (part["mac"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        /// A Mac from before 2027 doesn't say: words answer a question and a reply, but not a sign-in, a form in the
+        /// lead's chat, a paused routine or several things at once.
+        static func olderCanReply(_ id: String) -> Bool {
+            !["group:", "stalled:", "needs:form:", "needs:signin:", "needs:routine:"].contains { id.hasPrefix($0) }
         }
     }
 
@@ -219,8 +242,19 @@ enum Push {
         /// Answers a permission question without opening the app.
         case answer(task: String, ask: String, with: String)
         case merge(task: String)
+        /// Says these words in its chat: typed, or picked from a choice card.
+        case say(project: String, task: String?, text: String)
         /// Dismissed, or a button that doesn't fit what the notification carries.
         case nothing
+
+        /// What you said with it, for "You said: …".
+        var said: String? {
+            switch self {
+            case .answer(_, _, let answer): NoteButtons.title(answer)
+            case .say(_, _, let text): NoteButtons.title(text)
+            default: nil
+            }
+        }
     }
 
     /// An id as the Mac makes them: letters, digits, "_" and "-" only. Anything else ("../", "?", "%2F") could turn a
@@ -236,7 +270,8 @@ enum Push {
     }
 
     /// `action` is the button id, or UNNotificationDefaultActionIdentifier / UNNotificationDismissActionIdentifier.
-    static func route(_ p: Payload, action: String) -> Outcome {
+    /// `text`: what was typed on the notification.
+    static func route(_ p: Payload, action: String, text: String? = nil) -> Outcome {
         // Its ids go into the Mac's API paths and the screens' routes: one that isn't a plain id does nothing.
         guard safeId(p.projectId), p.taskId.map(safeId) ?? true, p.askId.map(safeId) ?? true else { return .nothing }
         switch action {
@@ -249,6 +284,14 @@ enum Push {
         case Action.review:
             guard let task = p.taskId else { return .open(target(p)) }
             return .open(.review(project: p.projectId, task: task))
+        case Action.reply:
+            let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return words.isEmpty ? .nothing : .say(project: p.projectId, task: p.taskId, text: words)
+        case _ where action.hasPrefix(Action.answer):
+            guard let i = Int(action.dropFirst(Action.answer.count)), p.answers.indices.contains(i) else { return .open(target(p)) }
+            // A question takes one of its own answers. A choice card's pick is a message, as a tap on it in the chat is.
+            if let task = p.taskId, let ask = p.askId { return .answer(task: task, ask: ask, with: p.answers[i]) }
+            return .say(project: p.projectId, task: p.taskId, text: p.answers[i])
         case "com.apple.UNNotificationDismissActionIdentifier":
             return .nothing
         default:

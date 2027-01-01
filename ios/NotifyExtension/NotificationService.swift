@@ -19,18 +19,36 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         content.title = opened.title
         content.body = opened.body
-        if !opened.category.isEmpty { content.categoryIdentifier = opened.category }
         if !opened.threadId.isEmpty { content.threadIdentifier = opened.threadId }
         content.userInfo[Push.key] = opened.inner
-        guard let sender = opened.sender else { return deliver(content) }
+        let buttons = opened.payload.flatMap { NoteButtons.category(opened.category, for: $0) }
+        content.categoryIdentifier = buttons?.identifier ?? opened.category
+        guard let sender = opened.sender else {
+            Task {
+                await NoteButtons.know(buttons)
+                self.deliver(content)
+            }
+            return
+        }
         // The big title becomes the crew member's name, so a task's name moves to the line under it.
         if opened.title != sender.name { content.subtitle = opened.title }
         let conversation = opened.threadId.isEmpty ? sender.name : opened.threadId
         Task { @MainActor in
+            await NoteButtons.know(buttons)
+            await Self.replaceSaid(in: opened.threadId)
             let face = SenderStyle.face(sender.avatar, conversation: conversation)
             let message = await SenderStyle.message(content, from: sender, conversation: conversation, face: face)
             self.deliver(message ?? content)
         }
+    }
+
+    /// Something new from this chat: "You said: …" (AppDelegate.tellSaid) has done its work.
+    private static func replaceSaid(in thread: String) async {
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications()
+            .filter { $0.request.identifier.hasSuffix("-said") && $0.request.content.threadIdentifier == thread }
+            .map(\.request.identifier)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 
     override func serviceExtensionTimeWillExpire() {

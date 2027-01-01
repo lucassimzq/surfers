@@ -66,6 +66,7 @@ Left on the Mac on purpose, and the Mac refuses them from a phone: your Claude k
 
 - **Share from another app.** In Photos, Safari or Files, tap Share, then Surfers. Pick a crew member or a group, add a note, Send. The Share extension can't reach your Mac itself (the connection and its keys live in the app), so it keeps what you shared on the phone and the app sends it the next time you open it, the same way as a file attached with "+". Up to 10 files, 30 MB each.
 - **Widget.** A small Home Screen widget and two Lock Screen ones show "2 need you · 3 working", counting everything that waits for you (questions, forms, sign-ins); a tap opens Catch up. The app updates the numbers while it is open; iOS decides when the widget redraws, so it can be a little behind.
+- **Talk to your crew.** A button for the Action button (iPhone's Settings, Action Button, Shortcut or Controls), Control Center and the Lock Screen's corners (iOS 18 and later), and a phrase for Siri: "Talk to Surfers". It opens the chat you were in last, already listening. Nothing is recorded outside the app.
 
 Both read a small file the app keeps in an App Group (`group.com.heysurfers.ios`): three counts and the names of your crew members and groups, nothing else. Signing out removes it. `make phone` needs a paid Apple Developer team that can make the App Group and the two new bundle ids (`com.heysurfers.ios.share`, `com.heysurfers.ios.widget`); Xcode's automatic signing sets them up.
 
@@ -106,7 +107,8 @@ The app icon is the black and white Surfers cat (solid head, eyes cut out, no ha
 | Sign-in, waiting, notifications primer and set up your Mac screens | `Sources/UI/SignInView.swift` |
 | Settings (Mac pill): Notifications, Account, Sign out | `Sources/UI/SettingsSheet.swift` |
 | State, connection loop, actions | `Sources/App/AppStore.swift` |
-| Push notifications: permission, token, buttons, clearing | `Sources/App/Notifications.swift`, `Sources/Model/Push.swift` |
+| Push notifications: permission, token, buttons, clearing | `Sources/App/Notifications.swift`, `Sources/Model/Push.swift`, `Sources/Model/NoteButtons.swift` |
+| Talk from the Action button, Control Center, Shortcuts and Siri | `ExtensionShared/TalkIntent.swift`, `Sources/App/Shortcuts.swift` |
 | Colours (the Mac app's tokens), buttons, chips | `Sources/UI/Theme.swift` |
 | Which face a project wears, the thinking ring and the picker | `Sources/Model/Avatars.swift`, `Sources/UI/AvatarView.swift` |
 | New project or bot, settings, the Mac folder browser | `Sources/UI/ProjectForm.swift` |

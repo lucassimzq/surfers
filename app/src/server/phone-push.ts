@@ -18,6 +18,10 @@ export interface PushNote {
   askId?: string;
   title: string;
   body: string;
+  /** What can be picked as the answer, right on the notification. With an askId one of them answers the question; without, it is said in the chat. */
+  answers?: string[];
+  /** Words typed on the notification go to its chat. Not where they would answer nothing (a form, a sign-in, several things at once). */
+  reply?: boolean;
   /** Who it's from: the crew member's name and cat (shared/avatars.ts). The phone shows it as a message from them,
    * with their face on the left and the app icon as a small badge. */
   sender?: { name: string; avatar: string };
@@ -26,8 +30,12 @@ export interface PushNote {
 /** The sealed part keeps well under Apple's 4 KB: titles are cut, and a long clear list goes in several pushes. */
 const TITLE_MAX = 100;
 const CLEAR_PER_PUSH = 20;
+/** Longer answers than this together don't travel: the question then opens in the app, as before. In bytes, since Chinese takes three a letter. */
+const ANSWERS_MAX = 600;
 
 const cut = (s: string) => (s.length > TITLE_MAX ? s.slice(0, TITLE_MAX - 1) + '…' : s);
+
+const fits = (answers?: string[]) => !!answers?.length && Buffer.byteLength(JSON.stringify(answers)) <= ANSWERS_MAX;
 
 /** Sealed inside an alert: everything the phone shows and needs for the buttons. */
 export function alertInside(n: PushNote) {
@@ -39,7 +47,7 @@ export function alertInside(n: PushNote) {
     threadId: n.projectId,
     ...(n.sender ? { sender: { name: cut(n.sender.name), avatar: n.sender.avatar } } : {}),
     // Under "surfers" (phones from before the rename read "ao", so the iPhone app updates first).
-    surfers: { kind: n.kind, projectId: n.projectId, ...(n.taskId ? { taskId: n.taskId } : {}), ...(n.askId ? { askId: n.askId } : {}), id: n.id },
+    surfers: { kind: n.kind, projectId: n.projectId, ...(n.taskId ? { taskId: n.taskId } : {}), ...(n.askId ? { askId: n.askId } : {}), id: n.id, ...(fits(n.answers) ? { answers: n.answers } : {}), reply: !!n.reply },
   };
 }
 

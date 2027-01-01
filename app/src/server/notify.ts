@@ -22,9 +22,10 @@
  * that went out while you were at the Mac is pushed once you've been away 5 minutes, if it's still open.
  * The Dock badge and the push badge are the number of things that need you.
  */
-import type { Message, Project, Snapshot, Task, TaskStatus } from '../shared/types.js';
+import type { Message, Project, Question, Snapshot, Task, TaskStatus } from '../shared/types.js';
 import { needsNow } from '../shared/task-sections.js';
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
+import { chooseAnswers } from '../shared/choice.js';
 import { steers } from '../shared/app-sent.js';
 import { taskUnread } from '../shared/unread.js';
 import { chatShape, plainSaid } from '../shared/crew-chat.js';
@@ -95,6 +96,22 @@ function plainAsk(text: string): string {
   return text.replace(/^The task stopped: /, 'Something went wrong: ');
 }
 
+/**
+ * How a task's question can be answered from its notification: with one of its answers, or in words. A form, a sign-in
+ * and a program that is too old have their own cards in the app. Allow and Deny are buttons of their own.
+ */
+function answersOf(q: Question): Pick<PushNote, 'answers' | 'reply'> {
+  if (q.kind !== 'question' && q.kind !== 'error') return {};
+  if (q.signIn || q.update) return {};
+  return { ...(q.options.length ? { answers: q.options } : {}), reply: true };
+}
+
+/** The same for a choice card in a reply: a pick is said in the chat, as a tap there says it. */
+function picksOf(text: string): Pick<PushNote, 'answers' | 'reply'> {
+  const answers = chooseAnswers(text);
+  return { ...(answers.length ? { answers } : {}), reply: true };
+}
+
 /** Everything that deserves a notification right now. doneAt: tasks seen turning Done, and when. */
 export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const out: Thing[] = [];
@@ -156,20 +173,20 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const q = t.question;
     if (q && t.status !== 'done') {
       const what = q.kind === 'permission' ? q.detail || q.text : q.kind === 'form' ? forms.get(q.formId || '')?.form?.spec.title || q.text : q.text;
-      out.push({ ...task, key: `needs:${t.id}:${q.id}`, kind: 'needs', category: q.kind === 'permission' ? 'NEEDS_PERMISSION' : 'NEEDS', askId: q.id, body: 'Needs you: ' + shorten(isPlain ? plainAsk(what) : what) });
+      out.push({ ...task, key: `needs:${t.id}:${q.id}`, kind: 'needs', category: q.kind === 'permission' ? 'NEEDS_PERMISSION' : 'NEEDS', askId: q.id, body: 'Needs you: ' + shorten(isPlain ? plainAsk(what) : what), ...answersOf(q) });
     } else if (t.status === 'needs' && !t.busy) {
       const m = last.get('t:' + t.id);
       const choose = m?.role === 'assistant' ? chooseQuestion(m.text) : null;
-      if (m && choose) out.push({ ...task, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
+      if (m && choose) out.push({ ...task, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose), ...picksOf(m.text) });
       // It waits on a question asked in words (finish with waiting_on_owner): that needs you just as much.
-      else if (t.line) out.push({ ...task, key: `needs:wait:${t.id}:${m?.id || ''}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(replyText(t.line)) });
+      else if (t.line) out.push({ ...task, key: `needs:wait:${t.id}:${m?.id || ''}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(replyText(t.line)), reply: true });
     }
     // Its AI has said nothing for ten minutes and no command is running: it may never answer. Retry or stop it.
     if (t.liveHealth?.long && !q) out.push({ ...task, key: `stalled:${t.id}:${t.liveHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
     // A background job ran past its limit: the task was asked to look, and you hear of it once, until you open the task.
     for (const j of lateJobsByTask.get(t.id) || []) {
       if ((t.seenAt ?? 0) < j.lateToldAt!) {
-        out.push({ ...task, key: `job:${j.id}:late`, kind: 'needs', category: 'NEEDS', body: 'Still running after ' + hours(j.lateToldAt! - j.startedAt) + ': ' + shorten(j.label, 80) });
+        out.push({ ...task, key: `job:${j.id}:late`, kind: 'needs', category: 'NEEDS', body: 'Still running after ' + hours(j.lateToldAt! - j.startedAt) + ': ' + shorten(j.label, 80), reply: true });
       }
     }
     const routine = t.routineId ? routines.get(t.routineId) : undefined;
@@ -232,13 +249,13 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       const t = tasks.get(id);
       if (t && (t.busy || t.appStep || t.status === 'needs' || t.status === 'working')) continue;
       const choose = chooseQuestion(m.text);
-      if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
+      if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose), ...picksOf(m.text) });
       else if (p.seenAt !== undefined && m.at > p.seenAt) out.push({ ...lead, key: `done:reply:${m.id}`, kind: 'done', category: 'DONE', body: plainBody(m.text) });
     }
     const m = last.get('p:' + p.id);
     if (p.leadBusy || m?.role !== 'assistant') continue;
     const choose = chooseQuestion(m.text);
-    if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
+    if (choose) out.push({ ...lead, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose), ...picksOf(m.text) });
     // A reply you haven't seen. Like the unread badge, a chat you never opened counts as seen. A reply to a request a
     // task passed on doesn't ping: you asked the task, and its chat says what the lead did. (A plain crew has no such
     // chat, so there it does.)
@@ -372,7 +389,7 @@ export class Notifier {
     let note: PushNote;
     if (things.length === 1) {
       const { key, chat: _chat, projectName: _name, plain: _plain, ...t } = things[0];
-      note = { id: key, ...t };
+      note = { id: key, ...t, ...(t.kind !== 'needs' ? { reply: true } : {}) };
     } else {
       const kind = things.some((t) => t.kind === 'needs') ? 'needs' : things.some((t) => t.kind === 'ready') ? 'ready' : 'done';
       // Several at once get no buttons: Allow or Merge would be a guess about which one.

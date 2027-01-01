@@ -143,6 +143,7 @@ struct HomeView: View {
         }
         .onChange(of: store.openTarget) { follow() }
         .task(id: store.wantsCatchUp) { await catchUp() }
+        .onChange(of: Talk.shared.wanted) { if Talk.shared.wanted != nil { clearForTalk() } }
         .onChange(of: store.loaded) {
             if store.loaded { waited = false }
             follow()
@@ -311,17 +312,32 @@ struct HomeView: View {
         }
     }
 
-    /// A notification was tapped: its screen, on top of its project so Back goes to the lead.
-    private func follow() {
-        // A task's notification may be about a bot's part of a group thread, which opens the thread: wait for the state to know.
-        guard let target = store.openTarget, store.loaded else { return }
-        store.openTarget = nil
+    /// Puts away whatever covers the chat.
+    private func clear() {
         showMac = false
         searching = false
         making = nil
         tasksOf = nil
         store.openArtifact = nil
         side.catching = nil
+    }
+
+    /// The Action button asked to talk: the chat you are in comes to the front, with its message box (Composer.talkAsAsked).
+    private func clearForTalk() {
+        clear()
+        side.open = false
+        switch path.last {
+        case .board, .sandbox: path = Array(path.prefix(1))
+        default: break
+        }
+    }
+
+    /// A notification was tapped: its screen, on top of its project so Back goes to the lead.
+    private func follow() {
+        // A task's notification may be about a bot's part of a group thread, which opens the thread: wait for the state to know.
+        guard let target = store.openTarget, store.loaded else { return }
+        store.openTarget = nil
+        clear()
         let next: [Route]
         switch target {
         // A group's messages carry the group's id where a bot's id would be.
@@ -889,10 +905,11 @@ struct NoticeBar: View {
                 }
                 Text(notice.text)
                     .font(.subheadline.weight(.medium))
-                    .multilineTextAlignment(notice.symbol == nil && notice.undo == nil ? .center : .leading)
-                if let undo = notice.undo {
-                    Button("Undo") {
-                        undo()
+                    .multilineTextAlignment(notice.symbol == nil && notice.undo == nil && notice.copy == nil ? .center : .leading)
+                if notice.undo != nil || notice.copy != nil {
+                    Button(notice.copy == nil ? "Undo" : "Copy") {
+                        notice.undo?()
+                        if let words = notice.copy { UIPasteboard.general.string = words }
                         withAnimation { store.notice = nil }
                     }
                     .font(.subheadline.weight(.bold))
@@ -910,7 +927,7 @@ struct NoticeBar: View {
             .padding(.bottom, Self.lift)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: notice.id) {
-                try? await Task.sleep(for: .seconds(Notice.seconds(notice.text, undo: notice.undo != nil)))
+                try? await Task.sleep(for: .seconds(Notice.seconds(notice.text, undo: notice.undo != nil || notice.copy != nil)))
                 // Only this line: a newer one has its own time.
                 if !Task.isCancelled, store.shown?.id == notice.id { withAnimation { store.notice = nil } }
             }
