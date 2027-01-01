@@ -6,14 +6,17 @@ enum MidTurn {
     static let agents: Set<String> = ["claude", "codex", "grok", "antigravity"]
     /// How long a message may wait to be read before the chat says why. Most are read sooner.
     static let waitSaidMs: Double = 3000
+    /// How long an AI that has read a message may take to answer before the chat says that it was read.
+    static let readSaidMs: Double = 15000
 
     static func takes(_ agent: String?) -> Bool { agents.contains(agent ?? "claude") }
 
-    /// Under your message while the AI hasn't read it: why, in one line. Nil when there is nothing to say.
+    /// Under your message while it has no answer: why, in one line. Nil when there is nothing to say.
     static func waitLine(_ state: String?, at: Double, agent: String?, now: Double) -> String? {
         guard now - at >= waitSaidMs else { return nil }
         let ai = Words.agent(agent ?? "claude")
         switch state {
+        case "read": return now - at < readSaidMs ? nil : "\(ai) has read this, no answer yet"
         case "held": return "\(ai) reads this when it finishes what it’s doing"
         case "sent": return agent == "antigravity" ? "\(ai) reads this once its command steps aside, about 10s" : "\(ai) reads this after its current step"
         default: return nil

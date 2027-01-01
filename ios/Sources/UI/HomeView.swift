@@ -43,10 +43,13 @@ enum Route: Hashable {
 @MainActor
 struct HomeView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     /// The chat you are in, then what is open on top of it: a task, a thread, a computer, the board.
     @State private var path: [Route] = []
     /// The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
-    @State private var opened = OpenMemory.load()
+    @State private var opened: [String: Route]
+    /// Whose home it is, for what it keeps.
+    private let place: AccountPlace
     @State private var side: Side
     /// Project id selected in the board's filter chips, or nil for all workspaces.
     @State private var boardFilter: String?
@@ -67,9 +70,12 @@ struct HomeView: View {
         var id: String { rawValue }
     }
 
-    /// `side`: a test's own, to start open or in a chat of its choice.
-    init(side: Side? = nil) {
-        _side = State(wrappedValue: side ?? Side())
+    /// `side`: a test's own, to start open or in a chat of its choice. `open`: you came here from the sidebar's face,
+    /// so the sidebar is what you look at (Accounts).
+    init(side: Side? = nil, place: AccountPlace = .first, open: Bool = false) {
+        self.place = place
+        _side = State(wrappedValue: side ?? Side(open: open, place: place))
+        _opened = State(wrappedValue: OpenMemory.load(place.defaults))
     }
 
     var body: some View {
@@ -111,7 +117,7 @@ struct HomeView: View {
             .presentationDetents([.medium, .large])
             .presentationBackground(Theme.bg)
         }
-        .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
+        .confirmationDialog(SettingsSheet.signOutTitle(accounts?.said(store.place.id)), isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.signOut() } }
         }
         // Under the artifact, which can be opened from it; inside the values below, which it needs too.
@@ -133,7 +139,7 @@ struct HomeView: View {
         // Notifications: registers when they're on. The asking is the primer's, before Home (NotifyPrimerView).
         .task { await AppDelegate.start() }
         // What you shared to Surfers from other apps since it was last open.
-        .task { await store.sendShared() }
+        .task { if let accounts { await accounts.sendShared() } else { await store.sendShared() } }
         .onAppear {
             side.go = { show($0, asLeft: $1) }
             side.openTask = open(task:)
@@ -307,7 +313,7 @@ struct HomeView: View {
     private func remember(_ next: [String: Route]) {
         guard next != opened else { return }
         opened = next
-        OpenMemory.save(next)
+        OpenMemory.save(next, place.defaults)
     }
 
     private func stillThere(_ route: Route?) -> Bool {
@@ -833,14 +839,27 @@ struct QuestionBody: View {
 @MainActor
 struct YouFace: View {
     let reach: AppStore.Reach
+    /// Something needs you in your other account.
+    var needs = false
 
     var body: some View {
         Drawing(reach: reach)
             .frame(width: Self.circle, height: Self.circle)
             .modifier(SideGlass(shape: Circle()))
             .contentShape(Circle())
+            .overlay {
+                if needs {
+                    // On the circle's edge, where it is half past one: across from the computer's dot.
+                    let out = Self.circle / 2 * CGFloat(0.5).squareRoot()
+                    MarkView(mark: .needs, size: Self.mark)
+                        .background { Circle().fill(Theme.bg).padding(-Self.ring) }
+                        .offset(x: out, y: -out)
+                }
+            }
             .accessibilityHidden(true)
     }
+
+    static let mark: CGFloat = 14
 
     /// The cat and its dot, in one Canvas. `dot: false` only for the test that checks the face is centred.
     struct Drawing: View {

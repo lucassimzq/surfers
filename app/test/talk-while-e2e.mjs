@@ -59,6 +59,12 @@ try {
   assert.match((await strip.innerText()).replace(/\s+/g, ' '), /^.+ \d+s Stop$/);
   assert.equal(await page.locator('.qtray').count(), 0);
 
+  // "What's the progress", the message that once got no answer: its answer shows under it while the check goes on.
+  await send('What’s the progress');
+  await page.getByRole('region', { name: 'Chat' }).getByText('The change is built. The unit tests are running now').first().waitFor({ timeout: 5000 });
+  assert.equal(await strip.count(), 1, 'the check still runs');
+  await shoot('progress');
+
   // Everything in the strip and beside Send sits on one middle.
   const off = await strip.locator('.jobstrip-line').evaluate((e) => { const b = e.getBoundingClientRect(), mid = b.top + b.height / 2; return [...e.querySelectorAll('.wdots, .jobstrip-name, .jobstrip-time, svg, .btn')].map((x) => { const q = x.getBoundingClientRect(); return q.top + q.height / 2 - mid; }); });
   for (const o of off) assert.ok(Math.abs(o) <= 0.5, `a part of the strip sits ${o}px off its middle`);

@@ -7,10 +7,14 @@ import UIKit
 @MainActor
 struct SettingsSheet: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var standing: AppDelegate.Standing?
     @State private var signingOut = false
+    /// What this account is called here, being written.
+    @State private var calling = false
+    @State private var called = ""
     @State private var deleting = false
     @State private var counts = false
     /// Ways to sign in: the provider being linked, the one waiting for "Remove?", and what went wrong.
@@ -49,6 +53,25 @@ struct SettingsSheet: View {
                             Spacer(minLength: 0)
                         }
                         .padding(14)
+                        // Only with two accounts: the word the menu and the search field call this one by.
+                        if let accounts, let said = accounts.said(store.place.id) {
+                            Divider().padding(.leading, 14)
+                            Button {
+                                called = said
+                                calling = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("Called").foregroundStyle(Theme.ink)
+                                    Spacer(minLength: 8)
+                                    Text(said).foregroundStyle(Theme.ink2).lineLimit(1)
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.ink3)
+                                }
+                                .padding(14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Changes the name of this account on this iPhone")
+                        }
                         let ways = Self.waysIn(relay.account, offers: relay.offers)
                         if !ways.isEmpty {
                             Divider().padding(.leading, 14)
@@ -235,7 +258,18 @@ struct SettingsSheet: View {
             Text("You won't be able to sign in with \(Self.methodNames[removing ?? ""] ?? "it") anymore. Devices already signed in stay signed in.")
         }
         .task { await store.relay.loadOffers() }
-        .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
+        .alert("Call this account", isPresented: $calling) {
+            TextField("Work", text: $called)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let accounts { accounts.call(store.place.id, called) } }
+        } message: {
+            Text("On this iPhone only.")
+        }
+        // The old name is selected, so typing replaces it.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+            if calling { (note.object as? UITextField)?.selectAll(nil) }
+        }
+        .confirmationDialog(Self.signOutTitle(accounts?.said(store.place.id)), isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task { @MainActor in
                     leavingBy = "out"
@@ -245,7 +279,7 @@ struct SettingsSheet: View {
                 }
             }
         } message: {
-            Text("This iPhone stops reaching your \(Desktop.word). To come back, sign in and allow it on your \(Desktop.word).")
+            Text("This iPhone stops reaching your \(Desktop.word). To come back, sign in and allow it on your \(Desktop.word).\(accounts?.said(store.place.id) == nil ? "" : " Your other account stays.")")
         }
         .confirmationDialog("Delete your Surfers account?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
@@ -279,6 +313,9 @@ struct SettingsSheet: View {
         let ok = await store.run { try await $0.send("PATCH", "/api/settings/pr-autofix", body: ["on": on]) }
         if ok { store.notice = on ? "Fixing failing checks is on" : "Fixing failing checks is off" } else { autofixWant = nil }
     }
+
+    /// With two accounts, which one: the other stays.
+    static func signOutTitle(_ account: String?) -> String { account.map { "Sign out of \($0) on this iPhone?" } ?? "Sign out of this iPhone?" }
 
     static let methodNames = ["apple": "Apple", "google": "Google", "email": "Email"]
 

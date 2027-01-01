@@ -144,8 +144,8 @@ struct ArtifactThumb: View {
             .task(id: shown ? file.id + (scheme == .dark ? "|dark" : "|light") : "") {
                 guard shown else { return }
                 // Light and dark each have their own picture: a page drawn in one looked wrong in the other.
-                snap = kind == .html ? await ThumbCache.shared.snapshot(for: file.id, dark: scheme == .dark) : nil
-                if got == nil { got = await ThumbCache.shared.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
+                snap = kind == .html ? await store.thumbs.snapshot(for: file.id, dark: scheme == .dark) : nil
+                if got == nil { got = await store.thumbs.entry(project: message.projectId, file: file, kind: kind, api: store.api) }
             }
             .task(id: there) {
                 guard frosted else { return }
@@ -170,7 +170,7 @@ struct ArtifactThumb: View {
                     GeometryReader { g in
                         // Laid out at twice the card's size and drawn at half, so it reads as the page's top, not a crop.
                         PageView(html: html, still: true, onSnapshot: { image in
-                            ThumbCache.shared.keepSnapshot(image, for: file.id, dark: scheme == .dark)
+                            store.thumbs.keepSnapshot(image, for: file.id, dark: scheme == .dark)
                             snap = image
                         })
                         // A new web view in the other look, for a picture in it.
@@ -247,7 +247,12 @@ private struct OnScreen: ViewModifier {
 /// Previews already fetched, kept while the app runs so scrolling back doesn't fetch again.
 @MainActor
 final class ThumbCache {
+    /// The first account's.
     static let shared = ThumbCache()
+
+    private let files: FileCache
+    init(files: FileCache = .shared) { self.files = files }
+
     enum Entry { case page(String), image(UIImage), text(String), failed }
     private var entries: [String: Entry] = [:]
 
@@ -270,7 +275,7 @@ final class ThumbCache {
     func snapshot(for id: String, dark: Bool) async -> UIImage? {
         let key = Self.snapKey(id, dark: dark)
         if let s = snapshots[key] { return s }
-        guard let url = FileCache.shared.cached(key, name: "page.png") else { return nil }
+        guard let url = files.cached(key, name: "page.png") else { return nil }
         let image = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value
         if let image { snapshots[key] = image }
         return image
@@ -279,8 +284,8 @@ final class ThumbCache {
     func keepSnapshot(_ image: UIImage, for id: String, dark: Bool) {
         let key = Self.snapKey(id, dark: dark)
         snapshots[key] = image
-        Task.detached(priority: .utility) {
-            if let png = image.pngData() { _ = try? FileCache.shared.store(png, key: key, name: "page.png") }
+        Task.detached(priority: .utility) { [files] in
+            if let png = image.pngData() { _ = try? files.store(png, key: key, name: "page.png") }
         }
     }
 
@@ -558,7 +563,7 @@ struct ArtifactScreen: View {
 
     /// A page takes a moment to draw. Until then its card's picture is there, so the card is what grows, not a blank.
     @ViewBuilder private var cardPicture: some View {
-        if !drawn, kind == .html, failed == nil, let file, let picture = ThumbCache.shared.picture(for: file.id, dark: scheme == .dark) {
+        if !drawn, kind == .html, failed == nil, let file, let picture = store.thumbs.picture(for: file.id, dark: scheme == .dark) {
             Color.clear
                 .overlay(alignment: .top) { Image(uiImage: picture).resizable().scaledToFit() }
                 .background(Theme.bg)
@@ -821,8 +826,8 @@ struct ArtifactScreen: View {
             return
         }
         // A page or document whose card already fetched it shows at once; the file still comes for Share.
-        if case .page(let t)? = ThumbCache.shared.cached(file.id), kind == .html { text = t }
-        if case .text(let t)? = ThumbCache.shared.cached(file.id), kind == .markdown { text = t }
+        if case .page(let t)? = store.thumbs.cached(file.id), kind == .html { text = t }
+        if case .text(let t)? = store.thumbs.cached(file.id), kind == .markdown { text = t }
         if store.reach == .live, let api = store.api {
             do {
                 let url = try await api.download(project: message.projectId, file: file)

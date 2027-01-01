@@ -9,6 +9,14 @@ struct GlanceEntry: TimelineEntry {
     let date: Date
     /// Nil before you have signed in and opened the app once.
     let glance: Glance?
+    /// Which account the numbers are of, once there is more than one on this phone: the one you last had open.
+    var account: String?
+
+    static func now() -> GlanceEntry {
+        let accounts = GlanceAccounts.load()
+        let front = accounts?.list.first
+        return GlanceEntry(date: Date(), glance: Glance.load(front?.id ?? ""), account: front.flatMap { accounts?.name($0) })
+    }
 }
 
 struct GlanceProvider: TimelineProvider {
@@ -18,13 +26,12 @@ struct GlanceProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (GlanceEntry) -> Void) {
         // In the widget gallery: sample numbers, so it shows what it will look like.
-        completion(context.isPreview ? placeholder(in: context) : GlanceEntry(date: Date(), glance: Glance.load()))
+        completion(context.isPreview ? placeholder(in: context) : .now())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<GlanceEntry>) -> Void) {
         // One entry. The app reloads it when a count changes; the half-hourly refresh is only a safety net.
-        let entry = GlanceEntry(date: Date(), glance: Glance.load())
-        completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60))))
+        completion(Timeline(entries: [.now()], policy: .after(Date().addingTimeInterval(30 * 60))))
     }
 }
 
@@ -55,7 +62,7 @@ struct GlanceWidgetView: View {
             HStack(spacing: 6) {
                 // Yellow only when something needs you.
                 if (entry.glance?.needs ?? 0) > 0 { Circle().fill(Tones.signal).frame(width: 9, height: 9) }
-                Text("Surfers").font(.caption.weight(.semibold)).foregroundStyle(Tones.ink3)
+                Text(entry.account ?? "Surfers").lineLimit(1).font(.caption.weight(.semibold)).foregroundStyle(Tones.ink3)
             }
             Text(headline)
                 .font(.title2.weight(.bold))
@@ -75,7 +82,7 @@ struct GlanceWidgetView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Surfers. \(line)")
+        .accessibilityLabel("\(entry.account.map { "Surfers, \($0)" } ?? "Surfers"). \(line)")
     }
 
     private func count(_ words: String, _ color: Color) -> some View {
@@ -97,6 +104,6 @@ struct GlanceWidgetView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Surfers. \(line)")
+        .accessibilityLabel("\(entry.account.map { "Surfers, \($0)" } ?? "Surfers"). \(line)")
     }
 }

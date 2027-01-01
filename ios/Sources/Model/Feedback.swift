@@ -30,6 +30,7 @@ struct Notice: Identifiable {
 /// card takes no more taps, so a second tap can't send it again.
 struct PickLock: Equatable {
     private(set) var held: [String: String] = [:]
+    var isEmpty: Bool { held.isEmpty }
 
     /// The pick on its way in this chat, if any.
     func pick(in chat: String) -> String? { held[chat] }

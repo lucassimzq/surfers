@@ -176,7 +176,7 @@ struct FormSheet: View {
             guard !loaded else { return }
             loaded = true
             // What you filled in here and the Mac hasn't got yet wins over the Mac's copy.
-            let kept = FormDrafts.get(messageId)
+            let kept = FormDrafts.get(messageId, store.place.defaults)
             draft = kept?.draft ?? form.draft ?? [:]
             step = min(max(kept?.step ?? form.step ?? 0, 0), max(sections.count - 1, 0))
         }

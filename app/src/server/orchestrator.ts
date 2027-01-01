@@ -47,7 +47,7 @@ import { REACT_NEWS, REACT_RULE } from './react-words.js';
 import { accountNews, accountPlace, accountRules, accountStep } from './accounts.js';
 import { Reactions, TurnReaction, type ReactChat } from './reactions.js';
 import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, answerReminder, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { membersOf, threadTitle } from '../shared/groups.js';
 import { type ModelPick, type ModelSource } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
@@ -1103,7 +1103,33 @@ export class Orchestrator {
   private sayLive(key: string, where: { projectId: string; taskId?: string }, text: string, files: AttachedFile[], opts?: SendOpts, shown = shownText(text, opts?.app)) {
     const msg = this.addMessage({ ...where, ...sentAs(shown, opts || {}), delivery: 'read', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
     const words = text + attachmentNote(files);
-    this.midTurn.say(key, { msg, text: words, files }, () => midTurnPrompt(words, this.runningNow(where.projectId, where.taskId), !!opts?.app));
+    this.midTurn.say(key, { msg, text: words, files }, () => midTurnPrompt(words, this.runningNow(where.projectId, where.taskId), !!opts?.app, !opts?.app && this.tellsOwner(key)));
+  }
+
+  /** Claude's words between two steps can come back as thinking (engine.ts), so it gets a tool to answer you with. */
+  private tellsOwner(key: string): boolean {
+    const [kind, id] = key.split(':');
+    const chat = kind === 'task' ? this.data.tasks.find((t) => t.id === id) : this.data.projects.find((p) => p.id === id);
+    return (chat?.agent || 'claude') === 'claude';
+  }
+
+  private tellOwnerTools(key: string, notes: Telling): ToolSpec[] {
+    if (!this.tellsOwner(key)) return [];
+    return [
+      {
+        name: 'tell_owner',
+        atHand: true,
+        description: 'Answer something the owner wrote while you work. They see the text in the chat at once, exactly as you write it, and your turn goes on. Only for that: everything else you say is normal text.',
+        shape: { text: z.string().describe('One or two short, plain sentences') },
+        run: async (a) => {
+          const text = String(a.text || '').trim();
+          if (!text) return 'Write what the owner should see.';
+          notes.reply(text);
+          this.midTurn.answered(key);
+          return 'The owner sees it. Carry on with your work, and don’t say it again.';
+        },
+      },
+    ];
   }
 
   private runningNow(projectId: string, taskId?: string): RunningNow[] {
@@ -1424,7 +1450,7 @@ export class Orchestrator {
     const mineNow = delivered.filter((m) => m.role === 'user').at(-1);
     const react = new TurnReaction(this.reactions, { projectId: p.id }, mineNow, this.lastAsked(p, mineNow), text, !!handoff, this.stampOf(p.agent || 'claude', p.model, p.effort));
     const heard = mineNow ? this.reactions.yours({ projectId: p.id }) : '';
-    const notes = this.telling(run, { projectId: p.id }, this.stampOf(p.agent || 'claude', p.model, p.effort));
+    const notes = this.telling(run, { projectId: p.id }, this.stampOf(p.agent || 'claude', p.model, p.effort), p.agent);
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
@@ -1468,7 +1494,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE + SAY_RULE,
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...this.tellOwnerTools('lead:' + p.id, notes), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
@@ -1489,8 +1515,7 @@ export class Orchestrator {
       onText: (said) => {
         const t = react.text(said);
         if (!t) return;
-        const toYou = this.midTurn.reading('lead:' + p.id);
-        this.midTurn.answered('lead:' + p.id);
+        const toYou = this.midTurn.said('lead:' + p.id, agent);
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
         react.said(answer);
@@ -1503,6 +1528,7 @@ export class Orchestrator {
       onStep: (s, tool) => {
         s = accountStep(this.mcp, s, tool);
         if (/(?:^|__)(start_task|message_task)$/.test(tool || '')) notes.hush();
+        if (makesNotes(tool)) this.midTurn.stepped('lead:' + p.id, agent, answerReminder);
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
         // In plain words, for the phone's lines too; the run keeps the step as it was written.
@@ -1513,6 +1539,9 @@ export class Orchestrator {
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: p.id }, [], () => run.thinking(s));
+      },
+      onToolUse: (name) => {
+        if (ownToolName(name) === 'tell_owner') notes.replies();
       },
       onTokens: (sessionId, total) => {
         const used = turnUse(p.leadSessionTokens, sessionId, total);
@@ -2396,7 +2425,7 @@ export class Orchestrator {
     if (t.sessionId && t.reactSession !== t.sessionId) prompt = REACT_NEWS + prompt;
     const before = new Set(this.data.messages.filter((m) => m.taskId === t.id).map((m) => m.id));
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
-    const notes = this.telling(run, { projectId: t.projectId, taskId: t.id }, this.stampOf(t.agent || 'claude', t.model, t.effort));
+    const notes = this.telling(run, { projectId: t.projectId, taskId: t.id }, this.stampOf(t.agent || 'claude', t.model, t.effort), t.agent);
     // The job reports this turn is about show in its activity row.
     for (const m of delivered) if (m.app?.job) m.app.job.runId = this.runMessages.get(run);
     const agent: AgentId = t.agent || 'claude';
@@ -2429,6 +2458,7 @@ export class Orchestrator {
         ...this.dataTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
+        ...this.tellOwnerTools('task:' + t.id, notes),
         // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
         ...(computer && !computer.egoTools
           ? computerTools(
@@ -2465,8 +2495,7 @@ export class Orchestrator {
       onText: (said) => {
         const s = react.text(said);
         if (!s) return;
-        const toYou = this.midTurn.reading('task:' + t.id);
-        this.midTurn.answered('task:' + t.id);
+        const toYou = this.midTurn.said('task:' + t.id, agent);
         last = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'assistant', text: s, by });
         react.said(last);
         notes.text(last, toYou);
@@ -2478,6 +2507,8 @@ export class Orchestrator {
       },
       onStep: (s, tool) => {
         s = accountStep(this.mcp, s, tool);
+        // The call that ends the turn isn't work that goes on past your message.
+        if (makesNotes(tool)) this.midTurn.stepped('task:' + t.id, agent, answerReminder);
         const marked = notes.step(tool);
         if (tool && !ONLY_LOOKS.test(tool)) this.editedAt.set(t.id, Date.now());
         if (card && makesNotes(tool)) cardStale = true;
@@ -2497,6 +2528,7 @@ export class Orchestrator {
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.thinking(s));
       },
       onToolUse: (name, input) => {
+        if (ownToolName(name) === 'tell_owner') notes.replies();
         // An agent opening Finder, an app or a file from its shell: logged, so it can be told apart from the app's own.
         if (name === 'Bash') for (const o of shellOpens(String(input.command || ''))) logOpen('from an agent\'s shell', o, `task ${t.id} (${t.title})`);
         const bg = nativeBackground(name, input);
@@ -3136,7 +3168,7 @@ export class Orchestrator {
 
   /** Why a task can't be Ready yet, for the agent that called finish. */
   private notYet(t: Task): string | undefined {
-    const owed = this.midTurn.owed('task:' + t.id);
+    const owed = this.midTurn.unanswered('task:' + t.id);
     if (owed.length) return `Not yet. The owner wrote while you worked and has no answer: ${owed.map((o) => '"' + o.text.slice(0, 300) + '"').join(', ')}. Answer, do what it asks, then call finish.`;
     const running = this.runningNow(t.projectId, t.id);
     if (running.length) return `Not yet. Still running: ${running.map((j) => `"${j.label}" (${j.id}, ${j.ran})`).join(', ')}. End your turn: you are woken with the result, then finish. If you don't need it any more, stop it with stop_job first.`;
@@ -6319,7 +6351,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   }
 
   /** Which of the turn's words show in the chat while it works (telling.ts). */
-  private telling(run: RunTracker, where: { projectId: string; taskId?: string }, by: Message['by']): Telling {
+  private telling(run: RunTracker, where: { projectId: string; taskId?: string }, by: Message['by'], agent: AgentId = 'claude'): Telling {
     const told = new Telling({
       add: (text) => {
         const m = this.addMessage({ ...where, role: 'assistant', text, progress: true, ...(by ? { by } : {}) });
@@ -6329,7 +6361,9 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       shown: (m) => this.store.changed({ messages: [m.id], projects: [where.projectId], ...(where.taskId ? { tasks: [where.taskId] } : {}) }),
     }, this.tellAfterMs);
     this.tellings.set(run, told);
-    run.onPlan = (say, moved) => told.plan(say, moved);
+    const key = where.taskId ? 'task:' + where.taskId : 'lead:' + where.projectId;
+    // Words with its plan right after it read what you wrote are its answer.
+    run.onPlan = (say, moved) => void (say.trim() && this.midTurn.said(key, agent) ? told.reply(say.trim()) : told.plan(say, moved));
     return told;
   }
   /** Tests shorten it. */

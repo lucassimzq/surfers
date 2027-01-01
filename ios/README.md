@@ -36,6 +36,8 @@ Other commands: `make build` (build for the simulator), `make build-tests` (buil
 
 Or, with the Mac set up first: scan the QR code in its Setup with the iPhone Camera. The relay's page opens `surfers://join?c=<code>`, and the app joins the Mac's account at once (`POST /v1/pair/claim`), with no sign-in and no number to check. The code is read by `Sources/Model/JoinLink.swift`; a link that comes while signed in is ignored.
 
+Two accounts: your face in the sidebar, **Add account**, then sign in as above (or scan the other computer's QR code there). Switch in the same menu. Each account has its own crew, computer and place on the phone; see `Sources/App/Accounts.swift` and `Sources/Model/AccountPlace.swift`.
+
 Both apps keep a connection to the relay, and every call between them is sealed end to end, so the relay can't read it. How it works and what it protects against: [docs/relay-api.md](../docs/relay-api.md). Remove a device under Settings, Account on the Mac; the phone's Settings (your face at the foot of the sidebar) has only Notifications and Sign out.
 
 To try it against a relay on your Mac (`make relay-dev` from the repo root), point the simulator at it: `xcrun simctl spawn booted defaults write com.heysurfers.ios relayURL http://localhost:8787`. Against that relay the button opens its test sign-in (type any email) instead of Google.

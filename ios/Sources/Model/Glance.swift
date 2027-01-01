@@ -30,7 +30,8 @@ struct Glance: Codable, Equatable {
     /// In the sidebar's order: pinned first, then latest.
     var rows: [Row] = []
 
-    static let file = "glance.json"
+    /// Each account has a file of its own (AccountPlace's id; "" for the first).
+    static func file(_ account: String = "") -> String { account.isEmpty ? "glance.json" : "glance-\(account).json" }
 
     /// "2 need you · 3 working". "All clear" with nothing open.
     var line: String {
@@ -47,21 +48,50 @@ struct Glance: Codable, Equatable {
         return needs == other.needs && working == other.working && ready == other.ready
     }
 
-    static func load(from dir: URL? = SharedBox.dir) -> Glance? {
-        guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent(file)) else { return nil }
+    static func load(_ account: String = "", from dir: URL? = SharedBox.dir) -> Glance? {
+        guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent(file(account))) else { return nil }
         return try? JSONDecoder().decode(Glance.self, from: data)
     }
 
     @discardableResult
-    func save(to dir: URL? = SharedBox.dir) -> Bool {
+    func save(_ account: String = "", to dir: URL? = SharedBox.dir) -> Bool {
         guard let dir, let data = try? JSONEncoder().encode(self) else { return false }
-        return (try? data.write(to: dir.appendingPathComponent(Self.file), options: .atomic)) != nil
+        return (try? data.write(to: dir.appendingPathComponent(Self.file(account)), options: .atomic)) != nil
     }
 
     /// Signing out: the next person on this phone sees nothing of your crew.
-    static func clear(in dir: URL? = SharedBox.dir) {
+    static func clear(_ account: String = "", in dir: URL? = SharedBox.dir) {
         guard let dir else { return }
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(file(account)))
+    }
+}
+
+/// The accounts on this phone, for the widget and the Share extension: the one in front first. Without it there is the
+/// one account, with the names everything had before there could be two.
+struct GlanceAccounts: Codable, Equatable {
+    struct One: Codable, Equatable, Identifiable {
+        let id: String
+        /// "Work", "Personal", or what you called it.
+        let name: String
+    }
+
+    var list: [One]
+    /// Whose it is, worth saying only once there are two.
+    func name(_ one: One) -> String? { list.count > 1 ? one.name : nil }
+
+    static let file = "accounts.json"
+
+    static func load(from dir: URL? = SharedBox.dir) -> GlanceAccounts? {
+        guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent(file)) else { return nil }
+        return try? JSONDecoder().decode(GlanceAccounts.self, from: data)
+    }
+
+    /// Taken away when there is nothing to say.
+    static func save(_ list: [One], to dir: URL? = SharedBox.dir) {
+        guard let dir else { return }
+        let to = dir.appendingPathComponent(file)
+        guard !list.isEmpty, let data = try? JSONEncoder().encode(GlanceAccounts(list: list)) else { try? FileManager.default.removeItem(at: to); return }
+        try? data.write(to: to, options: .atomic)
     }
 }
 

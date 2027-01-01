@@ -150,9 +150,9 @@ function useNow(on: boolean): number {
   return now;
 }
 
-/** Under a message the AI hasn't read yet, when that takes more than a moment: why. */
+/** Under a message the AI hasn't read or answered yet, when that takes more than a moment: why. */
 export function WaitLine({ m, agent }: { m: Message; agent: AgentId }) {
-  const waits = m.midTurn === 'sent' || m.midTurn === 'held';
+  const waits = !!m.midTurn;
   const now = useNow(waits);
   const line = waits ? waitLine(m, agentLabel(agent), agent, now) : '';
   return line ? <span className="sched-line" role="status"><Icon name="clock" size={12} /><span>{line}</span></span> : null;

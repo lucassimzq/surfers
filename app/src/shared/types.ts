@@ -798,7 +798,7 @@ export interface Message {
   delivery?: MessageDelivery;
   /**
    * You wrote it while the agent worked, and it has no answer yet (shared/live.ts): given to the running turn ('sent'),
-   * not taken by it, so it goes with the next one ('held'), or read. Gone once the agent said something after reading it.
+   * not taken by it, so it goes with the next one ('held'), or read. Gone once the agent answered (live-chats.ts).
    */
   midTurn?: 'sent' | 'held' | 'read';
   /**

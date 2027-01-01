@@ -194,13 +194,13 @@ extension MacAPI {
     }
 
     private func save(_ path: String, name: String, folder sub: String, key: String? = nil) async throws -> URL {
-        if let key, let kept = FileCache.shared.cached(key, name: name) { return kept }
+        if let key, let kept = relay.place.files.cached(key, name: name) { return kept }
         let (status, data) = try await raw("GET", path, timeout: 120)
         if !(200..<300).contains(status) {
             let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw APIError(status: status, message: said ?? "Couldn't get that file (\(status))")
         }
-        if let key { return try FileCache.shared.store(data, key: key, name: name) }
+        if let key { return try relay.place.files.store(data, key: key, name: name) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(sub, isDirectory: true)
         let folder = dir.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

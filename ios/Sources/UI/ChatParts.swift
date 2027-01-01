@@ -805,7 +805,7 @@ struct MessageRow: View {
                     .padding(.trailing, feed ? 0 : 4)
                     .accessibilityElement(children: .combine)
                 }
-                if let state = message.midTurn, state != "read" {
+                if message.midTurn != nil {
                     MidTurnLine(message: message).padding(.trailing, feed ? 0 : 4)
                 }
                 if let line = shows.compactMap(\.line).first { LaterLine(line: line).padding(.trailing, feed ? 0 : 4) }

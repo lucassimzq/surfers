@@ -293,6 +293,7 @@ struct SearchResults: View {
 @MainActor
 struct SearchSheet: View {
     @Environment(AppStore.self) private var store
+    @Environment(Accounts.self) private var accounts: Accounts?
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var typing = true
@@ -309,14 +310,15 @@ struct SearchSheet: View {
             .screenBackground()
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, isPresented: $typing, placement: .navigationBarDrawer(displayMode: .always), prompt: SearchSheet.prompt)
+            .searchable(text: $query, isPresented: $typing, placement: .navigationBarDrawer(displayMode: .always), prompt: SearchSheet.prompt(in: accounts?.said(store.place.id)))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
         }
     }
 
-    static let prompt = "Search"
+    /// With two accounts on this phone, whose chats it looks through: never both.
+    static func prompt(in account: String?) -> String { account.map { "Search \($0)" } ?? "Search" }
 
     /// Where a message opens, at the message: a bot's chat or task, a group's feed (its post) or the thread.
     static func route(_ hit: Search.Hit) -> (Route, String) {

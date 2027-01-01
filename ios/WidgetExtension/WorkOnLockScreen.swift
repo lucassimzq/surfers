@@ -12,7 +12,7 @@ struct WorkOnLockScreen: Widget {
         ActivityConfiguration(for: WorkActivity.self) { context in
             WorkCard(work: context.attributes, now: context.state, stale: context.isStale)
                 .padding(14)
-                .widgetURL(WorkLink.url(context.attributes.key))
+                .widgetURL(WorkLink.url(context.attributes.key, account: context.attributes.account))
         } dynamicIsland: { context in
             let (work, now, stale) = (context.attributes, context.state, context.isStale)
             return DynamicIsland {
@@ -39,7 +39,7 @@ struct WorkOnLockScreen: Widget {
             } minimal: {
                 if now.needs || now.over { WorkEnding(now: now) } else { CatAvatarView(id: work.face, size: 20, blink: false) }
             }
-            .widgetURL(WorkLink.url(work.key))
+            .widgetURL(WorkLink.url(work.key, account: work.account))
         }
     }
 }
