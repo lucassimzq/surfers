@@ -183,6 +183,7 @@ final class AppStore {
             guard !self.loaded else { return }
             self.show(saved.snap, computed)
             self.stateMac = mac
+            self.placeWaiting()
             self.keptAt = saved.at
             if self.deltaCursor == nil, let cursor {
                 self.deltaCursor = cursor
@@ -827,6 +828,17 @@ final class AppStore {
         return out
     }
 
+    /// They show in their chat as soon as the phone knows which that is, also while the Mac sleeps.
+    private func placeWaiting() {
+        var changed = false
+        for (i, item) in outbox.enumerated() where item.unplaced == true && item.mac == stateMac {
+            guard let now = place(item) else { continue }
+            outbox[i] = now
+            changed = true
+        }
+        if changed { saveOutbox() }
+    }
+
     /// The same as it is about to go, asking the Mac when the phone doesn't know. Nil: not known yet, or given back.
     private func placed(_ waiting: OfflineOutboxItem, _ mac: String) async -> OfflineOutboxItem? {
         guard waiting.unplaced == true else { return waiting }
@@ -874,12 +886,13 @@ final class AppStore {
         saveOutbox()
         let box = item.groupId.map { "g:" + $0 } ?? "p:" + item.projectId
         let left = drafts[box] ?? ""
-        drafts[box] = left.isEmpty ? item.text : item.text + "\n" + left
         let who = item.groupId.flatMap { group($0)?.name } ?? project(item.projectId)?.name
+        // Before what you are writing there now. With nowhere to write, all of it in the order you wrote it, to copy.
+        drafts[box] = (who == nil ? [left, item.text] : [item.text, left]).filter { !$0.isEmpty }.joined(separator: "\n")
         let why = who.map { "That chat is gone. What you wrote is in \($0)'s message box." }
         if ends[item.id] != nil { ends[item.id] = .some(.back(why ?? "That chat is gone, so this wasn't sent: “\(item.text)”")) }
         let words = item.text.count > 40 ? item.text.prefix(40) + "…" : item.text
-        say(Notice(text: why ?? "That chat is gone, so this wasn't sent: “\(words)”", kind: .error, copy: why == nil ? item.text : nil))
+        say(Notice(text: why ?? "That chat is gone, so this wasn't sent: “\(words)”", kind: .error, copy: why == nil ? drafts[box] : nil))
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.
@@ -991,6 +1004,7 @@ final class AppStore {
     private func freshState(_ mac: String) {
         saidAt = Date()
         stateMac = mac
+        placeWaiting()
         guard !FormDrafts.none(), !sendingKeptForms else { return }
         Task { await sendKeptForms() }
     }
@@ -1569,6 +1583,15 @@ final class AppStore {
         return await message(project: p, q.text, files: files)
     }
 
+    /// The waiting message you are changing. It doesn't go with its old words meanwhile.
+    @ObservationIgnored private var changing: String?
+
+    func change(waiting id: String?) {
+        guard changing != id else { return }
+        changing = id
+        if id == nil { Task { await flushOutbox() } }
+    }
+
     /// What the Mac said no to. It stays in its chat, where you can change it or take it back.
     @ObservationIgnored private var refused: Set<String> = []
     /// Asked for while one was running: what came since, or another computer's.
@@ -1586,6 +1609,10 @@ final class AppStore {
             // Looked up again each time: while one goes you can take the next back, change it or pick another computer.
             guard macId == api.mac else { break }
             guard let waiting = outbox.first(where: { $0.id == id }), here(waiting) else { continue }
+            if id == changing {
+                stays.insert(waiting.key)
+                continue
+            }
             guard let item = await placed(waiting, api.mac) else {
                 // Given back, or taken out meanwhile: on to the next. Not known yet: nothing goes before it, or the order changes.
                 if outbox.contains(where: { $0.id == id }) { break }
@@ -1926,7 +1953,11 @@ final class AppStore {
             let body: [String: Any] = ["name": name, "about": about, "members": members]
             out = try await api.call(group == nil ? "POST" : "PATCH", group.map { "/api/groups/\($0.id)" } ?? "/api/groups", body: body)
         }
-        if out != nil { await load() }
+        if out != nil {
+            await load()
+            // A group with nobody in it takes no messages: one that waited for that goes now.
+            if !refused.isEmpty { Task { await flushOutbox() } }
+        }
         return out
     }
 

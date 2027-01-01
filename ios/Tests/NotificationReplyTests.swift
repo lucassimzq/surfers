@@ -68,6 +68,25 @@ final class NotificationReplyTests: XCTestCase {
         XCTAssertTrue(mac.called("POST", "/messages").isEmpty)
     }
 
+    /// The app opens on what it showed last, with the Mac asleep: what you said from a notification is in its chat.
+    func testWhatWasSaidBeforeTheAppKnewAnythingFindsItsChat() async throws {
+        store.enqueueOffline(projectId: "p_cards", taskId: "t_part", text: "Yes please", id: "k_1", unplaced: true, mac: "d_fake")
+        XCTAssertEqual(store.outbox.first?.key, "t:t_part")
+        await store.refresh()
+        XCTAssertEqual(store.outbox.first?.key, "th:th_1")
+        XCTAssertTrue(mac.called("POST", "/messages").isEmpty)
+    }
+
+    /// Two to a crew member that is gone: what can be copied is both.
+    func testEverythingForAChatThatIsGoneCanBeCopied() async throws {
+        mac.refuse = ["/api/projects/p_gone/messages": 404]
+        store.enqueueOffline(projectId: "p_gone", taskId: nil, text: "First", id: "k_1", mac: "d_fake")
+        store.enqueueOffline(projectId: "p_gone", taskId: nil, text: "Second", id: "k_2", mac: "d_fake")
+        await store.flushOutbox()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(store.shown?.copy, "First\nSecond")
+    }
+
     /// The app was only put away: what it shows is from before the crew started on this.
     func testWhatThePhoneShowedLastIsNotAskedAboutNewWork() async throws {
         await store.refresh()
@@ -131,9 +150,13 @@ final class NotificationReplyTests: XCTestCase {
         store.say(nil)
         await store.flushOutbox()
         XCTAssertNil(store.shown)
-        // Changed, it goes at once, and what waited behind it follows.
+        // While you change it, it doesn't go with its old words. Then it goes at once, and what waited behind it follows.
         mac.refuse = [:]
+        store.change(waiting: "k_1")
+        await store.flushOutbox()
+        XCTAssertEqual(store.outbox.map(\.id), ["k_1", "k_2"])
         store.editOutbox("k_1", text: "Other words")
+        store.change(waiting: nil)
         for _ in 0..<40 where !store.outbox.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(store.outbox.isEmpty)
         XCTAssertEqual(mac.called("POST", "/api/projects/p_cards/messages").suffix(2).compactMap { $0["text"] as? String }, ["Other words", "Words of k_2"])
