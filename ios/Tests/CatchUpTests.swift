@@ -132,6 +132,20 @@ final class CatchUpTests: XCTestCase {
         XCTAssertEqual(run.current?.place.key, "t:here")
     }
 
+    /// Each time you write to a crew member whose sign-in expired, the Mac puts a new card for it in place of the last.
+    func testTheSameBlockIsNoNewQuestion() throws {
+        func asks(_ message: String, _ why: String) throws -> Set<String> {
+            var state = SideShotsTests.state()
+            state["messages"] = [["id": message, "projectId": "p_cards", "role": "assistant", "text": "", "at": now, "blocked": ["agent": "claude", "why": why]]]
+            let store = AppStore()
+            store.preview(BigChat.snapshot(state))
+            return try XCTUnwrap(store.index.catchUp.first { $0.place == .chat("p_cards") }).asks
+        }
+        XCTAssertFalse(try asks("m1", "signin").isEmpty)
+        XCTAssertEqual(try asks("m1", "signin"), try asks("m2", "signin"))
+        XCTAssertNotEqual(try asks("m1", "signin"), try asks("m2", "limit"))
+    }
+
     func testTheIndexHasThemInOrder() throws {
         let store = AppStore()
         store.preview(BigChat.snapshot(SideShotsTests.state()))
