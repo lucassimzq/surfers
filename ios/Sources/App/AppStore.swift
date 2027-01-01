@@ -893,13 +893,13 @@ final class AppStore {
             let now = Date()
             if now.timeIntervalSince(start) > (reach == .live ? 25 : 15) { break }
             if reach == .live, api != nil {
-                // The phone talks to your other computer.
-                if !here(waiting) { break }
-                if !flushingOutbox, now >= next {
+                if !flushingOutbox, now >= next, here(waiting) {
                     next = now.addingTimeInterval(5)
                     Task { await flushOutbox() }
                 }
             }
+            // The phone talks to your other computer. Not before it has connected, which can find that it is this one.
+            if reach != .connecting, !here(waiting), now.timeIntervalSince(start) > 1 { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
         switch ends.removeValue(forKey: id) ?? nil {
@@ -914,8 +914,8 @@ final class AppStore {
             // Taken back by you meanwhile, or signed out: nothing waits.
             guard let left = outbox.first(where: { $0.id == id }) else { return false }
             let name = relay.macs.first { $0.id == left.mac }?.name ?? macName
-            let why = reach != .live ? "Can't reach \(name). Your words are kept here and go when it's back."
-                : !here(left) ? "This is for \(name). Your words are kept here and go when you switch to it."
+            let why = !here(left) ? "This is for \(name). Your words are kept here and go when you switch to it."
+                : reach != .live ? "Can't reach \(name). Your words are kept here and go when it's back."
                 : (stuck.map { $0 + " " } ?? "") + "Your words are kept here and go later."
             AppDelegate.tell("Not sent yet", why, about: payload, in: place.id)
         }
@@ -1006,7 +1006,7 @@ final class AppStore {
         let why = who.map { "That chat is gone. What you wrote is in \($0)'s message box." }
         if ends[item.id] != nil { ends[item.id] = .some(.back(why ?? "That chat is gone, so this wasn't sent: “\(item.text)”")) }
         let words = item.text.count > 40 ? item.text.prefix(40) + "…" : item.text
-        fail(why ?? "That chat is gone, so this wasn't sent: “\(words)”")
+        say(Notice(text: why ?? "That chat is gone, so this wasn't sent: “\(words)”", kind: .error, copy: why == nil ? item.text : nil))
     }
 
     /// One call from a notification's button. Returns why it failed, in words for a notification, or nil when it worked.
@@ -1174,15 +1174,16 @@ final class AppStore {
         // One key for this message wherever it goes: if the connection drops mid-send and it falls back to the outbox,
         // the Mac takes it once even when the first try got there too. From the box, the key it was kept under.
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "p:" + project.id) ?? UUID().uuidString
+        let mac = stateMac
         if reach != .live, files.isEmpty, mode == nil {
-            enqueueOffline(projectId: project.id, taskId: nil, text: text, id: key)
+            enqueueOffline(projectId: project.id, taskId: nil, text: text, id: key, mac: mac)
             return true
         }
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if let mode { body["mode"] = mode }
         let (ok, why) = await attempt { try await $0.send("POST", "/api/projects/\(project.id)/messages", body: body) }
         if !ok, reach != .live, files.isEmpty, mode == nil {
-            enqueueOffline(projectId: project.id, taskId: nil, text: text, id: key)
+            enqueueOffline(projectId: project.id, taskId: nil, text: text, id: key, mac: mac)
             return true
         }
         if let why { fail(why) }
@@ -1193,15 +1194,16 @@ final class AppStore {
     func message(task: AgentTask, _ text: String, files: [Attachment] = [], mode: String? = nil, idempotencyKey: String? = nil) async -> Bool {
         lastAsked = "task:" + task.id
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "t:" + task.id) ?? UUID().uuidString
+        let mac = stateMac
         if reach != .live, files.isEmpty, mode == nil {
-            enqueueOffline(projectId: task.projectId, taskId: task.id, text: text, id: key)
+            enqueueOffline(projectId: task.projectId, taskId: task.id, text: text, id: key, mac: mac)
             return true
         }
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json), "idempotencyKey": key]
         if let mode { body["mode"] = mode }
         let (ok, why) = await attempt { try await $0.send("POST", "/api/tasks/\(task.id)/messages", body: body) }
         if !ok, reach != .live, files.isEmpty, mode == nil {
-            enqueueOffline(projectId: task.projectId, taskId: task.id, text: text, id: key)
+            enqueueOffline(projectId: task.projectId, taskId: task.id, text: text, id: key, mac: mac)
             return true
         }
         if let why { fail(why) }
@@ -1557,6 +1559,8 @@ final class AppStore {
         let text: String
         /// The bot a task belongs to, for its outbox row.
         var projectId: String?
+        /// The computer it was going to.
+        var mac: String?
     }
 
     nonisolated static let inFlightKey = "surfers.inFlight"
@@ -1581,7 +1585,7 @@ final class AppStore {
         let id = UUID().uuidString
         let rest = String(draftKey.drop { $0 != ":" }.dropFirst())
         let owner = draftKey.hasPrefix("t:") ? task(rest)?.projectId : draftKey.hasPrefix("p:") ? rest : nil
-        Self.saveInFlight(Self.loadInFlight(defaults) + [InFlight(id: id, draftKey: draftKey, text: clean, projectId: owner)], defaults)
+        Self.saveInFlight(Self.loadInFlight(defaults) + [InFlight(id: id, draftKey: draftKey, text: clean, projectId: owner, mac: stateMac)], defaults)
         sendKeys[draftKey] = id
         return id
     }
@@ -1602,9 +1606,9 @@ final class AppStore {
         for h in left {
             let rest = String(h.draftKey.drop { $0 != ":" }.dropFirst())
             if h.draftKey.hasPrefix("p:") {
-                enqueueOffline(projectId: rest, taskId: nil, text: h.text, id: h.id)
+                enqueueOffline(projectId: rest, taskId: nil, text: h.text, id: h.id, mac: h.mac)
             } else if h.draftKey.hasPrefix("t:"), let owner = h.projectId {
-                enqueueOffline(projectId: owner, taskId: rest, text: h.text, id: h.id)
+                enqueueOffline(projectId: owner, taskId: rest, text: h.text, id: h.id, mac: h.mac)
             } else {
                 let now = drafts[h.draftKey] ?? ""
                 if !now.contains(h.text) { drafts[h.draftKey] = now.isEmpty ? h.text : h.text + "\n" + now }
@@ -1660,11 +1664,14 @@ final class AppStore {
         outbox[i].text = clean
         refused.remove(id)
         saveOutbox()
+        Task { await flushOutbox() }
     }
 
     func cancelOutbox(_ id: String) {
         outbox.removeAll { $0.id == id }
         saveOutbox()
+        // It may have held up the ones after it.
+        if refused.remove(id) != nil { Task { await flushOutbox() } }
     }
 
     /// Undo on a message taken out of the outbox: back where it was, to go when the Mac wakes.
@@ -1736,8 +1743,11 @@ final class AppStore {
                 stuck = why
                 if let row { Motion.flows { notSent(row) } }
                 guard let no = error as? APIError, no.refusal else { break }
-                if no.status == 404, await askState(api.mac), !there(item) {
-                    if outbox.contains(where: { $0.id == id }) { giveBack(item) }
+                // Kept by an app from before it was written down which computer it is for: it can be your other one's.
+                let others = item.mac == nil && relay.macs.count > 1
+                if no.status == 404, !others, await askState(api.mac), !there(item) {
+                    // As it is now: you may have changed it meanwhile, or taken it back.
+                    if let now = outbox.first(where: { $0.id == id }) { giveBack(now) }
                     continue
                 }
                 stays.insert(item.key)
@@ -2111,8 +2121,9 @@ final class AppStore {
     func reply(in thread: GroupThread, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:], idempotencyKey: String? = nil) async -> Bool {
         lastAsked = "thread:" + thread.id
         let key = idempotencyKey ?? sendKeys.removeValue(forKey: "th:" + thread.id) ?? UUID().uuidString
+        let mac = stateMac
         func wait() -> Bool {
-            enqueueOffline(projectId: thread.groupId, taskId: nil, text: text, id: key, threadId: thread.id, groupId: thread.groupId, models: models)
+            enqueueOffline(projectId: thread.groupId, taskId: nil, text: text, id: key, threadId: thread.id, groupId: thread.groupId, models: models, mac: mac)
             return true
         }
         if reach != .live, files.isEmpty { return wait() }

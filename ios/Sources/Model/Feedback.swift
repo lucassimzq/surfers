@@ -12,11 +12,13 @@ struct Notice: Identifiable {
     var kind: Kind = .info
     /// Takes back what the line says happened. Set, the line carries Undo.
     var undo: (@MainActor () -> Void)? = nil
+    /// Words of yours that have no place left in the app. Set, the line carries Copy.
+    var copy: String? = nil
 
     /// The mark before the words: a warning for a failure, none for the rest.
     var symbol: String? { kind == .error ? "exclamationmark.triangle.fill" : nil }
 
-    /// Long enough to read: 4 seconds, and a second more for each 15 characters past 40, up to 10. With Undo, at
+    /// Long enough to read: 4 seconds, and a second more for each 15 characters past 40, up to 10. With a button, at
     /// least 6: there is a button to reach.
     static func seconds(_ text: String, undo: Bool = false) -> Double {
         let read = min(10, 4 + Double(max(0, text.count - 40)) / 15)
