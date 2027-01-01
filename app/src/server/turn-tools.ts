@@ -151,7 +151,7 @@ export class TurnToolServer {
       }
     };
     for (const spec of t.tools) {
-      server.registerTool(spec.name, { description: spec.description, inputSchema: spec.shape }, async (args: any, extra: any) => {
+      server.registerTool(spec.name, { description: spec.description, inputSchema: spec.shape, ...(spec.atHand ? { _meta: { 'anthropic/alwaysLoad': true } } : {}) }, async (args: any, extra: any) => {
         const out = await tracked(spec.name, extra, async () => spec.run(args));
         if (typeof out === 'string') return { content: [{ type: 'text' as const, text: out }] };
         return { content: [{ type: 'text' as const, text: out.text }, ...(out.image ? [{ type: 'image' as const, data: out.image, mimeType: 'image/jpeg' }] : [])] };

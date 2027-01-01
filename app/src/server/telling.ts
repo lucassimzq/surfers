@@ -53,6 +53,21 @@ export class Telling {
     return marked;
   }
 
+  /**
+   * The agent's answer to something you wrote while it worked, given on purpose (tell_owner, or with its plan): shown
+   * at once. What it wrote just before says the same, and folds away.
+   */
+  reply(text: string): Message {
+    const m = this.host.add(text);
+    this.tell(m);
+    return m;
+  }
+
+  /** It is about to answer with tell_owner. */
+  replies(): void {
+    for (const m of this.since) this.answers.delete(m);
+  }
+
   /** The agent set its plan, with words for you or without. moved: it is in another phase than before. */
   plan(say: string, moved: boolean): void {
     // What it just wrote says it already; whether that was a note shows at its next step.

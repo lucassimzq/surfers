@@ -381,3 +381,27 @@ describe('the chat folds notes into their turn', () => {
     expect(html).not.toContain('cd /Users/a');
   });
 });
+
+describe('words Claude gives back as a thinking block', () => {
+  const play = (...replies: Record<string, unknown>[][]) => {
+    const got: string[] = [];
+    const req = { onText: (t: string) => got.push('text: ' + t), onThinking: (t: string) => got.push('thought: ' + t), onStep: (s: string) => got.push('step: ' + s) } as unknown as TurnRequest;
+    replies.forEach((blocks, i) => blocks.forEach((b) => forwardMessage({ type: 'assistant', message: { id: 'm' + i, content: [b] } }, req)));
+    forwardMessage({ type: 'result' }, req);
+    return got;
+  };
+  const th = (thinking: string) => ({ type: 'thinking', thinking });
+  const call = { type: 'tool_use', name: 'Read', input: { file_path: '/a/b.ts' } };
+
+  it('the second block in a row before a tool call is a text', () => {
+    expect(play([th('Hm.'), th('Half way there.'), call])).toEqual(['thought: Hm.', 'text: Half way there.', 'step: Read b.ts']);
+    expect(play([th(''), th('Half way there.'), call])).toEqual(['text: Half way there.', 'step: Read b.ts']);
+  });
+  it('anything else stays thinking', () => {
+    expect(play([th('Hm.'), call])).toEqual(['thought: Hm.', 'step: Read b.ts']);
+    expect(play([th('Hm.'), th('Well.'), { type: 'text', text: 'Hi.' }])).toEqual(['thought: Hm.', 'thought: Well.', 'text: Hi.']);
+    expect(play([th('Hm.')], [th('Well.'), call])).toEqual(['thought: Hm.', 'thought: Well.', 'step: Read b.ts']);
+    expect(play([th('Hm.'), th('Well.')])).toEqual(['thought: Hm.', 'thought: Well.']);
+    expect(play([th('Hm.'), th('This part of the response was interrupted before it finished.'), call])).toEqual(['thought: Hm.', 'step: Read b.ts']);
+  });
+});
