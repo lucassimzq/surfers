@@ -43,6 +43,8 @@ private struct CatchUpSheet: View {
     @State private var steps = 0
     /// Between two cards, with Reduce Motion.
     @State private var faded = false
+    /// What you had seen as your answer went out. What is asked while it is on its way is not what you answered.
+    @State private var before: CatchUp.Run?
 
     static let end = "end"
     static let corner: CGFloat = 38
@@ -134,7 +136,7 @@ private struct CatchUpSheet: View {
 
     private func card(_ item: CatchUp.Item) -> some View {
         CatchUpCard(item: item, opened: run.opened, front: front == item.id, marked: landed, markPlace: { if markPlace == nil { markPlace = $0 } },
-                    leave: { go(to: item) }, done: { done(item) })
+                    leave: { go(to: item) }, started: { before = run }, done: { done(item) })
     }
 
     private func head(ended: Bool) -> some View {
@@ -180,7 +182,7 @@ private struct CatchUpSheet: View {
     @ViewBuilder private func foot(ended: Bool) -> some View {
         if !ended, let item = run.current {
             HStack(alignment: .bottom, spacing: 0) {
-                CatchUpBox(item: item, sent: { if item.kind != .asks { return }; done(item) })
+                CatchUpBox(item: item, started: { before = run }, sent: { if item.kind != .asks { return }; done(item) })
                     .id(item.id)
                 Button(action: next) {
                     CentredSymbol("chevron.right", size: 17, weight: .semibold)
@@ -246,7 +248,8 @@ private struct CatchUpSheet: View {
 
     /// Answered, or sent on its way: the next one comes by itself, unless you have moved on already.
     private func done(_ item: CatchUp.Item) {
-        let (at, was) = (run.at, run)
+        let (at, was) = (run.at, before ?? run)
+        before = nil
         Task { @MainActor in
             try? await Task.sleep(for: Self.beat)
             guard run.current?.id == item.id else { return }

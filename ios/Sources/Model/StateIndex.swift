@@ -365,7 +365,8 @@ final class StateIndex {
         var artifactVersionsById: [String: Int] = [:]
         var openFormProjects = Set<String>()
         var blockedByProject: [String: AgentBlock] = [:]
-        /// The messages of a crew member's own chat that wait for you: open forms, and what it was blocked on.
+        /// What a crew member's own chat waits for you with: open forms by their message, and a block by what it is. Its
+        /// message is a new one each time you write or try again, and it is the same block still.
         var asksByProject: [String: Set<String>] = [:]
         var appMessagesByProject: [String: [Message]] = [:]
         /// By task id, for every task a message names (TaskMade.artifacts filled in).
@@ -577,7 +578,7 @@ final class StateIndex {
                         }
                         if let blk = m.blocked {
                             f.blockedByProject[m.projectId] = blk
-                            f.asksByProject[m.projectId, default: []].insert(m.id)
+                            f.asksByProject[m.projectId, default: []].insert("blocked:\(blk.agent):\(blk.why)")
                         }
                     }
                 }

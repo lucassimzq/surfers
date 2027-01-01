@@ -14,6 +14,8 @@ struct CatchUpCard: View {
     let markPlace: (CGRect) -> Void
     /// Opens its own chat.
     let leave: () -> Void
+    /// An answer, a step or a choice is on its way.
+    let started: () -> Void
     /// Answered, or a step was sent: on to the next one.
     let done: () -> Void
 
@@ -58,7 +60,10 @@ struct CatchUpCard: View {
         }
     }
 
-    private func hold(_ on: Bool, _ shown: [Message]) { held = on ? shown : nil }
+    private func hold(_ on: Bool, _ shown: [Message]) {
+        held = on ? shown : nil
+        if on { started() }
+    }
 
     private var gone: some View {
         Text("This was removed.").font(.callout).foregroundStyle(Theme.ink3)
@@ -123,7 +128,7 @@ struct CatchUpCard: View {
         }
         .id(visit)
         SendingRows(key: item.place.key, style: .thread)
-            .background { SentWatch(key: item.place.key, done: done) }
+            .background { SentWatch(key: item.place.key, started: started, done: done) }
     }
 
     // MARK: The parts
@@ -163,7 +168,7 @@ struct CatchUpCard: View {
     /// What you sent from here, on its way.
     private var sent: some View {
         SendingRows(key: item.place.key, style: .chat)
-            .background { SentWatch(key: item.place.key, done: done) }
+            .background { SentWatch(key: item.place.key, started: started, done: done) }
     }
 }
 
@@ -173,11 +178,13 @@ struct CatchUpCard: View {
 private struct SentWatch: View {
     @Environment(AppStore.self) private var store
     let key: String
+    let started: () -> Void
     let done: () -> Void
 
     var body: some View {
         Color.clear
             .onChange(of: store.picking(in: key)) { was, now in
+                if was == nil, now != nil { started() }
                 // Gone and in the chat: sent. Gone and not: it failed, and the button is back.
                 if let was, now == nil, store.landed(was, in: key) { done() }
             }
@@ -200,7 +207,9 @@ extension AppStore {
 struct CatchUpBox: View {
     @Environment(AppStore.self) private var store
     let item: CatchUp.Item
-    /// What you typed went out.
+    /// What you typed is on its way.
+    let started: () -> Void
+    /// It got there.
     let sent: () -> Void
 
     var body: some View {
@@ -210,6 +219,7 @@ struct CatchUpBox: View {
                 let works = task.busy || task.status == "working"
                 Composer(placeholder: task.question != nil ? task.composerPlaceholder : words(store.project(task.projectId)?.name), draftKey: item.place.key, projectId: task.projectId,
                          busy: works, live: MidTurn.takes(task.agent)) { text, files in
+                    started()
                     let ok = await store.message(task: task, text, files: files)
                     if ok { sent() }
                     return ok
@@ -219,6 +229,7 @@ struct CatchUpBox: View {
         case .chat(let id):
             if let project = store.project(id) {
                 Composer(placeholder: words(project.name), draftKey: item.place.key, projectId: id, busy: project.leadBusy, live: MidTurn.takes(project.agent)) { text, files in
+                    started()
                     let ok = await store.message(project: project, text, files: files)
                     if ok { sent() }
                     return ok
@@ -229,6 +240,7 @@ struct CatchUpBox: View {
             if let thread = store.thread(id), let group = store.group(thread.groupId) {
                 let members = store.members(group)
                 Composer(placeholder: words(group.name), draftKey: item.place.key, projectId: group.id, mentions: members) { text, files in
+                    started()
                     let ok = await store.reply(in: thread, text, files: files)
                     if ok { sent() }
                     return ok
