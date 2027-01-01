@@ -86,8 +86,8 @@ final class SideViewTests: XCTestCase {
     func testTheButtonOpensIt() async throws {
         let side = Side(recent: ["p_budget"])
         let w = try await show(side)
-        let button = try row("Chats", in: w)
-        XCTAssertEqual(button.accessibilityValue, "1 new", "what waits in the other chats")
+        _ = try row("Chats", in: w)
+        XCTAssertEqual(try row("Catch up", in: w).accessibilityValue, "1 new", "what waits in the other chats has its own button")
         XCTAssertFalse(elements(w).contains { ($0.accessibilityLabel ?? "").hasPrefix("Trip Planner") }, "behind the chat, the list isn't read out")
         side.open = true
         try await Task.sleep(for: .seconds(1))

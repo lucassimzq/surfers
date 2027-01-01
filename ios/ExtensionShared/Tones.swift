@@ -5,11 +5,11 @@ import UIKit
 /// (Sources/UI/Theme.swift, from design/tokens.json). Theme itself needs the whole app, so these are named again here.
 /// Keep the values in step.
 enum Tones {
-    static let bg = pair(0xFAFAF9, 0x16171A)
-    static let raised = pair(0xEFEFEC, 0x212327)
-    static let ink = pair(0x141518, 0xF2F3F5)
-    static let ink2 = pair(0x50545C, 0xA9ADB6)
-    static let ink3 = pair(0x666A73, 0x8A8F99)
+    static let bg = pair(0xFFFFFF, 0x121212)
+    static let raised = pair(0xF1F1EE, 0x1E1E1E)
+    static let ink = pair(0x1A1B1E, 0xEDEDED)
+    static let ink2 = pair(0x565960, 0xA6A6A6)
+    static let ink3 = pair(0x6B6E76, 0x8A8A8A)
     static let work = pair(0x2F5BFF, 0x8FA8FF)
     /// Yellow only ever means "needs you".
     static let signal = pair(0xFFD60A, 0xFFD60A)

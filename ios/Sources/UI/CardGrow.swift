@@ -16,6 +16,12 @@ enum CardSpots {
         if views[id]?.allObjects.isEmpty == true { views[id] = nil }
     }
 
+    /// Where something is in its window, however small or near the edge: a button in the bar.
+    static func place(_ id: String) -> CGRect? {
+        for view in views[id]?.allObjects ?? [] where view.window != nil && view.bounds.width > 0 { return view.convert(view.bounds, to: nil) }
+        return nil
+    }
+
     /// The card in the window's own coordinates, when it can be seen.
     static func rect(_ id: String) -> CGRect? {
         for view in views[id]?.allObjects ?? [] {

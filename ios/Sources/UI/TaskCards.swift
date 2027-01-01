@@ -17,7 +17,7 @@ struct NextStepsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(steps, id: \.label) { step in
-                TapButton(chat: chat, label: step.label, radius: Theme.Radius.button, height: 44, tap: { tap(step.label) }) { look in
+                TapButton(chat: chat, label: step.label, radius: Theme.Radius.round, height: 44, tap: { tap(step.label) }) { look in
                     face(step, look)
                 }
             }
@@ -45,11 +45,11 @@ struct NextStepsCard: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(look == .wait ? Theme.edge : filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+        .background(look == .wait ? Theme.edge : filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: Theme.Radius.round, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.round, style: .continuous))
     }
 }
 

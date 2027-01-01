@@ -16,35 +16,46 @@ struct SideButton: View {
     var body: some View {
         // It stays while the name at the top says who it is (Arrival): two things changing at once read as a jump.
         let news = store.newsElsewhere(than: chat)
-        Menu {
-            RecentRows(open: chat)
-        } label: {
-            HStack(spacing: 8) {
+        HStack(spacing: 0) {
+            Menu {
+                RecentRows(open: chat)
+            } label: {
                 SideLines().frame(width: box, height: box)
-                // One mark, never two: what needs you comes first.
-                if news.needs {
-                    NeedsDot().frame(minWidth: 18).modifier(PopIn(plays: here))
-                } else if news.new > 0 {
-                    UnreadBadge(count: news.new).modifier(PopIn(plays: here))
-                }
+                    .contentShape(Rectangle().inset(by: -12))
+            } primaryAction: {
+                Keyboard.close()
+                side?.open = true
             }
-            // The glass keeps 10pt around what is in it and is never narrower than 44: with these the lines are 13pt from
-            // its edge with a mark or without, and the mark is as far from the other end as from the top. (An iPhone Duo's
-            // bar is 48 tall: there they are 2pt off that.)
-            .padding(.leading, news.shows ? wide : 0)
-            .padding(.trailing, news.shows ? wide + 1 : 0)
-            .chromeTextCap()
-            // The bar gives the glass its new size at once, so the lines don't slide after it: only the mark grows in.
-            .animation(nil, value: news)
-        } primaryAction: {
-            Keyboard.close()
-            side?.open = true
+            .accessibilityLabel("Chats")
+            .accessibilityHint("Opens the sidebar. Hold for your last chats.")
+            if news.shows {
+                // One mark, never two: what needs you comes first. It is a button of its own, in the same glass: it goes
+                // through what is new, one thing at a time (CatchUpLayer).
+                Button { side?.catchUp(store.index.catchUp, than: chat) } label: {
+                    Group {
+                        if news.needs { NeedsDot().frame(minWidth: 18) } else { UnreadBadge(count: news.new) }
+                    }
+                    .modifier(PopIn(plays: here))
+                    // Its half of the glass takes the tap, up to the lines.
+                    .padding(.leading, 8)
+                    .contentShape(Rectangle().inset(by: -12).offset(x: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Catch up")
+                .accessibilityValue(news.spoken)
+            }
         }
+        // The glass keeps 10pt around what is in it and is never narrower than 44: with these the lines are 13pt from
+        // its edge with a mark or without, and the mark is as far from the other end as from the top. (An iPhone Duo's
+        // bar is 48 tall: there they are 2pt off that.)
+        .padding(.leading, news.shows ? wide : 0)
+        .padding(.trailing, news.shows ? wide + 1 : 0)
+        .chromeTextCap()
+        // The bar gives the glass its new size at once, so the lines don't slide after it: only the mark grows in.
+        .animation(nil, value: news)
+        .background { CardSpot(id: CatchUpSpot.button) }
         .onAppear { Task { @MainActor in here = true } }
         .tint(Theme.ink)
-        .accessibilityLabel("Chats")
-        .accessibilityValue(news.spoken)
-        .accessibilityHint("Opens the sidebar. Hold for your last chats.")
     }
 
     /// In a toolbar the glass fits its circle to an icon-sized item.
@@ -178,12 +189,8 @@ extension AppStore {
         }
     }
 
-    /// What waits outside the chat you are in, for the sidebar's button.
+    /// What waits outside the chat you are in, for the sidebar's button: how many things, as Catch up goes through them.
     func newsElsewhere(than chat: String?) -> SideNews {
-        index.waiting.reduce(into: SideNews()) { sum, one in
-            guard one.key != chat else { return }
-            if one.value.needs { sum.needs = true }
-            sum.new += one.value.new
-        }
+        CatchUp.news(index.catchUp, than: chat)
     }
 }

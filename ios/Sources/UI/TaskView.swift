@@ -132,10 +132,7 @@ struct TaskView: View {
                         .padding(.top, 8)
                         .sheet(isPresented: $answering) { FormSheet(messageId: formId) }
                     } else if asks {
-                        QuestionBody(task: task, onYellow: true)
-                            .padding(16)
-                            .foregroundStyle(Theme.sigInk)
-                            .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+                        AskCard(task: task)
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                             .transition(.move(edge: .bottom).combined(with: .opacity))

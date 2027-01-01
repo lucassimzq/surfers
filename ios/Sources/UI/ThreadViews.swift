@@ -160,11 +160,7 @@ struct ThreadScreen: View, Equatable {
                                 FormChatCard(message: form)
                                     .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.signal, lineWidth: 1.5) }
                             } else {
-                                QuestionBody(task: t, onYellow: true)
-                                    .padding(14)
-                                    .foregroundStyle(Theme.sigInk)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                AskCard(task: t)
                             }
                         }
                     }

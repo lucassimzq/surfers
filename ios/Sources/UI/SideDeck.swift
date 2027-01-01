@@ -15,6 +15,12 @@ final class Side {
     /// Where the switch goes. Set by HomeView; `asLeft` opens the thread or task you had open there too.
     @ObservationIgnored var go: (SideRow, _ asLeft: Bool) -> Void = { _, _ in }
     @ObservationIgnored var openTask: (AgentTask) -> Void = { _ in }
+    /// Any other screen: a thread, a computer. Set by HomeView too.
+    @ObservationIgnored var openRoute: (Route) -> Void = { _ in }
+    /// Catching up, over everything, while it is open (CatchUpLayer).
+    var catching: CatchUp.Run?
+    /// What it grew out of: the mark beside the two lines, or its row in the sidebar.
+    @ObservationIgnored var catchingFrom = CatchUpSpot.button
     /// The chat on screen was removed: go to another.
     @ObservationIgnored var gone: (String) -> Void = { _ in }
     /// Open and at rest: only then do rows glide. What moved while it was closed is just where it is now.
@@ -23,6 +29,16 @@ final class Side {
     init(recent: [String] = RecentChats.load(), open: Bool = false) {
         self.recent = recent
         self.open = open
+    }
+
+    /// Goes through what is new, all but the chat you are in: you are looking at that one.
+    func catchUp(_ items: [CatchUp.Item], than chat: String?, from spot: String = CatchUpSpot.button) {
+        let new = items.filter { $0.chat != chat }
+        guard !new.isEmpty, catching == nil else { return }
+        Keyboard.close()
+        catchingFrom = spot
+        catching = CatchUp.Run(new, opened: TaskSections.ms())
+        open = false
     }
 
     func visited(_ id: String) {

@@ -106,6 +106,8 @@ struct HomeView: View {
         .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await store.signOut() } }
         }
+        // Under the artifact, which can be opened from it; inside the values below, which it needs too.
+        .overlay { CatchUpLayer(side: side) }
         // Outside the stack, not on its root: values set inside a stack don't reach pushed screens, so a project's
         // Board sheet couldn't open a task.
         // The same three closures every time this draws (HomeRouter): made here anew, they read as changed, and every
@@ -127,6 +129,7 @@ struct HomeView: View {
         .onAppear {
             side.go = { show($0, asLeft: $1) }
             side.openTask = open(task:)
+            side.openRoute = go
             side.gone = { id in if Self.chat(path) == id { path = []; start() } }
             follow()
             start()
@@ -301,6 +304,7 @@ struct HomeView: View {
         making = nil
         tasksOf = nil
         store.openArtifact = nil
+        side.catching = nil
         let next: [Route]
         switch target {
         // A group's messages carry the group's id where a bot's id would be.
@@ -663,10 +667,20 @@ struct ProjectRow: View {
 @MainActor
 struct QuestionBody: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openRoute) private var openRoute
     let task: AgentTask
     var onYellow = false
+    /// With the mark before the question. A row that already has the task's own mark leaves it out.
+    var headed = true
+    /// On its yellow card (AskCard): whether the mark is there yet, and where it is.
+    var marked = true
+    var place: (CGRect) -> Void = { _ in }
     @State private var tapped = 0
     @State private var answered = 0
+
+    @ViewBuilder private func head(_ q: Question) -> some View {
+        if onYellow, headed { AskHead(text: q.text, marked: marked, place: place) } else { Text(ReplyWords.line(q.text)).font(.callout).fixedSize(horizontal: false, vertical: true) }
+    }
 
     private func send(_ option: String) {
         tapped += 1
@@ -689,7 +703,7 @@ struct QuestionBody: View {
                 Text(option)
             }
         }
-        .buttonStyle(InkButton(quiet: quiet, wide: true, wrap: wrap))
+        .buttonStyle(InkButton(quiet: quiet, wide: true, wrap: wrap, fill: onYellow ? Theme.answer : Theme.hover))
         // The others fade while one is on its way; the tapped one stays bright with its spinner.
         .opacity(sending == nil || sending == option ? 1 : 0.45)
         .accessibilityValue(sending == option ? "Sending" : "")
@@ -702,8 +716,8 @@ struct QuestionBody: View {
     var body: some View {
         if let q = task.question, q.kind == "form", task.threadId != nil, let formId = q.formId {
             // A bot's part of a group thread is hidden: its form opens right here.
-            VStack(alignment: .leading, spacing: 10) {
-                Text(ReplyWords.line(q.text)).font(.callout)
+            VStack(alignment: .leading, spacing: 12) {
+                head(q)
                 Button("Answer") { form = true }
                     .buttonStyle(InkButton(wide: true))
             }
@@ -711,17 +725,18 @@ struct QuestionBody: View {
         } else if let q = task.question, q.kind == "error", let agent = q.signIn {
             // Its AI's sign-in expired: Sign in, then Continue, the same as the Mac.
             SignInCard(agent: agent, task: true, retry: { await store.answer(task, q.options.first ?? "Continue") }, instead: { a in await store.continueTask(task, on: a) }, inline: true)
+                .padding(onYellow ? 4 : 0)
         } else if let q = task.question, q.kind == "form" {
             // The form itself opens from the task, where its questions are.
-            VStack(alignment: .leading, spacing: 10) {
-                Text(ReplyWords.line(q.text)).font(.callout)
+            VStack(alignment: .leading, spacing: 12) {
+                head(q)
                 // In a plain chat the form is in the bot's chat itself.
-                NavigationLink(value: store.plainTask(task.id) ? Route.project(task.projectId) : Route.task(task.id)) { Text("Answer") }
+                Button("Answer") { openRoute(store.plainTask(task.id) ? .project(task.projectId) : .task(task.id)) }
                     .buttonStyle(InkButton(wide: true))
             }
         } else if let q = task.question {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(ReplyWords.line(q.text)).font(.callout).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 12) {
+                head(q)
                 if let detail = q.detail, !detail.isEmpty {
                     Text(detail)
                         .font(.footnote.monospaced())
@@ -732,7 +747,7 @@ struct QuestionBody: View {
                 }
                 if q.kind == "computer" {
                     // A sign-in handed to you: the screen has its own Done — hand back bar.
-                    NavigationLink(value: Route.sandbox(task.projectId)) {
+                    Button { openRoute(.sandbox(task.projectId)) } label: {
                         Label("Open the computer", systemImage: "display")
                     }
                     .buttonStyle(InkButton(wide: true))
@@ -767,7 +782,7 @@ struct QuestionBody: View {
                             Label { Text("Continue on \(Words.agent(alt)) instead") } icon: { AgentMark(id: alt, size: 15) }
                         }
                     }
-                    .buttonStyle(InkButton(quiet: true, wide: true))
+                    .buttonStyle(InkButton(quiet: true, wide: true, fill: onYellow ? Theme.answer : Theme.hover))
                     .disabled(continuing != nil || store.sendingAnswer(q.id) != nil)
                 }
             }
