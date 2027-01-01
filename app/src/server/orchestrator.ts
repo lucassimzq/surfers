@@ -69,6 +69,8 @@ import { canBeNote, makesNotes } from '../shared/progress.js';
 import { shimmerTitle } from '../shared/task-meta.js';
 import { Telling } from './telling.js';
 import { SAY_RULE, sayNews } from './say-words.js';
+import { TOOLS_SERVER } from './tools-server.js';
+import { FIRST_RULE, GO_FIRST_NEWS, GoFirst, OFFER_RULE, lookOn, lookSystem, offerNote, saysYes, wroteFirstNote } from './go-first.js';
 import { prOfTask } from '../shared/pr-status.js';
 import { cutNext, mendsPr, pickIdea, sameStep, shipSteps, stepAction } from '../shared/next-steps.js';
 import { PAUSED_LINE } from '../shared/task-meta.js';
@@ -155,6 +157,11 @@ const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
 /** How many questions one chat or task may put to the crew in CREW_ASK_WINDOW, so bots don't go round in circles. */
 const CREW_ASK_LIMIT = 6;
 const CREW_ASK_WINDOW = 30 * 60_000;
+/** For a tool of an app only tasks use, or one that came with the AI's own account (Grok's Gmail, say), which Surfers has no rules for. */
+const NOT_HERE = "This chat can't use that app. Go on without it. If the work really needs it, start a task for it, or ask for the app with ask_access.";
+/** What a bot's quiet look may use (go-first.ts): reading, and the app's own tools that only read. */
+const LOOK_READS = ['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch'];
+const LOOK_TOOLS = ['read_memory', 'search_memory', 'data_read', 'list_tasks', 'list_prs', 'list_routines'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 /** Steps that only look. Any other may have changed the code (each AI has its own names for that): then git says. */
@@ -200,6 +207,18 @@ export class Orchestrator {
   private prWork: PrWorkspace;
   readonly prCards: PrCards;
   private queues: QueueManager;
+  /** Bots that write to you first, rarely (go-first.ts). */
+  private goFirst = new GoFirst({
+    projects: () => this.data.projects,
+    changed: () => this.store.changed(),
+    ready: (p) => this.mayLook(p),
+    look: (p, prompt) => this.look(p, prompt),
+    say: (p, text) => {
+      const m = this.addMessage({ projectId: p.id, role: 'assistant', text, first: true, by: this.stampOf(p.agent || 'claude', p.model, p.effort) });
+      this.touch(p, m.text);
+    },
+    run: (p, fn) => this.queue('first:' + p.id, fn),
+  });
   private groups: GroupOrchestrator;
   private chains = new Map<string, Promise<unknown>>();
   /** Work started without awaiting it (a thread message finding its bots and starting their tasks), for idle(). */
@@ -285,6 +304,8 @@ export class Orchestrator {
   retryDelays = [3_000, 10_000, 30_000];
   /** How long an asked bot gets to answer another bot (ask_crew). Overridable in tests. */
   crewAnswerMs = 180_000;
+  /** How long a bot's quiet look may take (go-first.ts). */
+  lookMs = 5 * 60_000;
 
   constructor(
     private store: Store,
@@ -1449,7 +1470,7 @@ export class Orchestrator {
     const run = this.startRun({ projectId: p.id });
     const mineNow = delivered.filter((m) => m.role === 'user').at(-1);
     const react = new TurnReaction(this.reactions, { projectId: p.id }, mineNow, this.lastAsked(p, mineNow), text, !!handoff, this.stampOf(p.agent || 'claude', p.model, p.effort));
-    const heard = mineNow ? this.reactions.yours({ projectId: p.id }) : '';
+    const heard = mineNow ? this.reactions.yours({ projectId: p.id }) + this.wentFirst(p, mineNow) : '';
     const notes = this.telling(run, { projectId: p.id }, this.stampOf(p.agent || 'claude', p.model, p.effort), p.agent);
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
@@ -1486,21 +1507,21 @@ export class Orchestrator {
       ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + heardOf.news + heard + sayNews(agent) + base,
+      prompt: (switched ? this.recap(p.id, undefined, agent) : p.leadSessionId && p.reactSession !== p.leadSessionId ? REACT_NEWS : '') + (!switched && p.leadSessionId && p.goFirstSession !== p.leadSessionId ? GO_FIRST_NEWS : '') + heardOf.news + heard + sayNews(agent) + base,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
       cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE + SAY_RULE,
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + accounts + crewRules(p, this.data.projects) + REACT_RULE + SAY_RULE + OFFER_RULE + FIRST_RULE,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...this.tellOwnerTools('lead:' + p.id, notes), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
       ...this.liveHooks('lead:' + p.id, { projectId: p.id }, home),
       mayStart: (own) => this.mayStart(p, own),
-      canUseTool: noteRefusals(refused, async (name, input) => rule(name, input) || { allow: false, message: 'The lead does not edit files or run commands. Start a task for that.' }),
+      canUseTool: noteRefusals(refused, async (name, input) => rule(name, input) || { allow: false, message: [...WRITE_TOOLS, 'Bash'].includes(name) ? 'The lead does not edit files or run commands. Start a task for that.' : NOT_HERE }),
       // With the whole tool set, the same rules also run before Claude Code's own (rulesFirst in engine.ts).
       ...(plain
         ? {
@@ -1572,8 +1593,10 @@ export class Orchestrator {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
       p.reactSession = res.sessionId;
+      p.goFirstSession = res.sessionId;
       p.accountsTold = heardOf.told;
     }
+    if (mineNow && !res.error) delete p.offered;
     this.halted.delete('lead:' + p.id);
     // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
     const signIn = !!res.error && !halted && (res.signIn || isSignInError(res.error));
@@ -1825,6 +1848,12 @@ export class Orchestrator {
       ...this.skillTools(p),
       this.formTool({ projectId: p.id }),
       this.schedulePromptTool(p.id),
+      {
+        name: 'write_first',
+        description: 'What you look at for the owner by your own idea (schedule_prompt with asked false). Without arguments it lists it. on: false when the owner tells you not to write to them first, true when they want it again. drop: forget one, by its id.',
+        shape: { on: z.boolean().optional(), drop: z.string().optional().describe('The id from the list, like w_12ab') },
+        run: async (a) => this.goFirst.set(p, a),
+      },
       ...this.routineTools(p),
       ...this.dataTools(p),
       {
@@ -2449,7 +2478,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + SAY_RULE + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + accounts + REACT_RULE + SAY_RULE + (t.threadId ? '' : OFFER_RULE) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -3746,6 +3775,98 @@ export class Orchestrator {
     }
   }
 
+  /** What your message may be answering: what the bot wrote first since its last turn, and the step it offered. */
+  private wentFirst(p: Project, mine: Message): string {
+    const all = this.data.messages;
+    const wrote: string[] = [];
+    for (let i = all.indexOf(mine) - 1; i >= 0; i--) {
+      const m = all[i];
+      if (m.projectId !== p.id || m.taskId || m.threadId || (m.role !== 'assistant' && m.role !== 'user')) continue;
+      if (!m.first) break;
+      wrote.unshift(m.text);
+    }
+    const offer = p.offered && sameStep(mine.text) !== sameStep(p.offered) ? offerNote(p.offered) : '';
+    return (wrote.length ? wroteFirstNote(wrote) : '') + offer;
+  }
+
+  /** Whether a bot may take its quiet look: its AI is connected and its plan isn't nearly used up. */
+  private async mayLook(p: Project): Promise<boolean> {
+    const agent: AgentId = p.agent || 'claude';
+    const u = this.data.usage?.[agent];
+    if (this.usage?.limited(agent) || (u?.session?.pct ?? 0) >= 90 || (u?.week?.pct ?? 0) >= 90) return false;
+    return !this.agents || this.agents.ready(agent);
+  }
+
+  /** The quiet look (go-first.ts): a conversation of its own, as when another bot asks it something, that can only read. */
+  private async look(p: Project, prompt: string): Promise<string[]> {
+    const agent: AgentId = p.agent || 'claude';
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), this.lookMs);
+    const parts: string[] = [];
+    const refused: string[] = [];
+    try {
+      const reads = [...this.leadTools(p, []), ...this.dataStores.tools(p, () => undefined)].filter((x, i, all) => LOOK_TOOLS.includes(x.name) && all.findIndex((y) => y.name === x.name) === i);
+      const apps = Object.entries((await this.mcp?.configsFor(p, 'lead')) || {});
+      const gate = (name: string, input: Record<string, unknown>): Permission => {
+        const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
+        if (priv) return { allow: false, message: privacyRefusal(priv) };
+        if (LOOK_READS.includes(name) || this.mcp?.readsOnly(p, name)) return { allow: true };
+        // Some AIs read files with commands: the ones that only look are fine.
+        const command = shellCommand(name, input || {});
+        if (command !== undefined && checkCommand(command, []).safe) return { allow: true };
+        refused.push(name);
+        return { allow: false, message: 'This look can only read. Go on without it. If more is needed, offer it to the owner in your message.' };
+      };
+      const turn = async (words: string, sessionId?: string) => this.runEngine({ projectId: p.id }, {
+        role: 'lead',
+        oneOff: true,
+        agent,
+        agentKey: await this.agents?.key(agent),
+        prompt: words,
+        sessionId,
+        attachments: [],
+        cwd: this.leadHome(p),
+        extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
+        model: p.model,
+        effort: this.chooseModel(agent, p.model, 'medium').effort,
+        system: lookSystem(p, this.memory.prompt(p.id), this.chatLines(p.id), reads.map((x) => x.name)) + this.dataStores.promptLines(p.id),
+        tools: reads,
+        disallowedTools: [],
+        // Only Claude asks the app about every call to a connected app. With the others, one that can also change things stays out.
+        mcpServers: Object.fromEntries(apps.filter(([key]) => this.mcp!.hasReading(p, key, agent !== 'claude'))),
+        apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
+        mayStart: (own) => this.mayStart(p, own),
+        canUseTool: async (name, input) => gate(name, input),
+        // Also before Claude Code's own rules, which a repo's settings can add to.
+        preCheck: (name, input) => {
+          if (reads.some((x) => name === `mcp__${TOOLS_SERVER}__${x.name}`)) return undefined;
+          const r = gate(name, input);
+          return r.allow ? undefined : { decision: 'deny', message: r.message };
+        },
+        onText: (x) => void parts.push(x),
+        onStep: () => undefined,
+        onTokens: (_sessionId, total) => {
+          p.leadTokens = addUse(p.leadTokens, total);
+          this.usageLog.add(Date.now(), agent, p.id, undefined, total);
+          this.store.changed();
+        },
+        signal: abort.signal,
+      });
+      let res = await turn(prompt);
+      // Antigravity ends its turn at a refusal, often in the middle of a sentence: it is sent on, twice at most.
+      for (let n = 0; n < 2 && refused.length && res.sessionId && (res.error || !parts.length) && !res.signIn && !abort.signal.aborted; n++) {
+        parts.length = 0;
+        res = await turn(lookOn([...new Set(refused.splice(0))]), res.sessionId);
+      }
+      if (res.error) throw new Error(abort.signal.aborted ? 'it took too long' : res.error);
+      // Nothing to say is said in a word. No word at all is a look that went wrong.
+      if (!parts.some((x) => x.trim())) throw new Error('it ended without a word');
+    } finally {
+      clearTimeout(timer);
+    }
+    return parts;
+  }
+
   /** The reply in a project's main chat that carries a suggestion. */
   private chatNext(projectId: string): Message | undefined {
     for (let i = this.data.messages.length - 1; i >= 0; i--) {
@@ -3774,13 +3895,28 @@ export class Orchestrator {
     if (asks) {
       if (t) this.dropSteps(t);
     }
-    if (chat) delete this.chatNext(m.projectId)?.next;
+    const p = chat ? this.data.projects.find((x) => x.id === m.projectId) : undefined;
+    if (p) this.passOffer(p, m, asks);
     if (asks) return m;
     const { text, steps } = cutNext(m.text);
     if (!steps.length || !text) return m;
     if (t) t.nextIdea ??= this.ideaOf(t, steps);
-    const idea = chat ? pickIdea(steps, (label) => this.goneInChat(m.projectId, label)) : undefined;
+    const idea = chat ? pickIdea(steps, (label) => !!p?.ideasOffered?.includes(sameStep(label)) || this.goneInChat(m.projectId, label)) : undefined;
     return { ...m, text, ...(idea ? { next: [idea] } : {}) };
+  }
+
+  /**
+   * A message goes under the chat's suggestion, so it is over. Unless you said yes, it isn't offered again: you wrote
+   * about something else, or a later turn (a job, a look of its own) spoke and you had left it.
+   */
+  private passOffer(p: Project, m: Omit<Message, 'id' | 'at'>, asks: boolean): void {
+    const was = this.chatNext(p.id);
+    const label = was?.next?.[0]?.label;
+    if (!was || !label) return;
+    delete was.next;
+    const later = m.first || this.data.messages.slice(this.data.messages.indexOf(was) + 1).some((x) => x.projectId === p.id && !x.taskId && !!x.app);
+    if (asks) p.offered = label;
+    if (asks ? !saysYes(m.text, label) : later) p.ideasOffered = [...new Set([...(p.ideasOffered || []), sameStep(label)])].slice(-30);
   }
 
   /** You wrote to the task: its steps go at once, and the idea among them isn't offered again. */
@@ -5866,8 +6002,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   sendQueuedNow(id: string): { ok: true } { return this.queues.sendQueuedNow(id); }
   resumeQueue(projectId: string, taskId?: string): { ok: true } { return this.queues.resumeQueue(projectId, taskId); }
   schedulePrompt(input: { projectId: string; taskId?: string; text: string; attachments?: unknown; kind: 'scheduled' | 'after_task' | 'paused'; runAt?: number; afterTaskId?: string }): QueuedPrompt { return this.queues.schedulePrompt(input); }
-  checkScheduled(now = Date.now()): void { this.queues.checkScheduled(now); }
-  private schedulePromptTool(projectId: string, taskId?: string): ToolSpec { return this.queues.schedulePromptTool(projectId, taskId); }
+  checkScheduled(now = Date.now()): void {
+    this.queues.checkScheduled(now);
+    if (!this.isDraining?.()) this.goFirst.check(now);
+  }
+  private schedulePromptTool(projectId: string, taskId?: string): ToolSpec {
+    return this.queues.schedulePromptTool(projectId, taskId, taskId ? undefined : (a) => this.goFirst.watch(this.store.project(projectId), a));
+  }
   checkRoutines(now = Date.now()): void { this.queues.checkRoutines(now); }
   runRoutineNow(id: string): Promise<Task> { return this.queues.runRoutineNow(id); }
   private fireGithubEvent(projectId: string, pr: PullRequest, event: RoutineGithubEvent): void { this.queues.fireGithubEvent(projectId, pr, event); }
@@ -6095,6 +6236,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     this.removeDir(path.join(this.store.dir, 'worktrees', p.id));
     this.removeDir(this.files.dirOf(p.id));
     this.chains.delete('lead:' + p.id);
+    this.chains.delete('first:' + p.id);
     this.halted.delete('lead:' + p.id);
     this.store.changed();
   }

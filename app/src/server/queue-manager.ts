@@ -20,6 +20,7 @@ import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines
 import { attachmentNote, type AttachedFile, type Attachments } from './attachments.js';
 import type { ToolSpec } from './engine.js';
 import { jobLine } from '../shared/app-sent.js';
+import { timeOf } from './go-first.js';
 import { attachedTo } from './orchestrator-helpers.js';
 import type { PlanUsageWatch } from './plan-usage.js';
 import { outside } from './outside.js';
@@ -409,7 +410,8 @@ export class QueueManager {
     }
   }
 
-  schedulePromptTool(projectId: string, taskId?: string): ToolSpec {
+  /** watch: in a bot's chat, how it notes something of its own idea, which the app keeps rare and quiet (go-first.ts). */
+  schedulePromptTool(projectId: string, taskId?: string, watch?: (a: { about?: string; words: string; at: number; by?: number }) => string): ToolSpec {
     return {
       name: 'schedule_prompt',
       description: 'Schedule a follow-up prompt in this chat (after in_minutes, at run_at_iso, after after_task_id finishes, or saved paused).',
@@ -419,8 +421,19 @@ export class QueueManager {
         run_at_iso: z.string().optional().describe('ISO 8601 timestamp'),
         after_task_id: z.string().optional().describe('Task id in this project to wait for'),
         paused: z.boolean().optional().describe('Save paused without a timer'),
+        ...(watch
+          ? {
+              asked: z.boolean().optional().describe('true when the owner asked for it (it runs on time, every time). false when it is your own idea: a day to look quietly and write only if it matters. Then give run_at_iso (a day is enough) and about'),
+              about: z.string().optional().describe('Only with asked false: what it is about in a few words, with its date, like "Northwind card bill, due 12 January"'),
+              by_iso: z.string().optional().describe('Only with asked false: the day it has to be done by, if there is one'),
+            }
+          : {}),
       },
       run: async (a) => {
+        if (watch && a.asked === false) {
+          const at = typeof a.in_minutes === 'number' ? Date.now() + Math.round(a.in_minutes * 60_000) : timeOf(a.run_at_iso);
+          return watch({ about: a.about, words: String(a.text || ''), at, ...(a.by_iso ? { by: timeOf(a.by_iso, true) } : {}) });
+        }
         if (a.after_task_id) {
           const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'after_task', byAgent: true, afterTaskId: a.after_task_id });
           const dep = this.h.data.tasks.find((x) => x.id === a.after_task_id);

@@ -899,6 +899,19 @@ export class McpLibrary {
     return { server, tool, rule, why: limited ? `${server.name} is read only, so ${tool} is blocked. The owner can change that in Settings, Apps. Don't use another account instead.` : `${server.name}: ${tool} is blocked in Settings.` };
   }
 
+  /** A tool that only reads, by the app's own word, and that agents may use without asking you. */
+  readsOnly(p: Project, fullName: string): boolean {
+    const m = this.ruleFor(p, 'lead', fullName);
+    return m?.rule === 'allow' && m.server.tools.find((t) => t.name === m.tool)?.readOnly === true;
+  }
+
+  /** Whether an app has something to read. all: and nothing else an agent could use. */
+  hasReading(p: Project, key: string, all: boolean): boolean {
+    const s = this.serversFor(p, 'lead').find((x) => x.key === key);
+    const open = (s?.tools || []).filter((t) => toolRule(s!, t.name) !== 'block');
+    return all ? open.length > 0 && open.every((t) => t.readOnly) : open.some((t) => t.readOnly);
+  }
+
   /** Why a call to an account must not go through whatever else allows it in a task: you took it away while the turn ran. */
   takenAway(p: Project, fullName: string): string | undefined {
     const t = parseToolName(fullName);

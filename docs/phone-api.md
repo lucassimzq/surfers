@@ -206,6 +206,8 @@ Since 2026-11-21 (docs/decisions.md). Two fields are new on `Task`. Types are `C
 
 **`message.next?: { label }[]`** on `role: "assistant"` messages in a bot's own chat: its one suggestion, checked by the Mac. Show it under the last reply; it goes once you write. The Mac takes `> [!NEXT]` blocks out of the words, so never draw one found in an older message.
 
+**`message.first?: true`** on `role: "assistant"` messages in a bot's own chat (since 2027-01-01): nobody asked, the bot wrote first (docs/decisions.md, "Bots go first"). Show it as any other reply; it counts as unread and notifies the same way. What a bot watches is `project.first`, which the phone doesn't show.
+
 **Reopening.** `POST /api/tasks/:id/messages` to a `done` task reopens it: `status` goes to `working`, `line` to "Reopened.", and its copy comes back (on its branch, or a new branch `<old>-2` from the latest base when its work was merged). A `system` message "Reopened" or "Reopened · new branch <name> from <base>" follows your message; show it as a quiet centred line. The message box stays on Done tasks, reading "Add to this task. It picks up where it left off". Forms in a Done task stay closed.
 
 ## Not there yet

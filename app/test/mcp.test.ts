@@ -136,7 +136,7 @@ describe('MCP servers', () => {
     expect(lead.servers).toEqual(['alpha']); // Beta is tasks only
     expect(lead.answers['mcp__alpha__wipe']).toMatch(/blocked/);
     expect(lead.answers['mcp__alpha__shout']).toMatch(/cannot ask/);
-    expect(lead.answers['mcp__beta__anything']).toMatch(/does not edit/);
+    expect(lead.answers['mcp__beta__anything']).toMatch(/can't use that app/);
 
     spy.calls = ['mcp__beta__anything'];
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'build the thing' });

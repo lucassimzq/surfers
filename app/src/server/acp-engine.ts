@@ -140,6 +140,10 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
     const own = toolOf(agy[1], servers);
     if (own) return { name: own, inputs: [raw] };
   }
+  // Since 2026-12 Antigravity calls them through one tool of its own, sent as something it runs ("MCP Tool finish").
+  // Read as a command, the app's own tools were turned away, and other apps' tools missed their rules.
+  if (typeof raw.ServerName === 'string' && typeof raw.ToolName === 'string' && raw.ServerName && raw.ToolName && raw.command === undefined && raw.cmd === undefined)
+    return { name: `mcp__${raw.ServerName}__${raw.ToolName}`, inputs: [raw.Arguments && typeof raw.Arguments === 'object' ? raw.Arguments : {}] };
   const files: string[] = (Array.isArray(tc?.locations) ? tc.locations : []).map((l: any) => String(l?.path || '')).filter(Boolean);
   const named = String(raw.file_path || raw.path || raw.absolute_path || raw.target_file || '');
   if (named) files.push(named);
@@ -211,7 +215,7 @@ const AT_WORK = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_cal
 interface Asks {
   /** Allowed calls: OpenCode asks twice about one that also reaches outside its folder. */
   allowed: Set<string>;
-  /** Why the latest calls were refused, for OpenCode, which isn't told by its own question. */
+  /** Why the latest calls were refused, for the AIs whose turn ends there, which aren't told by their own question. */
   refused: string[];
 }
 /** How often one turn goes on after a refusal. */
@@ -835,7 +839,7 @@ export class AcpEngine implements Engine {
       for (;;) {
         await until(() => !asking || !!wrong);
         if (wrong) throw wrong;
-        // OpenCode ends its turn at a refusal, without the reason: it gets that and goes on. Not for ever, if all it wants is refused.
+        // OpenCode and Grok end their turn at a refusal, without the reason: they get that and go on. Not for ever, if all it wants is refused.
         if (!req.signal.aborted && last?.stopReason === 'cancelled' && asks.refused.length && refusals < MAX_REFUSALS) {
           refusals++;
           flush();
@@ -954,7 +958,7 @@ export class AcpEngine implements Engine {
         const rule = opencode && req.role === 'task' && req.permissionMode === 'auto' && req.preCheck ? req.preCheck(what.name, input) || { decision: 'allow' as const } : undefined;
         const r = rule?.decision === 'allow' ? ({ allow: true } as const) : await req.canUseTool(what.name, input);
         if (!r.allow) {
-          if (opencode) asks.refused.push(r.message);
+          asks.refused.push(opencode ? r.message : `${what.name}: ${r.message}`);
           allow = false;
           break;
         }

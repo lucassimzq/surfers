@@ -262,6 +262,36 @@ export interface Project {
   unread?: boolean;
   /** No notifications for this crew member (the Dock count and "needs you" in the app still show). */
   muted?: boolean;
+  /** Suggestions in its chat you passed over, so none is offered twice. As Task.ideasOffered. */
+  ideasOffered?: string[];
+  /** The suggestion your newest message followed: its next turn hears whether that was a yes (go-first.ts). */
+  offered?: string;
+  /** The session that knows the rules on offers and on writing first. An older one is told once. */
+  goFirstSession?: string;
+  /** Writing to you first (go-first.ts). */
+  first?: {
+    /** You told it not to. */
+    off?: true;
+    watches?: Watch[];
+    /** The days it last looked and last wrote, "2027-01-12". */
+    looked?: string;
+    wrote?: string;
+    /** What it wrote about already: once for each thing. */
+    told?: string[];
+  };
+}
+
+/** Something a bot looks at for you on a day, by its own idea (schedule_prompt with asked false). */
+export interface Watch {
+  id: string;
+  /** A few words with the date in them, so next month's bill is another thing. */
+  about: string;
+  /** What to look at, written to make sense on its own. */
+  words: string;
+  /** When to look, and when it is too late to do anything about it. */
+  at: number;
+  by?: number;
+  notedAt: number;
 }
 
 export type WorkIn = 'copy' | 'folder';
@@ -825,6 +855,8 @@ export interface Message {
   handoff?: Handoff;
   /** For role 'assistant' in a lead or bot chat: the step it suggests, checked by the app and gone once it's done or you write. */
   next?: NextStep[];
+  /** For role 'assistant' in a lead or bot chat: nobody asked, the bot wrote first (go-first.ts). */
+  first?: true;
   /** For role 'assistant' in a lead or bot chat: this reply answers a request a task passed on. */
   fromTask?: { id: string; title: string };
   /**
