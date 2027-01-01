@@ -97,6 +97,18 @@ describe.skipIf(WIN)('a message to a turn that is in a long command', { timeout:
     (engine as CliEngine).close();
   });
 
+  it.concurrent('claude: a quiet word from the app waits for the command instead of moving it', async () => {
+    const engine = engines.claude();
+    const t = turn(engine);
+    await t.running;
+    await t.live()!.say({ id: 'm1', text: 'Reminder', quiet: true });
+    await t.done;
+    expect(t.moved).toHaveLength(0);
+    expect(t.sent()).not.toContain('background_tasks');
+    expect(t.heard).toEqual(['m1']);
+    (engine as CliEngine).close();
+  });
+
   it.concurrent('claude: with nobody writing, the command is left alone and the turn ends as before', async () => {
     const engine = engines.claude();
     const t = turn(engine);
@@ -150,13 +162,14 @@ describe('long commands', () => {
 });
 
 describe('the line under a message that waits', () => {
-  it('says why, only once it has waited a little, and never when it was read', () => {
+  it('says why, only once it has waited a little, and that it was read when no answer comes', () => {
     const at = 1000;
     expect(waitLine({ midTurn: 'sent', at }, 'Claude', 'claude', at + 1000)).toBe('');
     expect(waitLine({ midTurn: 'sent', at }, 'Claude', 'claude', at + 4000)).toBe('Claude reads this after its current step');
     expect(waitLine({ midTurn: 'sent', at }, 'Antigravity', 'antigravity', at + 4000)).toContain('about 10s');
     expect(waitLine({ midTurn: 'held', at }, 'Grok', 'grok', at + 4000)).toContain('when it finishes');
-    expect(waitLine({ midTurn: 'read', at }, 'Claude', 'claude', at + 60000)).toBe('');
+    expect(waitLine({ midTurn: 'read', at }, 'Claude', 'claude', at + 14_000)).toBe('');
+    expect(waitLine({ midTurn: 'read', at }, 'Claude', 'claude', at + 15_000)).toBe('Claude has read this, no answer yet');
     expect(waitLine({ at }, 'Claude', 'claude', at + 60000)).toBe('');
   });
 });

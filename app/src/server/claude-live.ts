@@ -46,6 +46,8 @@ export class ClaudeLive implements LiveTurn {
   private tasks = new Map<string, Task>();
   /** Messages Claude hasn't read yet: Claude Code's uuid for each, and the app's id. */
   private unread = new Map<string, string>();
+  /** The ones of those that wait for the command Claude is in (SaidMidTurn.quiet). */
+  private quiet = new Set<string>();
   /** A moved command ended while Claude was at work, so a turn about it may follow the next result. */
   private news = false;
   private idle = false;
@@ -62,10 +64,11 @@ export class ClaudeLive implements LiveTurn {
     if (this.closed) return false;
     const uuid = crypto.randomUUID();
     this.unread.set(uuid, m.id);
+    if (m.quiet) this.quiet.add(uuid);
     this.idle = false;
     clearTimeout(this.timer);
     this.pipe.write(userMessage(m.text, m.files, uuid));
-    this.moveAside();
+    if (!m.quiet) this.moveAside();
     return true;
   }
 
@@ -84,7 +87,7 @@ export class ClaudeLive implements LiveTurn {
       this.tasks.set(m.task_id, { id: m.task_id, label: String(m.description || 'Command'), at: Date.now(), moved: false });
       // One started in the background on purpose isn't in the way, and isn't the app's to follow.
       if (m.is_backgrounded === true) this.tasks.delete(m.task_id);
-      else if (this.unread.size) this.moveAside();
+      else if (this.unread.size > this.quiet.size) this.moveAside();
     } else if (m.subtype === 'task_updated') {
       const t = this.tasks.get(m.task_id);
       if (t && m.patch?.is_backgrounded === true && !t.moved) {
@@ -129,6 +132,7 @@ export class ClaudeLive implements LiveTurn {
     const id = this.unread.get(uuid);
     if (id === undefined) return;
     this.unread.delete(uuid);
+    this.quiet.delete(uuid);
     this.req.onHeard?.(id);
   }
 
