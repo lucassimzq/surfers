@@ -340,7 +340,7 @@ usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, t
 usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
 
-side-classic-e2e: build ## The sidebar's Classic look on the fake engine: pins and the latest chats as big rows with their last words, the rest behind one line, measured to the pixel, and the switch to Compact in Settings (light and dark shots; SHOTS=<dir> keeps them)
+side-classic-e2e: build ## The sidebar's Classic look on the fake engine: everyone in one list, pins on top, as big rows with their last words, measured to the pixel, and the switch to Compact in Settings (light and dark shots; SHOTS=<dir> keeps them)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/side-classic-e2e.mjs
 
 side-e2e: build ## The sidebar's Compact look, one line per chat, on the fake engine: one button in the top row, you, Search and New at the foot, Pinned, Crews, Projects and Apps with folds, one-line rows, a project's yellow mark that opens the task that waits, no tasks in the list, the pill for what needs you further down, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
